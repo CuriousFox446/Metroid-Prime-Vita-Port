@@ -19,8 +19,12 @@ void Load(const std::string& userDir);
 // Whether a probe file was read. A probe run saves no settings and no quick resume state, so its
 // warps and switches never become the next normal start's.
 bool Active();
-// MP_PROBE_CONTINUE: the save slot (1 to 3) the front end continues from by itself; 0 for none.
+// MP_PROBE_CONTINUE: the save slot (1 to 3) the front end continues from by itself; 0 for none. An
+// empty slot starts a new game there instead (0.46.0 test 76; nothing is saved till a save station).
 int ContinueSlot();
+// MP_PROBE_WORLD=<MLVL>,<MREA> (hex): where that new game starts, as the Metroid Prime 2 probe's
+// MP2_WORLD boots straight into a room; false when unset.
+bool StartWorld(uint32_t& world, uint32_t& area);
 
 // Each game update (CStateManager::Update, the game thread): counts them, and how many in a row were
 // played (running, not in a cutscene), which the route's `settle` waits for.

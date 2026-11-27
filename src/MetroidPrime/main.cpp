@@ -1461,6 +1461,14 @@ int CMain::RsMain(int argc, const char* const* argv) {
                              mix.apiTakes / secs, mix.apiWaits / secs, perSecMs(mix.apiWaitNs),
                              static_cast< double >(mix.apiMaxWaitNs) / 1e6, mix.core);
             }
+            {
+              // 0.46.0 test 76: CGraphics::LoadLight's loads, and the repeats of what a slot held
+              // already, not sent again.
+              uint loads, repeats;
+              CGraphics::PortTakeLightStats(loads, repeats);
+              PortLog::Write("[lights] per frame: %.1f light loads, %.1f of them repeats of the slot's last, not sent\n",
+                             loads / frames, repeats / frames);
+            }
             // The zone profiler's breakdown of the same frames (Vita, MP_PROFILE).
             PORT_PROFILE_REPORT(sFrames, [](const char* line) { PortLog::Write("%s", line); });
             sSpanStartNs = workEndNs;

@@ -417,11 +417,15 @@ void CMFGame::Draw() const {
         // that boundary before targeting/visor draws (including scan zoom).
         const CViewport filterViewport = CGraphics::GetViewport();
         const CTransform4f filterView = CGraphics::GetViewMatrix();
-        mStateManager->PortDrawCameraFilters(foldedFilter);
-        mStateManager->ResetViewAfterDraw(filterViewport, filterView);
-        // RenderVisorEffects follows the filters, in the main frame only.
-        if (mainPost) {
-          mStateManager->PortDrawVisorEffects();
+        {
+          // 0.46.0 test 76: counted apart from the frame's other draws.
+          PORT_ZONE("frame: camera filters and visor effects");
+          mStateManager->PortDrawCameraFilters(foldedFilter);
+          mStateManager->ResetViewAfterDraw(filterViewport, filterView);
+          // RenderVisorEffects follows the filters, in the main frame only.
+          if (mainPost) {
+            mStateManager->PortDrawVisorEffects();
+          }
         }
       }
     };

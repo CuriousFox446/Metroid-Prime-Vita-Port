@@ -313,6 +313,7 @@ void CSkinnedModel::Calculate(const CPoseAsTransforms& pose,
     // A side job still making this model's last vertices writes the workspace this call takes
     // again (an owned model's is a fresh one from the ring after each draw).
     if (!x38_owned || !x28_vertWorkspace.null()) {
+      PORT_ZONE_TIMED("CPU skinning: waiting for the side worker's last pose");
       PortWaitSkinJob();
     }
 #endif
@@ -366,7 +367,21 @@ void CSkinnedModel::Calculate(const CPoseAsTransforms& pose,
     } else
 #endif
     {
-      x10_skinRules->PortBuildPointsAndNormals(**x4_model, verts, normals);
+      // 0.46.0 test 76: why a model is skinned here rather than on the side worker, timed apart
+      // (test 75's probe: 5.5 ms a frame of it on the game thread at the Landing Site).
+      if (sPointGen != nullptr) {
+        PORT_ZONE_TIMED("CPU skinning here: a point generator reads it (rain splashes)");
+        x10_skinRules->PortBuildPointsAndNormals(**x4_model, verts, normals);
+      } else if (workVerts != nullptr) {
+        PORT_ZONE_TIMED("CPU skinning here: a workspace of the caller's (swarms)");
+        x10_skinRules->PortBuildPointsAndNormals(**x4_model, verts, normals);
+      } else if (morphEffect.valid()) {
+        PORT_ZONE_TIMED("CPU skinning here: a vertex morph");
+        x10_skinRules->PortBuildPointsAndNormals(**x4_model, verts, normals);
+      } else {
+        PORT_ZONE_TIMED("CPU skinning here: a small model (or the verify run)");
+        x10_skinRules->PortBuildPointsAndNormals(**x4_model, verts, normals);
+      }
       memset(reinterpret_cast< uchar* >(verts) + vertSize, 0, alignedVertSize - vertSize);
       if (PortSkin::Verify() && !legacy && NormalStride(**x4_model) == 12) {
         PortVerify(verts, alignedVertSize + normSize);

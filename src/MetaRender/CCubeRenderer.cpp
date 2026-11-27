@@ -810,9 +810,18 @@ void CCubeRenderer::HandleUnsortedModel(const CAreaListItem* areaListItem, CCube
     return;
   }
 
-  model.SetArraysCurrent();
-  ActivateLightsForModel(areaListItem, model);
+  // 0.46.0 test 76: the world models' parts timed apart (test 75's probe: Main Plaza's unsorted
+  // geometry took 12.6 ms a frame of the game thread, its surfaces' draws only part of it).
+  {
+    PORT_ZONE_TIMED("world model: arrays (SetArraysCurrent)");
+    model.SetArraysCurrent();
+  }
+  {
+    PORT_ZONE_TIMED("world model: lights (ActivateLightsForModel)");
+    ActivateLightsForModel(areaListItem, model);
+  }
 
+  PORT_ZONE_TIMED("world model: its surfaces (DrawSurface)");
   CCubeSurface surf(surfPtr);
   do {
     model.DrawSurface(surf, skNormalFlag);
@@ -843,7 +852,10 @@ void CCubeRenderer::DrawUnsortedGeometry(int areaIdx, uint mask, uint targetMask
   PORT_ZONE("CCubeRenderer::DrawUnsortedGeometry");
   const CAreaListItem* areaListItem = nullptr;
 
-  SetupRendererStates(true);
+  {
+    PORT_ZONE_TIMED("world: renderer states (SetupRendererStates)");
+    SetupRendererStates(true);
+  }
 
   for (AUTO(it, x1c_areaListItems.begin()); it != x1c_areaListItems.end(); ++it) {
     CAreaListItem& item = *it;

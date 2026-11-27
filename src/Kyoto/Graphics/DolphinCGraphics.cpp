@@ -256,6 +256,12 @@ CTransform4f CGraphics::mModelMatrix = CTransform4f::Identity();
 CColor CGraphics::mClearColor = CColor::Black();
 CVector3f CGraphics::mViewPoint(0.f, 0.f, 0.f);
 GXLightObj CGraphics::mLightObj[8];
+#ifdef TARGET_PC
+GXLightObj CGraphics::sPortLightLast[8];
+bool CGraphics::sPortLightSent[8] = {};
+uint CGraphics::sPortLightLoads = 0;
+uint CGraphics::sPortLightRepeats = 0;
+#endif
 GXTexRegion CGraphics::mTexRegions[GX_MAX_TEXMAP];
 GXTexRegion CGraphics::mTexRegionsCI[GX_MAX_TEXMAP / 2];
 GXRenderModeObj CGraphics::mRenderModeObj;
@@ -541,7 +547,23 @@ void CGraphics::LoadLight(ERglLight light, const CLight& info) {
   }
 
   GXInitLightColor(&mLightObj[light], info.GetColor().GetGXColor());
+#ifdef TARGET_PC
+  // 0.46.0 test 76: a light its slot holds already, as it was last loaded there (the same light
+  // object: the same light worked out from the same view), is not sent again. Each world model
+  // loads its lights (CCubeRenderer::ActivateLightsForModel), mostly the same few the models before
+  // it had, and every load is GX writes the game thread makes and the FIFO processor reads. Nothing
+  // else loads GX lights; the slots are forgotten at each scene's start (BeginScene).
+  ++sPortLightLoads;
+  if (sPortLightSent[light] && memcmp(&sPortLightLast[light], &mLightObj[light], sizeof(GXLightObj)) == 0) {
+    ++sPortLightRepeats;
+  } else {
+    GXLoadLightObjImm(&mLightObj[light], lightId);
+    sPortLightLast[light] = mLightObj[light];
+    sPortLightSent[light] = true;
+  }
+#else
   GXLoadLightObjImm(&mLightObj[light], lightId);
+#endif
   mLightTypes[light] = info.GetType();
 #ifdef TARGET_PC
   CCubeMaterial::sPortAreaLights &= ~(1u << light);
@@ -837,6 +859,10 @@ bool CGraphics::BeginScene() {
   if (!AuroraFrameBegin()) {
     return false;
   }
+#ifdef TARGET_PC
+  // A new frame's lights are sent afresh (LoadLight's repeats are within a scene).
+  PortForgetSentLights();
+#endif
   ClearBackAndDepthBuffers();
   PortDebug::RunGpuSelfTestIfRequested();
   return true;

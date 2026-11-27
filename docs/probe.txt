@@ -15,8 +15,11 @@
 #   quit                    quit the game
 #   anything else           a console command: warp <world> <room>, visor, skip, press...
 
-# The save to continue: 1, 2 or 3 (the log lists each slot's world and play time).
+# The save to continue: 1, 2 or 3 (the log lists each slot's world and play time). An empty slot
+# starts a new game instead, in the room MP_PROBE_WORLD names (world and room ids in hex; this is
+# Tallon Overworld's Landing Site, so the run skips the Frigate). Nothing is saved either way.
 MP_PROBE_CONTINUE=1
+MP_PROBE_WORLD=39F2DE28,B2701146
 # No damage (for this run only; never saved).
 MP_GODMODE=1
 # Frames uncapped for this run (the 60 and 30 FPS caps and the FPS cap off), so each room shows what a

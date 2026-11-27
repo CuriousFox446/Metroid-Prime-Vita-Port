@@ -5904,3 +5904,38 @@ use (a constant-initialized pointer), which needs no lock. Without probe.txt not
 run from `vitaSetup` may use a function-local static.
 
 What to look for in test 75: the probe run as test 74's notes say.
+
+## 0.46.0 test 76: speed round 1 (the game thread's drawing), and a new game for a probe without a save
+
+Test 75's probe run (the user's log of 2026-11-27): every room 15 to 23 FPS uncapped, with the game
+thread (83 to 99% busy), the FIFO processor (62 to 96%) and the GPU (31 to 42 ms a frame) all past a
+30 FPS frame's 33 ms. The game thread's largest part is its drawing (CMFGame::Draw, 20 to 32 ms a frame
+in every room), more than its ticks (11 to 32 ms, three or four a frame because the frames are slow).
+Phendrana's Shorelines without the minimap: 4.4 ms a frame less; without the snow 3.7, the HUD 2.1,
+the particles 1.4. Three things in it are measured now, and one is cut (the user: "Speed first"):
+- **Lights sent once** (`CGraphics::LoadLight`): each world model loads its lights
+  (`CCubeRenderer::ActivateLightsForModel`), mostly the same few as the model before it, and each load
+  was GX writes on the game thread and their reading on the FIFO processor. A light its slot already
+  holds, the same light object worked out from the same view, is not sent again; the slots are
+  forgotten at each scene's start, and nothing else loads GX lights. A `[lights]` line a second: the
+  loads a frame and the repeats not sent.
+- **The GUI's 630 display list calls**: some 630 calls a frame in every room were drawn in
+  CMFGame::Draw outside any zone (with 241 `CCubeModel::DrawSurfaces` calls: models of the HUD's). Each
+  of the in-game GUI's passes now has a zone (their draws counted apart in `[gxsrc]`): the targeting
+  reticles, the faceplate decor, the player visor, Samus's face reflection, the pause screen's blur,
+  the minimap's frame, the pause screen, the helmet (`CSamusHud::DrawHelmet`, drawn outside
+  `CSamusHud::Draw`'s zone), the save and message screens, the camera filter, the GUI's pre-draw; and
+  CMFGame::Draw's camera filters and visor effects. `[gxsrc]` takes 48 sources (32 before).
+- **The world models' parts**: Main Plaza's unsorted geometry took 12.6 ms a frame and its surfaces'
+  draws only 5.1 of it; each world model's arrays, lights and surfaces are timed apart now, and the
+  renderer's states.
+- **Skinning on the game thread** (5.5 ms a frame at the Landing Site): why a model is skinned there
+  and not on the side worker (a point generator reading it, the rain's splashes; a workspace of the
+  caller's, the swarms'; a vertex morph; a small model), and the waits for the side worker, timed apart.
+- **A probe without a save**: test 75's card held no save, so the run waited at file select and played
+  the Frigate's opening. An empty `MP_PROBE_CONTINUE` slot now starts a new game by itself, as
+  `MP_FAST_BOOT` does, in the room `MP_PROBE_WORLD=<MLVL>,<MREA>` names (the sample: Tallon's Landing
+  Site); nothing is saved.
+
+What to look for in test 76: the same probe run (probe.txt staged again); the `[lights]` lines, the
+GUI's zones and the frame times against test 75's room by room (`~/tools/probe.py <a> <b>`).

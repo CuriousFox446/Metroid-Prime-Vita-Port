@@ -2436,8 +2436,22 @@ CIOWin::EMessageReturn CFrontEndUI::Update(float dt, CArchitectureQueue& queue) 
       } else if (sTick >= sReadyAt + 120 && sTick >= sNextPress && PortConsoleIdle()) {
         const int selection = files->x20_tablegroup_fileselect->GetUserSelection();
         if (xdc_saveUI->GetGameData(slot) == nullptr) {
+          // 0.46.0 test 76: an empty slot (test 75's card held no save) starts a new game, as
+          // MP_FAST_BOOT does, where MP_PROBE_WORLD says if it is set: nothing is saved till a save
+          // station, which a route never visits.
           sDone = true;
-          PortLog::Write("[probe] continue: slot %d holds no save; not continuing (MP_PROBE_CONTINUE)\n", slot + 1);
+          gpGameState->SetCardSerial(xdc_saveUI->GetCardSerial());
+          uint32_t world = 0, area = 0;
+          const bool placed = PortProbe::StartWorld(world, area);
+          if (placed) {
+            gpGameState->SetCurrentWorldId(CAssetId(world));
+            CWorldState& worldState = gpGameState->CurrentWorldState();
+            worldState.SetAreaId(TAreaId(0));
+            worldState.SetDesiredAreaAssetId(area != 0 ? static_cast< CAssetId >(area) : kInvalidAssetId);
+          }
+          PortLog::Write("[probe] continue: slot %d holds no save; a new game%s\n", slot + 1,
+                         placed ? " where MP_PROBE_WORLD says" : "");
+          TransitionToFive();
         } else if (selection != slot && sMoves < 6) {
           PortConsoleRun(selection < slot ? "press down 6" : "press up 6");
           sNextPress = sTick + 20;

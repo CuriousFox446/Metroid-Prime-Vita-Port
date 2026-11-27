@@ -421,21 +421,29 @@ void CInGameGuiManager::Draw(const CStateManager& mgr) const {
                    x1ec_hudVisMode);
     }
   }
+  // 0.46.0 test 76: each of the GUI's passes a zone of its own (their GX draws counted apart in
+  // [gxsrc]): test 75's probe found some 630 display list calls a frame drawn here outside any.
   if (x3c_pauseScreenBlur->IsGameDraw()) {
-    x34_samusHud->GetTargetingManager().Draw(mgr, true);
+    {
+      PORT_ZONE("HUD: targeting reticles");
+      x34_samusHud->GetTargetingManager().Draw(mgr, true);
+    }
     CGraphics::SetDepthRange(1.f / 64.f, 1.f / 32.f);
     const bool scanVisor = mgr.GetPlayerState()->GetActiveVisor(mgr) == CPlayerState::kPV_Scan;
     if (drawVisor && x1f0_enablePlayerVisor != 0) {
       if (mgr.GetPlayer()->GetCameraState() == CPlayer::kCS_FirstPerson &&
           !PortDebug::HideVisorEffects()) {
+        PORT_ZONE("HUD: faceplate decor");
         x20_faceplateDecor.Draw(mgr);
       }
       const bool targetingEnabled = x1e4_enableTargetingManager != 0;
       const CTargetingManager* targeting =
           scanVisor && targetingEnabled ? &x34_samusHud->GetTargetingManager() : nullptr;
+      PORT_ZONE("HUD: the player visor (CPlayerVisor::Draw)");
       x30_playerVisor->Draw(mgr, targeting);
     }
     if (!PortDebug::HideVisorEffects()) {
+      PORT_ZONE("HUD: Samus's face reflection");
       x40_samusReflection->Draw(mgr);
     }
     if (drawVisor) {
@@ -476,6 +484,7 @@ void CInGameGuiManager::Draw(const CStateManager& mgr) const {
   const bool preDrawBlur =
       IsInGameplayStateNotTransitioning() || IsInOrTransitioningToOrFromState(kIGGS_MapScreen);
   if (preDrawBlur) {
+    PORT_ZONE("HUD: pause screen blur");
     x3c_pauseScreenBlur->Draw(mgr);
   }
   if (notInCine && x1e8_enableAutoMapper != 0 &&
@@ -494,6 +503,7 @@ void CInGameGuiManager::Draw(const CStateManager& mgr) const {
     } else {
       mapAlpha = 0.f;
     }
+    PORT_ZONE("HUD: the minimap's frame (camera, model, map)");
     CGuiCamera* camera = x34_samusHud->GetBaseHudFrame()->GetFrameCamera();
     camera->Draw(CGuiWidgetDrawParms(0.f, CVector3f::Zero()));
     CGraphics::SetDepthRange(0.f, 1.f / 512.f);
@@ -527,10 +537,12 @@ void CInGameGuiManager::Draw(const CStateManager& mgr) const {
     x148_model_automapper->SetIsVisible(false);
   }
   if (!preDrawBlur) {
+    PORT_ZONE("HUD: pause screen blur");
     x3c_pauseScreenBlur->Draw(mgr);
   }
 #ifdef TARGET_PC
   if (ui) {
+    PORT_ZONE("HUD: the pause screen");
     x48_pauseScreen->Draw();
     pauseDrawn = true;
     if (hdr) {
@@ -544,6 +556,7 @@ void CInGameGuiManager::Draw(const CStateManager& mgr) const {
 #endif
   } // Restore gameplay lighting before the helmet, drawn after UI post (0xfa0be0).
   if (x1e0_helmetVisMode != 0u && notInCine && !PortDebug::HideHelmet()) {
+    PORT_ZONE("HUD: the helmet (CSamusHud::DrawHelmet)");
     const float cameraOffset = x48_pauseScreen.null() ? 0.f : x48_pauseScreen->GetHelmetCamYOff();
     x34_samusHud->DrawHelmet(mgr, cameraOffset);
   }
@@ -554,15 +567,21 @@ void CInGameGuiManager::Draw(const CStateManager& mgr) const {
   pauseText.Flush();
 #endif
   if (!x4c_saveUI.null()) {
+    PORT_ZONE("HUD: the save screen");
     x4c_saveUI->Draw();
   }
   if (!x44_messageScreen.null()) {
+    PORT_ZONE("HUD: a message screen");
     x44_messageScreen->Draw();
   }
   if (!pauseDrawn && !x48_pauseScreen.null()) {
+    PORT_ZONE("HUD: the pause screen");
     x48_pauseScreen->Draw();
   }
-  xf8_camFilter.Draw();
+  {
+    PORT_ZONE("HUD: the camera filter");
+    xf8_camFilter.Draw();
+  }
 
   if (deathTime > 0.f) {
     const float deathDuration =
@@ -629,6 +648,7 @@ void CInGameGuiManager::Draw(const CStateManager& mgr) const {
 }
 
 void CInGameGuiManager::PreDraw(CStateManager& mgr, bool isCameraActive) {
+  PORT_ZONE("HUD: pre-draw (the pause screen, the face reflection)");
   if (!x48_pauseScreen.null()) {
     x48_pauseScreen->PreDraw();
   }

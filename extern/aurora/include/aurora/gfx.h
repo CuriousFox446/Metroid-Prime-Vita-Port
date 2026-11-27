@@ -146,8 +146,8 @@ void aurora_take_resident_dl_stats(AuroraResidentDlStats* out);
 
 // What the game sent through GX, by a source the game names (game thread only): immediate
 // primitives (GXBegin) and display list calls, sent as they are or resident. Source 0 is
-// whatever is sent with no source set.
-#define AURORA_GX_SOURCES 32
+// whatever is sent with no source set. 48 since 0.46.0 test 76 (the GUI's passes added 11).
+#define AURORA_GX_SOURCES 48
 typedef struct {
   uint32_t begins;        // GXBegin calls
   uint32_t beginVertices; // their vertices

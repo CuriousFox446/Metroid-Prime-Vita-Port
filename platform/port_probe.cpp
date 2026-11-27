@@ -183,6 +183,8 @@ void Parse(std::string_view text, std::vector< Setting >& settings, std::vector<
 // The run's state (the game thread, but for Load at start).
 bool sActive = false;
 int sContinueSlot = 0;
+uint32_t sStartWorld = 0; // MP_PROBE_WORLD's MLVL and MREA
+uint32_t sStartArea = 0;
 bool sLoadLogged = false;
 size_t sNext = 0;
 bool sStarted = false;
@@ -550,6 +552,17 @@ void Load(const std::string& userDir) {
     if (s.name == "MP_PROBE_CONTINUE") {
       const int slot = std::atoi(s.value.c_str());
       sContinueSlot = slot >= 1 && slot <= 3 ? slot : 0;
+    } else if (s.name == "MP_PROBE_WORLD") {
+      // <MLVL>,<MREA> in hex.
+      char* end = nullptr;
+      const unsigned long world = std::strtoul(s.value.c_str(), &end, 16);
+      if (end != nullptr && *end == ',') {
+        const unsigned long area = std::strtoul(end + 1, nullptr, 16);
+        sStartWorld = static_cast< uint32_t >(world);
+        sStartArea = static_cast< uint32_t >(area);
+      } else {
+        say("MP_PROBE_WORLD wants <MLVL>,<MREA> in hex; left out");
+      }
     }
   }
 }
@@ -557,6 +570,14 @@ void Load(const std::string& userDir) {
 bool Active() { return sActive; }
 
 int ContinueSlot() { return sContinueSlot; }
+
+bool StartWorld(uint32_t& world, uint32_t& area) {
+  if (sStartWorld == 0)
+    return false;
+  world = sStartWorld;
+  area = sStartArea;
+  return true;
+}
 
 void GameUpdate(const CStateManager& mgr) {
   if (!sActive)

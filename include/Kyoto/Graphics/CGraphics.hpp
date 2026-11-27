@@ -407,6 +407,22 @@ public:
 
   static void SetAmbientColor(const CColor&);
 #ifdef TARGET_PC
+  // LoadLight's repeats (0.46.0 test 76): the lights each slot was last sent, forgotten at a scene's
+  // start; and its loads and the repeats among them not sent, since the last take.
+  static void PortForgetSentLights() {
+    for (bool& sent : sPortLightSent) {
+      sent = false;
+    }
+  }
+  static void PortTakeLightStats(uint& loads, uint& repeats) {
+    loads = sPortLightLoads;
+    repeats = sPortLightRepeats;
+    sPortLightLoads = sPortLightRepeats = 0;
+  }
+  static GXLightObj sPortLightLast[8];
+  static bool sPortLightSent[8];
+  static uint sPortLightLoads;
+  static uint sPortLightRepeats;
   // The last ambient colour the game set (GX channel 0's), which is the port's analogue of Remastered's
   // AMBS (the flat ambient light colour a clustered-lit particle material adds to its probes and lights).
   static CColor GetAmbientColor();
