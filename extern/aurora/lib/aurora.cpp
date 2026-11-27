@@ -498,6 +498,8 @@ static void submit_frame(imgui::DrawData imguiDrawData) noexcept {
       gx::vita::drop_lone_textures();
     }
     gx::vita::warm_up_step();
+    // The probe run's totals (aurora_probe_totals), as of this frame.
+    gx::vita::publish_probe_totals();
   }
   vita_gl::fifo_clock::mark(vita_gl::fifo_clock::kEndVita);
   gx::texture::end_frame();
@@ -859,3 +861,13 @@ int aurora_system_keyboard_result(char* out, size_t size) {
 }
 void aurora_set_timescale(float scale) { aurora::time::set_scale(scale); }
 float aurora_get_timescale() { return aurora::time::scale(); }
+void aurora_probe_totals(AuroraProbeTotals* out) {
+  if (out == nullptr) {
+    return;
+  }
+  *out = AuroraProbeTotals{};
+  aurora::vita_gl::probe_totals(*out);
+#ifdef AURORA_ENABLE_GX
+  aurora::gx::vita::probe_totals(*out);
+#endif
+}

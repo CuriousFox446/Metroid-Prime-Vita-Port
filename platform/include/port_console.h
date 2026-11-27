@@ -21,6 +21,8 @@ bool PortConsoleEnabled();
 // without MP_CONSOLE. It runs in order with the client's; its reply goes to the
 // log. False when the queue is full.
 bool PortConsoleRun(std::string_view line);
+// Whether no command line is queued or running (a probe run's `settle` waits for its warp to end).
+bool PortConsoleIdle();
 bool PortConsoleFrame(unsigned frame);
 void PortConsoleTick(CStateManager& mgr);
 // Damage queued by the console `hurt` command; PreThink clears the player's damage flags, so the

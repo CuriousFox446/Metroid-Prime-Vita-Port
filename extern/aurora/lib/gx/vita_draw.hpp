@@ -8,6 +8,8 @@
 
 #include "resident.hpp"
 
+#include <aurora/gfx.h>
+
 #include <span>
 
 namespace aurora::gx::vita {
@@ -43,6 +45,10 @@ void finish_helper_jobs() noexcept;
 bool defer_draw_sync(u16 token) noexcept;
 // A draw done: what the helper still reads, finished first (FIFO thread).
 void finish_helper_jobs_for_draw_done() noexcept;
+// The probe run's totals (aurora_probe_totals, 0.46.0 test 74): published at a frame's end (FIFO
+// thread), and the FIFO processor's part of them read (any thread).
+void publish_probe_totals() noexcept;
+void probe_totals(AuroraProbeTotals& out) noexcept;
 #else
 inline bool draw_resident(const void*, const resident::Entry&, u32) noexcept { return false; }
 inline bool draw_immediate(GXPrimitive, GXVtxFmt, u16, std::span<const u8>) noexcept { return false; }
@@ -57,5 +63,7 @@ inline void warm_up_step() noexcept {}
 inline void finish_helper_jobs() noexcept {}
 inline bool defer_draw_sync(u16) noexcept { return false; }
 inline void finish_helper_jobs_for_draw_done() noexcept {}
+inline void publish_probe_totals() noexcept {}
+inline void probe_totals(AuroraProbeTotals&) noexcept {}
 #endif
 } // namespace aurora::gx::vita

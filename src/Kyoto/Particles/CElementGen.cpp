@@ -50,6 +50,7 @@
 #include "port_debug.h"
 #include "port_fx_debug.h"
 #include "port_vfx_particles.h"
+#include "port_probe.h"
 #include "port_room_env.h"
 #include "Kyoto/Graphics/CCubeModel.hpp"
 #endif
@@ -3145,6 +3146,12 @@ bool CElementGen::IsSystemDeletable() const {
 
 void CElementGen::Render() {
   PORT_ZONE("CElementGen::Render (particles)");
+#ifdef TARGET_PC
+  // A probe run's `skip particles` (port_probe.h, 0.46.0 test 74).
+  if (PortProbe::Skipped(PortProbe::kSkipParticles)) {
+    return;
+  }
+#endif
 #ifndef TARGET_PC
   // The render's time, into x2d0 (which nothing reads): left out on the port, as the update's.
   CStopwatch timer;

@@ -21,6 +21,8 @@
 
 #include <imgui.h>
 
+#include <aurora/gfx.h>
+
 namespace aurora::vita_gl {
 // The screen vitaGL draws to, in pixels.
 constexpr int kScreenWidth = 960;
@@ -455,6 +457,9 @@ void set_swap_interval(uint32_t vblanks) noexcept;
 // The GPU cost test (0.46.0 test 14), from the next present on: each kind of draw left out in turn,
 // what the GPU's busy time a frame is without it logged (vita_gl.cpp, gpu_test). Any thread.
 void start_gpu_cost_test() noexcept;
+// The probe run's totals (aurora_probe_totals, 0.46.0 test 74): the render worker's part, as of its
+// last present. Any thread.
+void probe_totals(AuroraProbeTotals& out) noexcept;
 #else
 inline bool initialize() noexcept { return false; }
 inline bool active() noexcept { return false; }
@@ -502,5 +507,6 @@ inline void set_present_sharpness(float) noexcept {}
 inline float gpu_busy_ms() noexcept { return -1.f; }
 inline void set_swap_interval(uint32_t) noexcept {}
 inline void start_gpu_cost_test() noexcept {}
+inline void probe_totals(AuroraProbeTotals&) noexcept {}
 #endif
 } // namespace aurora::vita_gl

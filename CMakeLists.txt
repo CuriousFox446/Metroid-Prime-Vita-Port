@@ -317,6 +317,7 @@ set(MP_PORT_SOURCES
     platform/port_photo.cpp
     platform/port_radial.cpp
     platform/port_console.cpp
+    platform/port_probe.cpp
     platform/port_log_file.cpp
     platform/port_crash.cpp
     platform/port_memory_log.cpp

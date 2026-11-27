@@ -10,6 +10,7 @@
 #include "port_photo.h"
 #include "port_third_person.h"
 #include "port_pointer.h"
+#include "port_probe.h"
 #include "port_room_geo.h"
 #include "port_savestate.h"
 #include "port_log.h"
@@ -897,6 +898,15 @@ std::string StoredSettingsText() {
 
 void SaveSettings() {
   if (!sInitialized || !sSettingsDirty || sConfigReset) {
+    return;
+  }
+  // A probe run (port_probe.h) saves none: what its route switched stays in that run.
+  if (PortProbe::Active()) {
+    static bool sLogged = false;
+    if (!sLogged) {
+      sLogged = true;
+      PortLog::Write("[probe] settings changed in this probe run are not saved\n");
+    }
     return;
   }
   LogSettingChanges(SettingsText());

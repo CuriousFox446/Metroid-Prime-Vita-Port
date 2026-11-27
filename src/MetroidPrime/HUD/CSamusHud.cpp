@@ -56,6 +56,7 @@
 #include "MetroidPrime/CActor.hpp"
 #include "port_debug.h"
 #include "port_disc.h"
+#include "port_probe.h"
 #include "port_radial.h"
 #endif
 
@@ -1821,6 +1822,12 @@ void CSamusHud::Draw(const CStateManager& mgr, float alpha, uint helmetVis, bool
   if (x2bc_nextState == kHS_None) {
     return;
   }
+#ifdef TARGET_PC
+  // A probe run's `skip hud` (port_probe.h, 0.46.0 test 74).
+  if (PortProbe::Skipped(PortProbe::kSkipHud)) {
+    return;
+  }
+#endif
 #ifdef TARGET_PC
   // DYIN is set below, for this draw only.
   struct PortDyinReset {

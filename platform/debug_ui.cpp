@@ -609,6 +609,14 @@ void EnsureInitialized() {
   if (port::EnvString("MP_FPS_CAP") != nullptr) {
     sFpsCap = ClampFpsCap(port::EnvInt("MP_FPS_CAP", 0));
   }
+  // The 60 and 30 FPS caps for one run (0.46.0 test 74: a probe run's frames uncapped, so each
+  // room shows what a frame costs rather than the cap): they come before MP_FPS_CAP.
+  if (port::EnvString("MP_FRAME_LIMIT") != nullptr) {
+    sFrameLimitEnabled = port::EnvFlag("MP_FRAME_LIMIT");
+  }
+  if (port::EnvString("MP_FRAME_LIMIT_30") != nullptr) {
+    sFrameLimit30 = port::EnvFlag("MP_FRAME_LIMIT_30");
+  }
   NoteEnvOverrides(fileSettings);
 
   std::atexit(SaveSettings);

@@ -85,6 +85,7 @@
 #include "dolphin/gx/GXManage.h"
 #ifdef TARGET_PC
 #include "dolphin/gx/GXExtra.h"
+#include "port_probe.h"
 #endif
 
 #include "math.h"
@@ -843,6 +844,10 @@ void CPlayerGun::Render(const CStateManager& mgr, const CVector3f& pos,
                         const CModelFlags& flags) const {
   PORT_ZONE("CPlayerGun::Render");
 #ifdef TARGET_PC
+  // A probe run's `skip gun` (port_probe.h, 0.46.0 test 74).
+  if (PortProbe::Skipped(PortProbe::kSkipGun)) {
+    return;
+  }
   const CVector3f probePos = mgr.GetPlayer()->GetTranslation();
   const float probeXyz[3] = {probePos.GetX(), probePos.GetY(), probePos.GetZ()};
   const PortRoomEnv::ProbeOverrideScope probeScope(probeXyz);

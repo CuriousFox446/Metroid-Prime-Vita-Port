@@ -63,6 +63,7 @@
 // Port: drives the streamed-audio AI DMA callback (see platform/ai_dma.cpp).
 extern "C" void AIPortPoll(void);
 #include "port_console.h"
+#include "port_probe.h"
 #include "port_speedrun_timer.h"
 #ifdef MP_ENABLE_SMOKE_DRIVER
 #include "port_smoke.h"
@@ -1348,6 +1349,22 @@ int CMain::RsMain(int argc, const char* const* argv) {
       // two could never be told apart - which is the only thing worth reporting
       // when a frame overruns its budget.
       const uint64_t workEndNs = SDL_GetTicksNS();
+      // A probe run (port_probe.h, 0.46.0 test 74): the frame into its open section, and its route's
+      // steps that are due.
+      if (PortProbe::Active()) {
+        PortProbe::FrameTimes times;
+        times.start = loopStartNs;
+        times.input = inputDoneNs;
+        times.tick = tickDoneNs;
+        times.beginScene = beginSceneDoneNs;
+        times.draw = drawDoneNs;
+        times.idle = idleDoneNs;
+        times.endScene = endSceneDoneNs;
+        times.end = workEndNs;
+        times.ticks = sTicksAdvanced;
+        times.presented = presented;
+        PortProbe::Frame(times);
+      }
       // Port: with MP_TRACE_TIMING, once a second, what a frame's work was made of
       // (main thread, per frame, in ms) and how busy Aurora's render worker was, so a
       // slow device shows whether the game, its draw calls or the GX translation on

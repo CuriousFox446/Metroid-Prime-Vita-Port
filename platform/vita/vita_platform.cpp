@@ -4,6 +4,7 @@
 // Demo, the same executable under its own title ID, writes in ux0:data/MetroidPrimeDemo/.
 
 #include "port_log_file.h"
+#include "port_probe.h"
 
 #include <psp2/appmgr.h>
 #include <psp2/io/dirent.h>
@@ -250,6 +251,10 @@ __attribute__((constructor(101))) void vitaSetup() {
     }
     std::fprintf(stderr, "vita: title ID %s%s\n", title.empty() ? "unreadable" : title.c_str(),
                  demo ? ": Metroid Prime Demo" : "");
+
+    // A probe run (port_probe.h, 0.46.0 test 74): probe.txt in the data folder. Its settings go into
+    // the environment first, so the defaults below (set only where unset) give way to them.
+    PortProbe::Load(dir);
 
     setenv("MP_USER_PATH", dataDir, 0);
     // Log presented/throughput FPS once a second. The front end runs (the boot logos, the

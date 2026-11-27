@@ -44,6 +44,7 @@
 #include "port_debug.h"
 #include "port_envfx_assets.h"
 #include "port_mods.h"
+#include "port_probe.h"
 #include "port_profile.h"
 #include "port_room_env.h"
 
@@ -998,6 +999,10 @@ void CEnvFxManager::SetupRainTevs() {
 void CEnvFxManager::Render(const CStateManager& mgr) {
 #ifdef TARGET_PC
   PORT_ZONE("CEnvFxManager::Render (snow, rain)");
+  // A probe run's `skip envfx` (port_probe.h, 0.46.0 test 74).
+  if (PortProbe::Skipped(PortProbe::kSkipEnvFx)) {
+    return;
+  }
 #endif
   EEnvFxType fxType = mgr.GetWorld()->GetNeededEnvFx();
   if (fxType != kEFX_None) {

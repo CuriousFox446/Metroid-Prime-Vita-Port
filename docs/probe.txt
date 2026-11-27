@@ -1,0 +1,107 @@
+# Metroid Prime Vita probe run (platform/port_probe.cpp, 0.46.0 test 74). Copy to
+# ux0:data/MetroidPrime/probe.txt and start the game: it continues your save by itself, tours rooms of
+# every world (30 seconds each), measures what parts of the picture cost in Phendrana's snow, tries the
+# visors and the map screen, and quits by itself, about 15 minutes in all. Leave it running untouched,
+# then send ux0:data/MetroidPrime/metroid_prime_port.log. Rename or remove probe.txt to play normally.
+#
+# The run warps between rooms (it never goes near a save station), saves no settings and no quick
+# resume state, and changes nothing on your memory card.
+#
+# Lines: `MP_NAME=value` sets something for this run only; the rest is the route, one step a line:
+#   settle                  wait until the game has played 2 seconds in a row (after a warp's load)
+#   probe <label>           begin a section of the log's [probe] lines; it ends at the next `probe`,
+#                           at `probe end`, or at a warp
+#   after <ticks> <step>    do <step> that many ticks (60 a second) after the step before
+#   quit                    quit the game
+#   anything else           a console command: warp <world> <room>, visor, skip, press...
+
+# The save to continue: 1, 2 or 3 (the log lists each slot's world and play time).
+MP_PROBE_CONTINUE=1
+# No damage (for this run only; never saved).
+MP_GODMODE=1
+# Frames uncapped for this run (the 60 and 30 FPS caps and the FPS cap off), so each room shows what a
+# frame costs rather than the cap. Delete these three lines to probe at your own cap.
+MP_FRAME_LIMIT=0
+MP_FRAME_LIMIT_30=0
+MP_FPS_CAP=0
+
+# The save's own room first, until it plays.
+settle
+
+# Tallon Overworld: the Landing Site (rain), with the scan visor for a while, and the Frigate Crash Site.
+warp 39F2DE28 B2701146
+settle
+probe 01 Tallon Overworld, Landing Site
+after 1800 probe end
+visor scan
+after 120 probe 02 Landing Site, scan visor
+after 600 probe end
+visor combat
+after 60 warp 39F2DE28 B9ABCD56
+settle
+probe 03 Tallon Overworld, Frigate Crash Site
+
+# Chozo Ruins.
+after 1800 warp 83F6FF6F D5CDB809
+settle
+probe 04 Chozo Ruins, Main Plaza
+after 1800 warp 83F6FF6F 361ECAAC
+settle
+probe 05 Chozo Ruins, Reflecting Pool
+
+# Magmoor Caverns.
+after 1800 warp 3EF8237C A4719C6A
+settle
+probe 06 Magmoor Caverns, Lava Lake
+after 1800 warp 3EF8237C 0C57A641
+settle
+probe 07 Magmoor Caverns, Monitor Station
+
+# Phendrana Drifts: the Shorelines' snow, then the same spot with one part of the picture left out at a
+# time (the HUD's minimap, the snow, the particles, the whole HUD), 15 seconds each.
+after 1800 warp A8BE6291 F7285979
+settle
+probe 08 Phendrana Drifts, Phendrana Shorelines
+after 1800 probe end
+skip minimap
+after 60 probe 09 Phendrana Shorelines, no minimap
+after 900 probe end
+skip none; skip envfx
+after 60 probe 10 Phendrana Shorelines, no snow
+after 900 probe end
+skip none; skip particles
+after 60 probe 11 Phendrana Shorelines, no particles
+after 900 probe end
+skip none; skip hud
+after 60 probe 12 Phendrana Shorelines, no HUD
+after 900 probe end
+skip none
+after 60 warp A8BE6291 B33A0620
+settle
+probe 13 Phendrana Drifts, Ice Ruins West
+after 1800 warp A8BE6291 43E4CC25
+settle
+probe 14 Phendrana Drifts, Research Lab Hydra
+
+# Phazon Mines, with the thermal and X-ray visors for a while (where the save has them).
+after 1800 warp B1AC4D65 643D038F
+settle
+probe 15 Phazon Mines, Main Quarry
+after 1800 probe end
+visor thermal
+after 120 probe 16 Main Quarry, thermal visor
+after 900 probe end
+visor xray
+after 120 probe 17 Main Quarry, X-ray visor
+after 900 probe end
+visor combat
+after 60 warp B1AC4D65 AD2E7EB9
+settle
+probe 18 Phazon Mines, Phazon Processing Center
+
+# The map screen, then the end.
+after 1800 probe end
+press z 10
+after 120 probe 19 Phazon Processing Center, map screen
+after 600 probe end
+quit

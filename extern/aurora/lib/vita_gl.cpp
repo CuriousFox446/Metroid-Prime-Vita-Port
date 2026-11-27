@@ -4676,6 +4676,92 @@ void program_compiles(uint32_t& sent, uint32_t& finished) noexcept {
   sent = g_compilesSent.load(std::memory_order_relaxed) + g_warmUpAhead.load(std::memory_order_relaxed) + foundBuilt;
 }
 
+namespace {
+// 0.46.0 test 74, the probe run (aurora_probe_totals): the presents' counts since the start. The
+// windows the presents line has reported are added up here as it resets them (probe_add_window);
+// after each swap the totals so far, those and the open window's, are published for the game
+// thread (probe_publish), which reads them at a probe section's start and end.
+struct ProbeBase {
+  uint64_t presents = 0;
+  uint64_t framesWithDraws = 0;
+  uint64_t draws = 0;
+  uint64_t programDraws = 0;
+  uint64_t standIns = 0;
+  uint64_t fixedWaiting = 0;
+  uint64_t leftOutWaiting = 0;
+  uint64_t copies = 0;
+  uint64_t copiesWaiting = 0;
+  uint64_t pacing[5] = {};
+};
+ProbeBase g_probeBase;
+std::mutex g_probeMutex;
+AuroraProbeTotals g_probePublished{};
+
+void probe_add_window() noexcept {
+  ProbeBase& b = g_probeBase;
+  const PresentStats& s = g_presentStats;
+  b.presents += s.presents;
+  b.framesWithDraws += s.framesWithDraws;
+  b.draws += s.draws;
+  b.programDraws += s.programDraws;
+  b.standIns += s.standIns;
+  b.fixedWaiting += s.programPending;
+  b.leftOutWaiting += s.pendingLeftOut;
+  b.copies += s.copies;
+  b.copiesWaiting += s.copiesWaiting;
+  for (size_t i = 0; i < 5; ++i) {
+    b.pacing[i] += g_pacing[i];
+  }
+}
+
+void probe_publish() noexcept {
+  const ProbeBase& b = g_probeBase;
+  const PresentStats& s = g_presentStats;
+  AuroraProbeTotals t{};
+  t.presents = b.presents + s.presents;
+  t.framesWithDraws = b.framesWithDraws + s.framesWithDraws;
+  t.draws = b.draws + s.draws;
+  t.programDraws = b.programDraws + s.programDraws;
+  t.standIns = b.standIns + s.standIns;
+  t.fixedWaiting = b.fixedWaiting + s.programPending;
+  t.leftOutWaiting = b.leftOutWaiting + s.pendingLeftOut;
+  t.programsBuilt = g_programStats.compiled;
+  t.programsFailed = g_programStats.failed;
+  t.programsLoaded = g_programStats.loaded;
+  t.programsFromPack = g_programStats.precompiled;
+  t.compileMs = g_programStats.compileMs;
+  t.copies = b.copies + s.copies;
+  t.copiesWaiting = b.copiesWaiting + s.copiesWaiting;
+  t.gpuBusyUs = gpu_busy_total(sceKernelGetProcessTimeWide());
+  for (size_t i = 0; i < 5; ++i) {
+    t.pacing[i] = b.pacing[i] + g_pacing[i];
+  }
+  std::lock_guard lock{g_probeMutex};
+  g_probePublished = t;
+}
+} // namespace
+
+void probe_totals(AuroraProbeTotals& out) noexcept {
+  std::lock_guard lock{g_probeMutex};
+  const AuroraProbeTotals& t = g_probePublished;
+  out.presents = t.presents;
+  out.framesWithDraws = t.framesWithDraws;
+  out.draws = t.draws;
+  out.programDraws = t.programDraws;
+  out.standIns = t.standIns;
+  out.fixedWaiting = t.fixedWaiting;
+  out.leftOutWaiting = t.leftOutWaiting;
+  out.programsBuilt = t.programsBuilt;
+  out.programsFailed = t.programsFailed;
+  out.programsLoaded = t.programsLoaded;
+  out.programsFromPack = t.programsFromPack;
+  out.compileMs = t.compileMs;
+  out.copies = t.copies;
+  out.copiesWaiting = t.copiesWaiting;
+  out.gpuBusyUs = t.gpuBusyUs;
+  std::copy(std::begin(t.pacing), std::end(t.pacing), std::begin(out.pacing));
+}
+
 void present(ImDrawData* overlay) noexcept {
   if (g_clock.callUs < 0.0) {
     g_clock.callUs = timer_call_us();
@@ -4771,6 +4857,7 @@ void present(ImDrawData* overlay) noexcept {
                g_presentStats.inPlace, g_presentStats.copied, g_presentStats.copiedVertices, taken, missed, freeNow,
                total);
     }
+    probe_add_window();
     g_pacing = {};
     g_gpu.reportBusyUs = 0;
     g_gpu.reportUs = 0;
@@ -4801,6 +4888,7 @@ void present(ImDrawData* overlay) noexcept {
   // once the GPU is past it (VertexArena).
   VertexArena::get().swapped(query_fence.value);
   gpu_swapped(swapStart);
+  probe_publish();
   gpu_test::step();
   {
     const uint32_t vcount = sceDisplayGetVcount();

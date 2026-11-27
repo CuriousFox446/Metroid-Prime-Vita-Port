@@ -13,6 +13,7 @@
 #include "port_paths.h"
 #include "port_input_devices.h"
 #include "port_discord.h"
+#include "port_probe.h"
 #include "port_tracker.h"
 #include "port_mouse.h"
 
@@ -264,7 +265,9 @@ void SetStateManager(CStateManager* mgr) {
   }
   sStateManager = mgr;
 }
-bool QuickResume() { return sQuickResume; }
+// Off in a probe run (port_probe.h): its warps must not become the next start's resume point, nor its
+// title offer a resume in place of the save it continues.
+bool QuickResume() { return sQuickResume && !PortProbe::Active(); }
 bool SaveStateRoomState() { return sSaveStateRoomState; }
 CStateManager* StateManager() { return sStateManager; }
 bool ViewRay(float origin[3], float forward[3]) {

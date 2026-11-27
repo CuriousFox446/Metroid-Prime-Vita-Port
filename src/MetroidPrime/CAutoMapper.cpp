@@ -62,6 +62,7 @@
 #include "port_map_pickups.h"
 #include "port_automapper.h"
 #include "port_disc.h"
+#include "port_probe.h"
 
 static const char* const skFRME_MapScreen = "FRME_MapScreen";
 
@@ -1165,6 +1166,11 @@ void CAutoMapper::Draw(const CStateManager& mgr, const CTransform4f& xf, float a
   // The minimap and the map screen, timed and their GX draws counted apart (0.42.0 test 24).
   PORT_ZONE("HUD: the map (CAutoMapper::Draw)");
 #ifdef TARGET_PC
+  // A probe run's `skip minimap` (port_probe.h, 0.46.0 test 74): the HUD's minimap left out, the map
+  // screen and the way to it kept.
+  if (PortProbe::Skipped(PortProbe::kSkipMinimap) && x1bc_state == kAMS_MiniMap && x1c0_nextState == kAMS_MiniMap) {
+    return;
+  }
   // The opacity of the visor in use (issue #144).
   float drawAlpha = alpha * gpGameState->GameOptions().GetActiveHudAlpha(mgr);
 #else

@@ -5848,3 +5848,47 @@ beam) stayed the suit's while she was played.
 What to look for in test 73: after re-importing the Echoes suits, Dark Samus's own clawed left hand in
 first person in free look, on the cannon when standing still, in combo fire and when grappling, with
 no Samus hand left over; whether it clips through her cannon where it rests on it.
+
+## 0.46.0 test 74: the probe run (probe.txt)
+
+The user: "Was thinking that we could do more probe tests to further improve the performance and see
+what's still missing", then "We'll do the same thing we're doing for the Metroid Prime 2 port, a
+probe.txt". As the Metroid Prime 2 Vita port has one: with `ux0:data/MetroidPrime/probe.txt` on the
+card the game runs a fixed route by itself and logs each part of it, so every build runs the same
+rooms and the numbers compare room by room. Without the file it starts as ever.
+- **The file** (`platform/port_probe.cpp` says what it holds; `docs/probe.txt` is the sample route):
+  `MP_NAME=value` lines set that run's MP_ (and AURORA_) settings before anything reads them, so the
+  settings' per-run overrides work there (`MP_GODMODE`, `MP_FPS_CAP`, and new `MP_FRAME_LIMIT` and
+  `MP_FRAME_LIMIT_30` for the 60 and 30 FPS caps); the rest is the route, the MP2 probe's steps:
+  `settle` (until the game has played 120 updates in a row, the console idle), `probe <label>` (a
+  section, to the next `probe`, `probe end` or a warp, so a load is never in it), `after <ticks>` (60 a
+  second, through loads and the map screen), `quit`, and any console
+  command (`warp <world> <MREA>`, `visor`, `press`...). A game that makes no update for 20 s gets A
+  pressed once.
+- **Continuing the save** (`MP_PROBE_CONTINUE=<slot>`): the front end presses Start on the title and A
+  on that slot's save once each screen takes input (as `MP_SMOKE_CONTINUE`, which is test builds only,
+  does for slot 1), through the console's `press`; a card dialog is left alone. The log lists the slots.
+- **Each section's [probe] lines**: its frames and their times (median, 90%, 99%, the longest, frames of
+  250 ms or more), ticks a frame; the game thread's parts (input, ticks, the wait for the render worker,
+  drawing, the loader); each thread's time on a CPU (the kernel's run clocks, `aurora_thread_runs`) and
+  the GPU's busy time; draws a frame, the programs built, how presents fell on vblanks; and what the
+  Vita left out or drew otherwise: draws left out or drawn fixed-function while their program was on
+  its way, materials no program can draw, indirect textures left out, textures without a Vita copy, EFB
+  copies past the frame's limit or not made, lines narrowed to a pixel, undecodable draws and lists, draws
+  whose alpha test rejects everything (`aurora_probe_totals`: the presents' and the FIFO processor's
+  counts as running totals, published each frame). At the route's end, a line a section side by side.
+- **`skip <minimap|hud|envfx|particles|gun|none> [on|off]`**, a console command: that part of the
+  picture left out (never saved), so a route can measure what each costs in the same spot.
+- A probe run saves no settings and no quick resume state.
+
+The sample route (about 15 minutes): the save's room, then Tallon's Landing Site (and its scan visor)
+and Frigate Crash Site, Chozo's Main Plaza and Reflecting Pool, Magmoor's Lava Lake and Monitor Station,
+Phendrana's Shorelines (and there without the minimap, the snow, the particles, the HUD), Ice Ruins West
+and Research Lab Hydra, the Mines' Main Quarry (and its thermal and X-ray visors) and Phazon Processing
+Center, the map screen, and quit. Test 69's log, Phendrana: 21 FPS (the Sheegoths' rooms 17), the FIFO
+processor the limit at 53 to 70 ms a frame, its immediate draws the most of it (the HUD's minimap 530
+begins a frame, the snow 25,000 vertices).
+
+What to look for in test 74: copy `probe.txt` (staged beside the VPK) to `ux0:data/MetroidPrime/`, set
+`MP_PROBE_CONTINUE` to the slot of the save to use, start the game and leave it till it quits; then the
+log. Rename or remove probe.txt to play normally.

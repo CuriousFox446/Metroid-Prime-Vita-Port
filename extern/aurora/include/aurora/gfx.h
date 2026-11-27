@@ -176,6 +176,54 @@ typedef struct {
 // Copies the sites since the last call, returns how many, and resets them. Game thread.
 uint32_t aurora_take_drain_sites(AuroraDrainSite out[AURORA_DRAIN_SITES]);
 const void* aurora_drain_anchor(void);
+// The probe run's totals (the game's PortProbe, 0.46.0 test 74): what the PS Vita's renderer has done
+// since it started, read at a probe section's start and end so the section's own can be told apart.
+// The render worker's part is as of its last present, the FIFO processor's as of its last frame end.
+// All zero elsewhere. Any thread.
+typedef struct {
+  // The render worker's presents and their draws.
+  uint64_t presents;
+  uint64_t framesWithDraws;
+  uint64_t draws;
+  uint64_t programDraws;     // drawn with their generated program (a stand-in's among them)
+  uint64_t standIns;         // with another light count's program while theirs was on its way
+  uint64_t fixedWaiting;     // drawn fixed-function while their program was on its way
+  uint64_t leftOutWaiting;   // left out while their program was on its way
+  uint64_t programsBuilt;    // generated programs built: compiled, loaded or linked from the pack
+  uint64_t programsFailed;
+  uint64_t programsLoaded;   // of them, read from the card
+  uint64_t programsFromPack; // of them, linked from the precompiled pack
+  double compileMs;          // the compiler thread's time on them
+  uint64_t copies;           // EFB copies made on the GPU
+  uint64_t copiesWaiting;    // left unmade while the copy program was being built
+  uint64_t gpuBusyUs;        // the GPU's busy time (vitaGL's scene fences)
+  uint64_t pacing[5];        // presents 1 or less, 2, 3, 4, 5 or more vblanks after the one before
+  // The FIFO processor's: what the Vita leaves out or draws otherwise.
+  uint64_t immediateDraws;
+  uint64_t lines;                 // immediate line draws
+  uint64_t linesNarrowed;         // of them, GX's wider than a pixel, drawn a pixel wide
+  uint64_t points;                // immediate point draws
+  uint64_t immediateUndecodable;  // immediate draws this path cannot decode
+  uint64_t listsUndrawable;       // display list calls this path cannot draw
+  uint64_t callsUndecodable;      // list calls with positions made each frame, not decodable
+  uint64_t noTevMaterials;        // materials whose layout no program can draw (fixed-function, no TEV)
+  uint64_t indirectMaterials;     // materials that read an indirect stage (water, heat haze)
+  uint64_t indirectFixed;         // of them, left fixed-function
+  uint64_t texturesWithoutCopy;   // draws' textures left out for want of a Vita copy
+  uint64_t copyBlack;             // materials given transparent black for an EFB copy not made
+  uint64_t copiesAsked;           // EFB copies the game made
+  uint64_t copiesOverLimit;       // of them, past a frame's limit: not made
+  uint64_t depthCopies;           // of them, depth copies: not made (transparent black)
+  uint64_t alphaRejected;         // draws whose alpha test rejects every pixel: drawn for nothing
+} AuroraProbeTotals;
+void aurora_probe_totals(AuroraProbeTotals* out);
+// PS Vita: each named thread (the [threads] log's) and its time on a CPU so far, in microseconds (the
+// kernel's run clock); returns how many, up to `cap`. 0 elsewhere. Any thread.
+typedef struct {
+  char name[40];
+  uint64_t runUs;
+} AuroraThreadRun;
+uint32_t aurora_thread_runs(AuroraThreadRun* out, uint32_t cap);
 // Whether the device samples BC and ASTC 4x4 compressed textures (false until it exists).
 void aurora_get_texture_support(bool* bc, bool* astc);
 // A GX texture object's (GXTexObj*) base level decoded to RGBA8 into `out` (cap bytes); false for

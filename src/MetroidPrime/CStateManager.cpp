@@ -31,6 +31,7 @@
 #include "port_visor_mesh.h"
 #include "port_world_holders.h"
 #include "port_console.h"
+#include "port_probe.h"
 #include "port_room_effects.h"
 #ifdef MP_ENABLE_SMOKE_DRIVER
 #include "port_smoke.h"
@@ -1603,6 +1604,8 @@ void CStateManager::Update(float dt) {
   CGraphics::TickSimTime(dt);
   sPortSimTimeGeneration = CActor::PortTickGeneration();
   PortUpdateIceDarkeners(dt);
+  // A probe run counts the updates, and how many in a row were played (its `settle`).
+  PortProbe::GameUpdate(*this);
 #endif
 
 #ifdef TARGET_PC

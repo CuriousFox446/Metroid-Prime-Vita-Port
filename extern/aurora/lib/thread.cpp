@@ -1,5 +1,7 @@
 #include "thread.hpp"
 
+#include <aurora/gfx.h>
+
 #include <SDL3/SDL_thread.h>
 #include <tracy/Tracy.hpp>
 
@@ -437,3 +439,32 @@ void log_cpu() noexcept {
 }
 
 } // namespace aurora::thread
+
+// 0.46.0 test 74, the probe run: each named thread's run clock so far (aurora/gfx.h).
+uint32_t aurora_thread_runs(AuroraThreadRun* out, uint32_t cap) {
+#if defined(__vita__)
+  using namespace aurora::thread;
+  std::lock_guard lock{sNamedMutex};
+  uint32_t n = 0;
+  for (const Named& named : sNamed) {
+    if (n >= cap) {
+      break;
+    }
+    SceKernelThreadInfo info{};
+    info.size = sizeof(info);
+    if (sceKernelGetThreadInfo(named.id, &info) < 0) {
+      continue; // ended; log_cpu drops it
+    }
+    AuroraThreadRun& run = out[n++];
+    const size_t length = std::min(named.name.size(), sizeof(run.name) - 1);
+    std::copy_n(named.name.data(), length, run.name);
+    run.name[length] = '\0';
+    run.runUs = info.runClocks;
+  }
+  return n;
+#else
+  (void)out;
+  (void)cap;
+  return 0;
+#endif
+}

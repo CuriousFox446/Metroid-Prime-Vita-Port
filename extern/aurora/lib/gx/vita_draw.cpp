@@ -24,6 +24,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <mutex>
 #include <unordered_map>
 #include <vector>
 
@@ -360,6 +361,49 @@ struct Stats {
   u32 helperStageWaits = 0;
 };
 Stats sStats;
+// 0.46.0 test 74, the probe run (aurora_probe_totals): what the Vita leaves out or draws otherwise, as
+// totals since the start. The windows log_stats has logged are added up here as it resets them; at
+// each frame's end the totals so far, those and the open window's, are published for the game thread
+// (publish_probe_totals), which reads them at a probe section's start and end.
+struct LostTotals {
+  uint64_t immediate = 0;
+  uint64_t lines = 0;
+  uint64_t linesNarrowed = 0;
+  uint64_t points = 0;
+  uint64_t immediateFailed = 0;
+  uint64_t listsFailed = 0;
+  uint64_t callsFailed = 0;
+  uint64_t layoutUnsupported = 0;
+  uint64_t indirectMaterials = 0;
+  uint64_t indirectFixed = 0;
+  uint64_t unitsWithoutCopy = 0;
+  uint64_t copyStandIns = 0;
+  uint64_t copies = 0;
+  uint64_t copiesOverLimit = 0;
+  uint64_t depthCopies = 0;
+  uint64_t alphaRejected = 0;
+};
+void add_window(LostTotals& t, const Stats& s) noexcept {
+  t.immediate += s.immediate;
+  t.lines += s.immediateLines;
+  t.linesNarrowed += s.immediateLinesNarrowed;
+  t.points += s.immediatePoints;
+  t.immediateFailed += s.immediateFailed;
+  t.listsFailed += s.failMatrixIndex + s.failArray + s.failCommand + s.failEmpty;
+  t.callsFailed += s.perCallFailed;
+  t.layoutUnsupported += s.layoutUnsupported;
+  t.indirectMaterials += s.indirectMaterials;
+  t.indirectFixed += s.indirectUnsupported + s.indirectWithoutCopy;
+  t.unitsWithoutCopy += s.unitsWithoutCopy;
+  t.copyStandIns += s.copyStandIns;
+  t.copies += s.copies;
+  t.copiesOverLimit += s.copiesOverLimit;
+  t.depthCopies += s.depthCopies;
+  t.alphaRejected += s.alphaRejected;
+}
+LostTotals sLostBase;
+std::mutex sLostMutex;
+LostTotals sLostPublished;
 enum class Fail { None, MatrixIndex, Array, Command, Empty };
 Fail sLastFail = Fail::None;
 bool sFirstFailLogged = false;
@@ -3747,6 +3791,35 @@ void log_stats() noexcept {
            sCopyTextures.size(), s.paletteCopies, s.copyClears, s.maskedClears, s.alphaConstant, s.alphaRejected,
            s.alphaTexture);
   tev_log_warm_up();
+  add_window(sLostBase, sStats);
   sStats = {};
+}
+
+void publish_probe_totals() noexcept {
+  LostTotals t = sLostBase;
+  add_window(t, sStats);
+  std::lock_guard lock{sLostMutex};
+  sLostPublished = t;
+}
+
+void probe_totals(AuroraProbeTotals& out) noexcept {
+  std::lock_guard lock{sLostMutex};
+  const LostTotals& t = sLostPublished;
+  out.immediateDraws = t.immediate;
+  out.lines = t.lines;
+  out.linesNarrowed = t.linesNarrowed;
+  out.points = t.points;
+  out.immediateUndecodable = t.immediateFailed;
+  out.listsUndrawable = t.listsFailed;
+  out.callsUndecodable = t.callsFailed;
+  out.noTevMaterials = t.layoutUnsupported;
+  out.indirectMaterials = t.indirectMaterials;
+  out.indirectFixed = t.indirectFixed;
+  out.texturesWithoutCopy = t.unitsWithoutCopy;
+  out.copyBlack = t.copyStandIns;
+  out.copiesAsked = t.copies;
+  out.copiesOverLimit = t.copiesOverLimit;
+  out.depthCopies = t.depthCopies;
+  out.alphaRejected = t.alphaRejected;
 }
 } // namespace aurora::gx::vita

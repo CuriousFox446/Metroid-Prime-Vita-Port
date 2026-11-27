@@ -40,6 +40,9 @@
 #include <dolphin/gx/GXExtra.h>
 #include "port_pointer.h"
 #include "port_pointer_menu.h"
+#include "port_console.h"
+#include "port_log.h"
+#include "port_probe.h"
 #include "port_savestate.h"
 #include "port_text.h"
 
@@ -2381,6 +2384,72 @@ CIOWin::EMessageReturn CFrontEndUI::Update(float dt, CArchitectureQueue& queue) 
         } else {
           fprintf(stderr, "[continue] frame %u: slot 1 has no save or is not selected; "
                           "not pressing\n", frame);
+        }
+      }
+    }
+  }
+#endif
+#ifdef TARGET_PC
+  // A probe run's MP_PROBE_CONTINUE=<slot> (port_probe.h, 0.46.0 test 74): Title -> File Select -> that
+  // slot's save, as MP_SMOKE_CONTINUE walks to slot 1, by this screen's own state, so a press lands only
+  // when the screen takes input; the presses are the console's (`press`). Only Start on the title, and
+  // up, down and A on a ready file list are ever pressed: a card dialog is logged and left alone, so the
+  // run can never erase or format the card.
+  if (PortProbe::ContinueSlot() > 0 && x14_phase == kP_DisplayFrontEnd) {
+    static unsigned sTick = 0, sTitleAt = 0, sReadyAt = 0, sNextPress = 0, sPresses = 0, sMoves = 0;
+    static int sLastUi = -2;
+    static bool sDone = false;
+    ++sTick;
+    const int slot = PortProbe::ContinueSlot() - 1;
+    const int ui = xdc_saveUI.get() != nullptr ? xdc_saveUI->GetUIType() : -1;
+    if (x50_curScreen >= kS_FileSelect && ui != sLastUi) {
+      PortLog::Write("[probe] continue: the save screen's state %d\n", ui);
+      sLastUi = ui;
+    }
+    if (!sDone && IsInScreenNotTransitioning(kS_Title) &&
+        x58_fadeBlackTimer < 30.f - gpTweakGame->GetPressStartDelay()) {
+      if (sTitleAt == 0) {
+        sTitleAt = sTick;
+      } else if (sTick >= sTitleAt + 20 && sTick >= sNextPress && sPresses < 8 && PortConsoleIdle()) {
+        PortLog::Write("[probe] continue: the title takes input; pressing Start\n");
+        PortConsoleRun("press start 8");
+        sNextPress = sTick + 60;
+        ++sPresses;
+      }
+    }
+    SNewFileSelectFrame* files = xe0_frontendCardFrme.get();
+    if (!sDone && IsInScreenNotTransitioning(kS_FileSelect) && files != nullptr &&
+        xf0_optionsFrme.get() == nullptr && ui == CSaveGameScreen::kUIT_SaveReady && files->x10c_saveReady &&
+        files->x108_curTime >= 0.5f) {
+      if (sReadyAt == 0) {
+        sReadyAt = sTick;
+        for (int i = 0; i < 3; ++i) {
+          const CGameState::GameFileStateInfo* info = xdc_saveUI->GetGameData(i);
+          if (info == nullptr) {
+            PortLog::Write("[probe] continue: slot %d is empty\n", i + 1);
+          } else {
+            PortLog::Write("[probe] continue: slot %d: world %08X, played %.0f min, items %u%%\n", i + 1,
+                           static_cast< unsigned >(info->x8_mlvlId), info->x0_playTime / 60.0,
+                           static_cast< unsigned >(info->x18_itemPercent));
+          }
+        }
+      } else if (sTick >= sReadyAt + 120 && sTick >= sNextPress && PortConsoleIdle()) {
+        const int selection = files->x20_tablegroup_fileselect->GetUserSelection();
+        if (xdc_saveUI->GetGameData(slot) == nullptr) {
+          sDone = true;
+          PortLog::Write("[probe] continue: slot %d holds no save; not continuing (MP_PROBE_CONTINUE)\n", slot + 1);
+        } else if (selection != slot && sMoves < 6) {
+          PortConsoleRun(selection < slot ? "press down 6" : "press up 6");
+          sNextPress = sTick + 20;
+          ++sMoves;
+        } else if (selection == slot) {
+          sDone = true;
+          PortLog::Write("[probe] continue: pressing A on slot %d\n", slot + 1);
+          PortConsoleRun("press a 8");
+        } else {
+          sDone = true;
+          PortLog::Write("[probe] continue: slot %d could not be selected (the selection is %d); not continuing\n",
+                         slot + 1, selection + 1);
         }
       }
     }

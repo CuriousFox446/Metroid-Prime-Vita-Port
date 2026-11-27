@@ -38,6 +38,7 @@
 #include "port_room_liquid.h"
 #include "port_console.h"
 #include "port_controls.h"
+#include "port_probe.h"
 #include "port_input_user_presets.h"
 #include "port_mods.h"
 #include "port_savestate.h"
@@ -4241,6 +4242,50 @@ void CmdRando() {
   Finish();
 }
 
+// skip [minimap|hud|envfx|particles|gun|none] [on|off]: parts of the picture left out, for a probe
+// run's sections that measure what each costs (0.46.0 test 74; PortProbe::gSkips, never saved). With
+// no argument, what is left out.
+void CmdSkip() {
+  static const struct {
+    const char* name;
+    unsigned bit;
+  } kParts[] = {{"minimap", PortProbe::kSkipMinimap},
+                {"hud", PortProbe::kSkipHud},
+                {"envfx", PortProbe::kSkipEnvFx},
+                {"particles", PortProbe::kSkipParticles},
+                {"gun", PortProbe::kSkipGun}};
+  if (sCmd.args.size() >= 2) {
+    const std::string what = Lower(sCmd.args[1]);
+    const std::string state = sCmd.args.size() >= 3 ? Lower(sCmd.args[2]) : std::string("on");
+    if (state != "on" && state != "off") {
+      return Finish("usage: skip <minimap|hud|envfx|particles|gun|none> [on|off]");
+    }
+    if (what == "none") {
+      PortProbe::gSkips = 0;
+    } else {
+      unsigned bit = 0;
+      for (const auto& part : kParts) {
+        if (what == part.name) {
+          bit = part.bit;
+        }
+      }
+      if (bit == 0) {
+        return Finish("parts: minimap hud envfx particles gun, or none");
+      }
+      PortProbe::gSkips = state == "on" ? PortProbe::gSkips | bit : PortProbe::gSkips & ~bit;
+    }
+  }
+  std::string list;
+  for (const auto& part : kParts) {
+    if ((PortProbe::gSkips & part.bit) != 0) {
+      list += list.empty() ? "" : " ";
+      list += part.name;
+    }
+  }
+  Out("left out: %s", list.empty() ? "nothing" : list.c_str());
+  Finish();
+}
+
 void CmdWait() {
   unsigned frames = 0;
   if (sCmd.phase == 0) {
@@ -4573,6 +4618,8 @@ const CommandSpec kCommands[] = {
      "gyro <pitch> [yaw] [frames] fake gyro rates in rad/s (pitch > 0 tilts up; a flick is ~6)"},
     {"shot", CmdShot, nullptr, "shot                       take a screenshot and print its path"},
     {"wait", CmdWait, nullptr, "wait <frames>              let frames pass"},
+    {"skip", CmdSkip, nullptr,
+     "skip <minimap|hud|envfx|particles|gun|none> [on|off]  leave a part of the picture out (probe runs; never saved)"},
     {"probe", CmdProbe, nullptr,
      "probe [off|on|mirror|window]   the PBR reflection probe, or what PBR surfaces show of it"},
     {"roomgeo", CmdRoomGeo, nullptr,
@@ -4875,6 +4922,14 @@ bool PortConsoleEnabled() {
     Start();
   }
   return sEnabled;
+}
+
+bool PortConsoleIdle() {
+  if (sHasCommand) {
+    return false;
+  }
+  std::lock_guard< std::mutex > lock(sQueueMutex);
+  return sQueue.empty();
 }
 
 bool PortConsoleFrame(unsigned frame) {
