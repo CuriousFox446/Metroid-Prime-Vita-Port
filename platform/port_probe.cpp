@@ -235,18 +235,22 @@ struct Summary {
   double fps = 0, medianMs = 0, mainPct = 0, fifoPct = 0, gpuMs = 0, draws = 0;
   uint64_t leftOut = 0;
 };
-// The containers, in one object built on first use: Load runs from the Vita's vitaSetup (constructor
+// The containers, in one object made on first use: Load runs from the Vita's vitaSetup (constructor
 // priority 101), before the default-priority static constructors, which would reset namespace-scope
-// ones after it had filled them.
+// ones after it had filled them. Not a function-local static either: its guard (__cxa_guard_acquire)
+// takes a pthread lock, and pthreads are not up yet then; the lock failed and std::terminate ended
+// test 74 at start whenever probe.txt was on the card. A plain pointer, constant-initialized, and new.
 struct State {
   std::vector< Step > steps;
   std::vector< std::string > loadLines; // what Load printed, logged again once the log is open
   Section section;
   std::vector< Summary > summaries;
 };
+State* sState = nullptr;
 State& S() {
-  static State state;
-  return state;
+  if (sState == nullptr)
+    sState = new State;
+  return *sState;
 }
 
 void Log(const std::string& line) { PortLog::Write("[probe] %s\n", line.c_str()); }

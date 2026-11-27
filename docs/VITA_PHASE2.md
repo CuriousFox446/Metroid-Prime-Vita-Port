@@ -5892,3 +5892,15 @@ begins a frame, the snow 25,000 vertices).
 What to look for in test 74: copy `probe.txt` (staged beside the VPK) to `ux0:data/MetroidPrime/`, set
 `MP_PROBE_CONTINUE` to the slot of the save to use, start the game and leave it till it quits; then the
 log. Rename or remove probe.txt to play normally.
+
+## 0.46.0 test 75: the probe run starts
+
+Test 74 ended at start whenever probe.txt was on the card (the user's crash dump: the main thread in
+abort, from std::terminate, from `__cxa_guard_acquire` under `PortProbe::Load`). Load runs from
+`vitaSetup` (constructor priority 101, before the static constructors), and the probe kept its lists in
+a function-local static, whose thread-safe guard takes a pthread lock: pthreads are not up that early,
+the lock failed, and its exception ended the game. The lists are now made with a plain `new` on first
+use (a constant-initialized pointer), which needs no lock. Without probe.txt nothing changes. Nothing
+run from `vitaSetup` may use a function-local static.
+
+What to look for in test 75: the probe run as test 74's notes say.
