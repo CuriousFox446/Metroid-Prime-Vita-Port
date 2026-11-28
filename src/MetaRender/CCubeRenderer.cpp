@@ -812,16 +812,17 @@ void CCubeRenderer::HandleUnsortedModel(const CAreaListItem* areaListItem, CCube
 
   // 0.46.0 test 76: the world models' parts timed apart (test 75's probe: Main Plaza's unsorted
   // geometry took 12.6 ms a frame of the game thread, its surfaces' draws only part of it).
+  // Test 79: sampled (PORT_ZONE_SPARSE), as there are hundreds a frame.
   {
-    PORT_ZONE_TIMED("world model: arrays (SetArraysCurrent)");
+    PORT_ZONE_SPARSE("world model: arrays (SetArraysCurrent)");
     model.SetArraysCurrent();
   }
   {
-    PORT_ZONE_TIMED("world model: lights (ActivateLightsForModel)");
+    PORT_ZONE_SPARSE("world model: lights (ActivateLightsForModel)");
     ActivateLightsForModel(areaListItem, model);
   }
 
-  PORT_ZONE_TIMED("world model: its surfaces (DrawSurface)");
+  PORT_ZONE_SPARSE("world model: its surfaces (DrawSurface)");
   CCubeSurface surf(surfPtr);
   do {
     model.DrawSurface(surf, skNormalFlag);

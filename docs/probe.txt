@@ -1,11 +1,13 @@
 # Metroid Prime Vita probe run (platform/port_probe.cpp, 0.46.0 test 74). Copy to
-# ux0:data/MetroidPrime/probe.txt and start the game: it continues your save by itself, tours rooms of
-# every world (30 seconds each), measures what parts of the picture cost in Phendrana's snow, tries the
-# visors and the map screen, and quits by itself, about 15 minutes in all. Leave it running untouched,
-# then send ux0:data/MetroidPrime/metroid_prime_port.log. Rename or remove probe.txt to play normally.
+# ux0:data/MetroidPrime/probe.txt and start the game: it starts a new game by itself (in an empty
+# save slot, without saving), tours rooms of every world (30 seconds each), measures what parts of the
+# picture cost in Phendrana's snow, tries the visors and the map screen, and quits by itself, about 15
+# minutes in all. Leave it running untouched, then send ux0:data/MetroidPrime/metroid_prime_port.log.
+# Rename or remove probe.txt to play normally.
 #
-# The run warps between rooms (it never goes near a save station), saves no settings and no quick
-# resume state, and changes nothing on your memory card.
+# The run warps between rooms, saves no settings and no quick resume state, and changes nothing on
+# your memory card: a save station it lands at (the Landing Site's gunship) acts as with no card
+# (since 0.46.0 test 79; test 77's run answered the gunship's save prompt and saved).
 #
 # Lines: `MP_NAME=value` sets something for this run only; the rest is the route, one step a line:
 #   settle                  wait until the game has played 2 seconds in a row (after a warp's load)
@@ -15,10 +17,13 @@
 #   quit                    quit the game
 #   anything else           a console command: warp <world> <room>, visor, skip, press...
 
-# The save to continue: 1, 2 or 3 (the log lists each slot's world and play time). An empty slot
-# starts a new game instead, in the room MP_PROBE_WORLD names (world and room ids in hex; this is
-# Tallon Overworld's Landing Site, so the run skips the Frigate). Nothing is saved either way.
-MP_PROBE_CONTINUE=1
+# The save slot: 1, 2 or 3 (the log lists each slot's world and play time). A save there is
+# continued; an empty slot starts a new game instead, in the room MP_PROBE_WORLD names (world and room
+# ids in hex; this is Tallon Overworld's Landing Site, so the run skips the Frigate). Nothing is saved
+# either way. Slot 3 (0.46.0 test 79, slot 1 before): kept empty, every run starts from the same new
+# game, so two runs compare (test 78 continued another save than test 77 did, one whose map showed
+# more rooms, so its minimap and map screen cost more).
+MP_PROBE_CONTINUE=3
 MP_PROBE_WORLD=39F2DE28,B2701146
 # No damage (for this run only; never saved).
 MP_GODMODE=1
@@ -28,7 +33,7 @@ MP_FRAME_LIMIT=0
 MP_FRAME_LIMIT_30=0
 MP_FPS_CAP=0
 
-# The save's own room first, until it plays.
+# The game's first room, until it plays.
 settle
 
 # Tallon Overworld: the Landing Site (rain), with the scan visor for a while, and the Frigate Crash Site.

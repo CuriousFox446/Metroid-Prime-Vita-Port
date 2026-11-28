@@ -6007,3 +6007,40 @@ thread:
 What to look for in test 78: the probe run again (probe.txt staged again): the Landing Site's "CPU
 skinning here" zones and every room's frame times against test 77's; the `[clock]` line; the clock
 costs line; the rain's splashes on the arm cannon, the grapple arm and the Morph Ball as before.
+
+## 0.46.0 test 79: the gunship's rain, the surfaces measured, a probe that never saves
+
+Test 78's probe run (the user's log of 2026-11-28, 02:19):
+- **The `[clock]` line**: OSGetTime is called 33 times a frame, not thousands (test 17 had already left
+  out the particles' 1,400), and the game allocator not at all during play. Test 78's two cuts there
+  are worth nothing measurable. OSGetTime is 1.19 µs a call now (2.16); pthread_self 0.27 µs,
+  sceKernelGetThreadId 0.03.
+- **The rain**: the arm cannon and the grapple arm took the sparse path (0.28 ms each, about 0.7
+  before), but one model stayed at 3.07 ms a frame: the Landing Site's gunship. Its rain splashes come
+  from `CActorModelParticles` (a platform's, `CScriptPlatform` asks for them), whose hook test 78 left
+  out.
+- **Another save**: the run continued slot 1 as test 77's did, but that slot now held Tallon Overworld
+  at 1 minute, where test 77's found the Frigate at 0. Test 77's run had saved it itself: its settle
+  after the warp to the Landing Site waited at the gunship's save prompt, and the stall nudge pressed
+  A (the log has the card opened there). That save's map showed more rooms: the minimap drew 2.5
+  times what it did (278 begins a frame at the Landing Site, 112 in test 77) and the map screen 6
+  times (3,126 begins, 490), 15 FPS there (60). The other rooms were within a frame or two of test
+  77's.
+
+So test 79:
+- **CActorModelParticles sparse too**: every use of its points takes a few random ones (the fire, ash,
+  ice and electric effects on enemies, a platform's rain splashes), so its hook (`SetupHook`) sets
+  `PortSetPointGeneratorSparse`, and its point iterators are kept inside the count it is handed. The
+  gunship skins on the side worker, as does an enemy burning or frozen.
+- **The sparse points**: about 128 (256), taken without a division (the Vita's Cortex-A9 has none).
+- **The surfaces measured**: a sampled zone (`PORT_ZONE_SPARSE`: one call in 32 timed and weighted,
+  the others a plain counter's increment) around each surface's draw (`surface: all of it`), its
+  material (`SetCurrent`) and its display list; the world models' three zones are sampled the same
+  way now (hundreds a frame).
+- **A probe that never saves**: during a probe run a save station acts as with no memory card (it
+  refills and closes). The sample probe.txt continues slot 3, empty, so every run starts the same new
+  game at the Landing Site.
+
+What to look for in test 79: slot 3 empty (the log lists the slots). The probe run: the Landing
+Site's skinning zones (no "point generator" zone left), the surface zones, and the frame times
+against test 77's (a new game's state, as test 77's warped Frigate save mostly was).

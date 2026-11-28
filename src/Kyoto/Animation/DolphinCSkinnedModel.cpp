@@ -90,8 +90,9 @@ void* CSkinnedModel::sPointGenData;
 #ifdef TARGET_PC
 // PortSetPointGeneratorSparse: the generator set reads a few points only.
 static bool sPortPointGenSparse = false;
-// The vertices a sparse generator is handed at most, every Nth of the model's.
-static const int kPortSparsePoints = 256;
+// The vertices a sparse generator is handed, about: every Nth of the model's (test 79: 128, from
+// 256; a splash or a particle takes a few).
+static const int kPortSparsePoints = 128;
 #endif
 
 struct SSkinnedAllocation {

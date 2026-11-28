@@ -898,6 +898,10 @@ CCubeModel::PortInventoryScope::~PortInventoryScope() {
 
 void CCubeModel::DrawSurface(const CCubeSurface& surface, const CModelFlags& modelFlags) const {
 #ifdef TARGET_PC
+  // 0.46.0 test 79: a surface's draw in parts, sampled (thousands a frame): all of it, the
+  // material (SetCurrent), the display list; the rest is the port's own (the checks before the
+  // material, the PBR state, the tags).
+  PORT_ZONE_SPARSE("surface: all of it (DrawSurface)");
   // The pause screen's doll isn't a world draw: no filter there.
   SPortVisorGuard visorGuard;
   if (!sPortInventoryActive && visorGuard.Skip(surface)) {
@@ -998,7 +1002,10 @@ void CCubeModel::DrawSurface(const CCubeSurface& surface, const CModelFlags& mod
       CCubeMaterial::sPortTevLightSkip = CCubeMaterial::sPortAreaLights;
     }
   }
-  material.SetCurrent(drawFlags, surface, *this);
+  {
+    PORT_ZONE_SPARSE("surface: the material (SetCurrent)");
+    material.SetCurrent(drawFlags, surface, *this);
+  }
   CCubeMaterial::sPortTevLightSkip = 0;
   if (material.IsFlagSet(kStateFlag_PortHudGlow) && !material.IsFlagSet(kStateFlag_PortPBR)) {
     // Remastered's 3853595c on FRME_Helmet: rgb = T*v1 + T*ICNC (ICNC white), alpha T.a^2*v1.a,
@@ -1392,7 +1399,10 @@ void CCubeModel::DrawSurface(const CCubeSurface& surface, const CModelFlags& mod
     GXSetHudSample(hudSample, 0.f, 0.f);
   }
 #endif
-  surface.CallDisplayList();
+  {
+    PORT_ZONE_SPARSE("surface: its display list (CallDisplayList)");
+    surface.CallDisplayList();
+  }
 #ifdef TARGET_PC
   if (hudSample != 0) {
     GXSetHudSample(0, 0.f, 0.f);

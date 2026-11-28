@@ -426,6 +426,12 @@ void CActorModelParticles::SetupHook(TUniqueId uid) const {
   AUTO(it, FindSystem(uid));
   if (it != x0_items.end()) {
     CSkinnedModel::SetPointGeneratorFunc(const_cast< CItem* >(&*it), PointGenerator);
+#ifdef TARGET_PC
+    // 0.46.0 test 79: every use of the points takes a few random ones (the fire, ash, ice and
+    // electric effects, the rain's splashes on a platform: the Landing Site's gunship was 3.1 ms
+    // a frame of skinning on the game thread in test 78), so the model skins on the side worker.
+    CSkinnedModel::PortSetPointGeneratorSparse();
+#endif
   }
 }
 
@@ -660,6 +666,22 @@ static int GetNextBestPt(int start, const CVector3f* vertices, int count, CRando
 
 void CActorModelParticles::CItem::GeneratePoints(const CVector3f* vertices,
                                                  const CVector3f* normals, int count) {
+#ifdef TARGET_PC
+  // 0.46.0 test 79: the points they go on from may be of another count of vertices (a sparse
+  // set's, CSkinnedModel::PortSetPointGeneratorSparse).
+  if (count <= 0) {
+    return;
+  }
+  if (x80_ashPointIterator >= count) {
+    x80_ashPointIterator = 0;
+  }
+  if (xb0_icePointIterator >= count) {
+    xb0_icePointIterator = 0;
+  }
+  if (xc8_electricPointIterator >= count) {
+    xc8_electricPointIterator = 0;
+  }
+#endif
   for (int i = 0; i < 8; ++i) {
     CElementGen* const gen = x8_onFireGens[i].first.get();
     if (gen != nullptr) {

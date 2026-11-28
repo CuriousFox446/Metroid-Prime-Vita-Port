@@ -364,22 +364,22 @@ int CSkinRules::PortBuildSparsePointsAndNormals(const CModel& model, int stride,
   const uchar* srcNormals = static_cast< const uchar* >(model.GetCubeModel()->GetNormals());
   const int vecs = static_cast< int >(model.GetCubeModel()->NormalVecs());
   int written = 0;
+  int next = 0;  // the next vertex taken (every stride-th); no division (the Vita's core has none)
   int first = 0; // the bone's first vertex: each owns the next run, as in BuildBoneRange
   for (int b = 0; b < x0_virtualBones.size(); ++b) {
     const CVirtualBone& bone = x0_virtualBones[b];
-    const int count = bone.GetNumIndices();
-    int i = (stride - first % stride) % stride;
-    if (i < count) {
+    const int end = first + bone.GetNumIndices();
+    if (next < end) {
       const CTransform4f& xf = bone.GetTransform();
       const CMatrix3f& rot = bone.GetRotation();
-      for (; i < count; i += stride, ++written) {
-        const uchar* p = srcPoints + (first + i) * 12;
+      for (; next < end; next += stride, ++written) {
+        const uchar* p = srcPoints + next * 12;
         const float x = LoadBigFloat(p), y = LoadBigFloat(p + 4), z = LoadBigFloat(p + 8);
         float* out = points + written * 3;
         out[0] = xf.Get00() * x + xf.Get01() * y + xf.Get02() * z + xf.Get03();
         out[1] = xf.Get10() * x + xf.Get11() * y + xf.Get12() * z + xf.Get13();
         out[2] = xf.Get20() * x + xf.Get21() * y + xf.Get22() * z + xf.Get23();
-        const uchar* n = srcNormals + (first + i) * 12 * vecs;
+        const uchar* n = srcNormals + next * 12 * vecs;
         const float nx = LoadBigFloat(n), ny = LoadBigFloat(n + 4), nz = LoadBigFloat(n + 8);
         float* nout = normals + written * 3;
         nout[0] = nx * rot.Get00() + ny * rot.Get01() + nz * rot.Get02();
@@ -387,7 +387,7 @@ int CSkinRules::PortBuildSparsePointsAndNormals(const CModel& model, int stride,
         nout[2] = nx * rot.Get20() + ny * rot.Get21() + nz * rot.Get22();
       }
     }
-    first += count;
+    first = end;
   }
   return written;
 }

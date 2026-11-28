@@ -69,6 +69,9 @@ void Report(uint32_t frames, void (*write)(const char* line));
   static const uint32_t VITA_ZONE_CAT(portGxSource_, __LINE__) = ::PortGxSource::Register(name);                       \
   ::PortGxSource::Scope VITA_ZONE_CAT(portGxScope_, __LINE__) { VITA_ZONE_CAT(portGxSource_, __LINE__) }
 #define PORT_ZONE_TIMED(name) VITA_ZONE(name)
+// 0.46.0 test 79: as PORT_ZONE_TIMED for code run thousands of times a frame on the game thread
+// (each surface's draw): one call in 32 is timed, weighted (vita_profile::SparseZone).
+#define PORT_ZONE_SPARSE(name) VITA_ZONE_SPARSE(name)
 #define PORT_THINK_SCOPE(entity, pass)                                                                                 \
   ::PortThinkProfile::Scope VITA_ZONE_CAT(portThink_, __LINE__) { typeid(entity), ::PortThinkProfile::pass }
 #define PORT_PROFILE_SET_MAIN_THREAD() ::vita_profile::SetMainThread()
@@ -81,6 +84,7 @@ void Report(uint32_t frames, void (*write)(const char* line));
 #else
 #define PORT_ZONE(name)
 #define PORT_ZONE_TIMED(name)
+#define PORT_ZONE_SPARSE(name)
 #define PORT_THINK_SCOPE(entity, pass)
 #define PORT_PROFILE_SET_MAIN_THREAD()
 #define PORT_PROFILE_REPORT(frames, write)

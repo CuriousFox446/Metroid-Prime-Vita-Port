@@ -39,6 +39,7 @@
 #include "port_apclient.h"
 #include "port_debug.h"
 #include "port_livesplit.h"
+#include "port_probe.h"
 #include "port_room_env.h"
 #include "port_skip_cutscenes.h"
 #include "rstl/algorithm.hpp"
@@ -339,7 +340,14 @@ void CScriptSpecialFunction::AcceptScriptMsg(EScriptObjectMessage msg, TUniqueId
     }
     case kSF_SaveStation: {
       if (msg == kSM_Action) {
+#ifdef TARGET_PC
+        // 0.46.0 test 79: a probe run never saves: a station acts as with no card (it refills and
+        // closes). Test 77's run waited at the Landing Site's gunship, whose save prompt its stall
+        // nudge answered with A, and saved over the slot it had continued.
+        const bool noCard = gpGameState->CardSerial() == 0 || PortProbe::Active();
+#else
         const bool noCard = gpGameState->CardSerial() == 0;
+#endif
         mgr.PlayerState()->IncrPickUp(CPlayerState::kIT_EnergyTanks, 1);
         if (noCard) {
           SendScriptMsgs(kSS_Closed, mgr, kSM_None);

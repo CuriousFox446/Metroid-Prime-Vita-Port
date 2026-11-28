@@ -81,6 +81,45 @@ private:
   uint32_t m_weight = 0;
 };
 
+// 0.46.0 test 79: a zone for code run thousands of times a frame (each surface's draw): one call in
+// kSparseEvery is timed and counted, weighted by it; the others pay an increment of a plain counter
+// and a test, where a Zone's two atomics a call were too dear there. For the main thread's per-draw
+// code (the counter is no atomic: calls from two threads at once miscount the sampling, no more).
+constexpr uint32_t kSparseEvery = 32;
+
+class SparseZone {
+public:
+  SparseZone(Site& site, uint32_t& counter) noexcept {
+    if ((++counter & (kSparseEvery - 1)) != 0 || !Enabled()) {
+      return;
+    }
+    m_site = &site;
+    if (!site.linked.load(std::memory_order_acquire)) {
+      Link(site);
+    }
+    m_start = NowNs();
+  }
+  ~SparseZone() {
+    if (m_site == nullptr) {
+      return;
+    }
+    const uint64_t elapsed = (NowNs() - m_start) * kSparseEvery;
+    if (IsMainThread()) {
+      m_site->mainNs.fetch_add(elapsed, std::memory_order_relaxed);
+      m_site->mainCalls.fetch_add(kSparseEvery, std::memory_order_relaxed);
+    } else {
+      m_site->otherNs.fetch_add(elapsed, std::memory_order_relaxed);
+      m_site->otherCalls.fetch_add(kSparseEvery, std::memory_order_relaxed);
+    }
+  }
+  SparseZone(const SparseZone&) = delete;
+  SparseZone& operator=(const SparseZone&) = delete;
+
+private:
+  Site* m_site = nullptr;
+  uint64_t m_start = 0;
+};
+
 } // namespace vita_profile
 
 #define VITA_ZONE_CAT2(a, b) a##b
@@ -88,3 +127,9 @@ private:
 #define VITA_ZONE(name)                                                                                                \
   static ::vita_profile::Site VITA_ZONE_CAT(vitaZoneSite_, __LINE__){name};                                            \
   ::vita_profile::Zone VITA_ZONE_CAT(vitaZone_, __LINE__) { VITA_ZONE_CAT(vitaZoneSite_, __LINE__) }
+#define VITA_ZONE_SPARSE(name)                                                                                         \
+  static ::vita_profile::Site VITA_ZONE_CAT(vitaZoneSite_, __LINE__){name};                                            \
+  static uint32_t VITA_ZONE_CAT(vitaZoneCount_, __LINE__) = 0;                                                         \
+  ::vita_profile::SparseZone VITA_ZONE_CAT(vitaZone_, __LINE__) {                                                      \
+    VITA_ZONE_CAT(vitaZoneSite_, __LINE__), VITA_ZONE_CAT(vitaZoneCount_, __LINE__)                                    \
+  }
