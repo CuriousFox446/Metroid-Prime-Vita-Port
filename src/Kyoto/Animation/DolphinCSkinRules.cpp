@@ -358,6 +358,40 @@ void CSkinRules::PortBuildPointsAndNormals(const CModel& model, float* points,
   SkinPool::Get().Run(count, job);
 }
 
+int CSkinRules::PortBuildSparsePointsAndNormals(const CModel& model, int stride, float* points,
+                                                float* normals) const {
+  const uchar* srcPoints = static_cast< const uchar* >(model.GetCubeModel()->GetPositions());
+  const uchar* srcNormals = static_cast< const uchar* >(model.GetCubeModel()->GetNormals());
+  const int vecs = static_cast< int >(model.GetCubeModel()->NormalVecs());
+  int written = 0;
+  int first = 0; // the bone's first vertex: each owns the next run, as in BuildBoneRange
+  for (int b = 0; b < x0_virtualBones.size(); ++b) {
+    const CVirtualBone& bone = x0_virtualBones[b];
+    const int count = bone.GetNumIndices();
+    int i = (stride - first % stride) % stride;
+    if (i < count) {
+      const CTransform4f& xf = bone.GetTransform();
+      const CMatrix3f& rot = bone.GetRotation();
+      for (; i < count; i += stride, ++written) {
+        const uchar* p = srcPoints + (first + i) * 12;
+        const float x = LoadBigFloat(p), y = LoadBigFloat(p + 4), z = LoadBigFloat(p + 8);
+        float* out = points + written * 3;
+        out[0] = xf.Get00() * x + xf.Get01() * y + xf.Get02() * z + xf.Get03();
+        out[1] = xf.Get10() * x + xf.Get11() * y + xf.Get12() * z + xf.Get13();
+        out[2] = xf.Get20() * x + xf.Get21() * y + xf.Get22() * z + xf.Get23();
+        const uchar* n = srcNormals + (first + i) * 12 * vecs;
+        const float nx = LoadBigFloat(n), ny = LoadBigFloat(n + 4), nz = LoadBigFloat(n + 8);
+        float* nout = normals + written * 3;
+        nout[0] = nx * rot.Get00() + ny * rot.Get01() + nz * rot.Get02();
+        nout[1] = nx * rot.Get10() + ny * rot.Get11() + nz * rot.Get12();
+        nout[2] = nx * rot.Get20() + ny * rot.Get21() + nz * rot.Get22();
+      }
+    }
+    first += count;
+  }
+  return written;
+}
+
 #if defined(__vita__)
 // 0.42.0 test 18: the PS Vita's fourth core (CapUnlocker) skins the models while the game thread
 // goes on. Only the FIFO processor reads a skinned model's vertices (the draws hand GX their

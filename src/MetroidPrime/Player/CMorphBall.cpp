@@ -2150,6 +2150,9 @@ void CMorphBall::Render(const CStateManager& mgr, const CActorLights* lights) co
 
   if (x1c1c_rainSplashGen.get() != nullptr && x1c1c_rainSplashGen->IsRaining()) {
     CSkinnedModel::SetPointGeneratorFunc(x1c1c_rainSplashGen.get(), &CMorphBall::PointGenerator);
+#ifdef TARGET_PC
+    CSkinnedModel::PortSetPointGeneratorSparse(); // 0.46.0 test 78: the splashes read a few points
+#endif
   }
 
   const CModelFlags::EFlags otherFlags =

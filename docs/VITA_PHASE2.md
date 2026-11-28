@@ -5974,3 +5974,36 @@ What to look for in test 77: the helmet as before, in every visor (its arcs' cur
 them, the corners, the HUD lag when turning and jumping), and the X-ray visor's ring; the probe run
 again (probe.txt staged again): "HUD: the helmet" and the draws a frame against test 76's
 (`~/tools/probe.py <a> <b>`).
+
+## 0.46.0 test 78: speed round 3 (the rain's splashes, the allocator's clock, OSGetTime, the zones)
+
+Test 77's probe run (the user's log of 2026-11-28): every room 20 to 30% faster than in test 76 (the
+Landing Site 19.1 to 27.4 frames a second, Main Plaza 14.6 to 17.5, Lava Lake 14.1 to 18.3, Phendrana
+Shorelines 14.0 to 17.2, the map screen 37 to 60). The helmet went from 8.3-8.9 to 1.0 ms of the game
+thread a frame, the drawing (CMFGame::Draw) from 26-37 to 15-29 ms, and the GPU is down to 16-24 ms a
+frame (30 to 50% busy). The game thread is now the limit nearly everywhere (84 to 98% busy), the FIFO
+processor next (Main Plaza 91%, Phendrana Shorelines 92%, Reflecting Pool 89%). Four cuts on the game
+thread:
+- **The rain's splashes**: in the rain, three models a frame (the arm cannon, the grapple arm, the
+  Morph Ball) were skinned whole on the game thread, 4.5 ms a frame at the Landing Site, because their
+  rain splash generator reads the skinned vertices (CSkinnedModel's point generator). It reads three
+  random vertices a splash (`CRainSplashGenerator::GetNextBestPt`). Those models now skin on the side
+  worker as the others do, and the generator is handed every Nth vertex (256 at most), skinned on the
+  game thread from the same bones (`CSkinRules::PortBuildSparsePointsAndNormals`), with the real
+  normals (retail handed it the normals' address less the padding, a few floats early). The enemies'
+  model particles (`CActorModelParticles`) keep the whole model.
+- **The allocator's clock**: retail times every allocation into `gAllocatorTime`, which nothing reads,
+  with two `OSGetTick` calls: 4.3 µs an allocation on the Vita. Left out on the port.
+- **OSGetTime**: 2.16 µs a call (the log's clock costs), behind every CStopwatch. With the game clock
+  unscaled and unpaused and its anchors whole microseconds (always, unless a time scale was set), it
+  makes its ticks with integer maths alone (floor(µs × 81 / 2), exactly what the general path's two
+  64-bit divisions and double maths give).
+- **The zones** (MP_PROFILE, on by default on the Vita): each zone found its thread with pthread_self
+  at its end, some 1,500 a frame; it now compares an address on its own stack with the main thread's
+  stack. The clock costs line at the start has pthread_self's and sceKernelGetThreadId's costs too.
+- A `[clock]` line a second: the game's allocations and OSGetTime's calls a frame
+  (`~/tools/probe.py` shows its median per section).
+
+What to look for in test 78: the probe run again (probe.txt staged again): the Landing Site's "CPU
+skinning here" zones and every room's frame times against test 77's; the `[clock]` line; the clock
+costs line; the rain's splashes on the arm cannon, the grapple arm and the Morph Ball as before.

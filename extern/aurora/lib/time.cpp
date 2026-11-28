@@ -43,6 +43,22 @@ struct ClockState {
   std::atomic<int64_t> gameAnchor{0};
   std::atomic<uint64_t> requestedScaleBits{std::bit_cast<uint64_t>(1.0)};
   std::atomic<uint32_t> pauseReasons{0};
+  // 0.46.0 test 78: the anchors in microseconds while both are whole ones (microAnchors), for
+  // game_now_micros; set with them, under the sequence (publish_micros).
+  std::atomic<int64_t> nativeAnchorUs{0};
+  std::atomic<int64_t> gameAnchorUs{0};
+  std::atomic<bool> microAnchors{false};
+
+  ClockState() noexcept { publish_micros(); }
+
+  void publish_micros() noexcept {
+    const int64_t native = nativeAnchor.load(std::memory_order_relaxed);
+    const int64_t game = gameAnchor.load(std::memory_order_relaxed);
+    const bool whole = native % 1000 == 0 && game % 1000 == 0;
+    nativeAnchorUs.store(whole ? native / 1000 : 0, std::memory_order_relaxed);
+    gameAnchorUs.store(whole ? game / 1000 : 0, std::memory_order_relaxed);
+    microAnchors.store(whole, std::memory_order_relaxed);
+  }
 };
 static_assert(std::atomic<int64_t>::is_always_lock_free && std::atomic<uint64_t>::is_always_lock_free);
 
@@ -140,6 +156,7 @@ void set_scale(const float scale) noexcept {
   begin_write(clockState);
   rebase_locked(clockState, get_native_now());
   clockState.requestedScaleBits.store(std::bit_cast<uint64_t>(clampedScale), std::memory_order_relaxed);
+  clockState.publish_micros();
   end_write(clockState);
 }
 
@@ -162,6 +179,7 @@ void set_pause_reason(const PauseReason reason, const bool paused) noexcept {
   begin_write(clockState);
   rebase_locked(clockState, get_native_now());
   clockState.pauseReasons.store(paused ? (reasons | mask) : (reasons & ~mask), std::memory_order_relaxed);
+  clockState.publish_micros();
   end_write(clockState);
 }
 
@@ -178,7 +196,40 @@ void reset() noexcept {
   clockState.gameAnchor.store(0, std::memory_order_relaxed);
   clockState.requestedScaleBits.store(std::bit_cast<uint64_t>(1.0), std::memory_order_relaxed);
   clockState.pauseReasons.store(0, std::memory_order_relaxed);
+  clockState.publish_micros();
   end_write(clockState);
+}
+
+bool game_now_micros(int64_t& micros) noexcept {
+#if defined(__vita__)
+  if (s_nativeNow.load(std::memory_order_relaxed) != default_native_now) {
+    return false;
+  }
+  ClockState& clockState = state();
+  for (int attempt = 0; attempt < 4; ++attempt) {
+    const uint32_t before = clockState.sequence.load(std::memory_order_acquire);
+    if ((before & 1u) != 0) {
+      return false; // a writer is under way: the general path waits for it
+    }
+    const bool whole = clockState.microAnchors.load(std::memory_order_relaxed);
+    const int64_t nativeAnchorUs = clockState.nativeAnchorUs.load(std::memory_order_relaxed);
+    const int64_t gameAnchorUs = clockState.gameAnchorUs.load(std::memory_order_relaxed);
+    const uint64_t scaleBits = clockState.requestedScaleBits.load(std::memory_order_relaxed);
+    const uint32_t pauseReasons = clockState.pauseReasons.load(std::memory_order_relaxed);
+    const auto nowUs = static_cast<int64_t>(sceKernelGetProcessTimeWide());
+    std::atomic_thread_fence(std::memory_order_acquire);
+    if (clockState.sequence.load(std::memory_order_relaxed) != before) {
+      continue;
+    }
+    if (!whole || pauseReasons != 0 || scaleBits != std::bit_cast<uint64_t>(1.0)) {
+      return false;
+    }
+    // game_now's gameAnchor + (now - nativeAnchor) * 1.0, all whole microseconds: exact.
+    micros = gameAnchorUs + (nowUs - nativeAnchorUs);
+    return true;
+  }
+#endif
+  return false;
 }
 
 } // namespace internal

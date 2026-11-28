@@ -8,6 +8,7 @@
 
 #if defined(__vita__)
 #include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/threadmgr.h>
 #include <pthread.h>
 #else
 #include <chrono>
@@ -19,6 +20,10 @@ namespace {
 std::atomic<Site*> g_sites{nullptr};
 #if defined(__vita__)
 pthread_t g_mainThread{};
+// 0.46.0 test 78: the main thread's stack, [low, high): a zone's thread is told by an address on
+// its own stack, where pthread_self was a lookup in every zone's end (some 1,500 a frame).
+uintptr_t g_mainStackLow = 0;
+uintptr_t g_mainStackHigh = 0;
 #else
 std::thread::id g_mainThread{};
 #endif
@@ -51,6 +56,11 @@ bool IsMainThread() noexcept {
     return false;
   }
 #if defined(__vita__)
+  if (g_mainStackHigh != 0) {
+    volatile char probe = 0;
+    const auto here = reinterpret_cast<uintptr_t>(&probe);
+    return here >= g_mainStackLow && here < g_mainStackHigh;
+  }
   return pthread_equal(pthread_self(), g_mainThread) != 0;
 #else
   return std::this_thread::get_id() == g_mainThread;
@@ -60,6 +70,19 @@ bool IsMainThread() noexcept {
 void SetMainThread() noexcept {
 #if defined(__vita__)
   g_mainThread = pthread_self();
+  SceKernelThreadInfo info{};
+  info.size = sizeof(info);
+  volatile char probe = 0;
+  const auto here = reinterpret_cast<uintptr_t>(&probe);
+  if (sceKernelGetThreadInfo(sceKernelGetThreadId(), &info) >= 0 && info.stack != nullptr && info.stackSize > 0) {
+    const auto low = reinterpret_cast<uintptr_t>(info.stack);
+    const uintptr_t high = low + static_cast<uintptr_t>(info.stackSize);
+    // The range must hold this very frame, or it is not this thread's stack.
+    if (here >= low && here < high) {
+      g_mainStackLow = low;
+      g_mainStackHigh = high;
+    }
+  }
 #else
   g_mainThread = std::this_thread::get_id();
 #endif

@@ -94,6 +94,16 @@ void CRainSplashGenerator::GeneratePoints(const CVector3f* vertices, const CVect
 
   if (x20_generateTimer > x24_generateInterval) {
     int pt = x34_curPoint;
+#ifdef TARGET_PC
+    // 0.46.0 test 78: the point it goes on from may be of another count of vertices (a sparse
+    // set's, CSkinnedModel::PortSetPointGeneratorSparse, or another model's).
+    if (count <= 0) {
+      return;
+    }
+    if (pt >= count) {
+      pt = 0;
+    }
+#endif
     for (int i = 0; i < x44_genRate; ++i) {
       if (x40_queueSize >= x0_rainSplashes.size()) {
         break;

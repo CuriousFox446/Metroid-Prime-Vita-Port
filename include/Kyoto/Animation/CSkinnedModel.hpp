@@ -50,6 +50,15 @@ public:
   static void SetPointGeneratorFunc(void*,
                                     void (*)(void*, const CVector3f*, const CVector3f*, int));
   static void ClearPointGeneratorFunc();
+#ifdef TARGET_PC
+  // 0.46.0 test 78: the point generator just set reads only a few of the points it is handed, as
+  // the rain's splashes do (three random vertices a splash, CRainSplashGenerator::GetNextBestPt).
+  // On the PS Vita the model then skins on the side worker as one without a generator, and the
+  // generator is handed every Nth vertex, skinned here (PortGenerateSparsePoints): skinning the
+  // whole model on the game thread for it was 4.5 ms a frame at the Landing Site. Cleared with
+  // the generator (and by setting another).
+  static void PortSetPointGeneratorSparse();
+#endif
 #if VERSION >= VERSION_GM8P_00 && VERSION != VERSION_GM8E_02
   static void SetSkinningBuffer(void* buffer, int size);
 #endif
@@ -87,6 +96,8 @@ private:
   // workspace is written again or freed (PortWaitSkinJob).
   void PortFenceSkinJob() const;
   void PortWaitSkinJob() const;
+  // The sparse generator's points (PortSetPointGeneratorSparse), from the bones as Calculate left them.
+  void PortGenerateSparsePoints() const;
 #endif
 
   TLockedToken< CModel > x4_model;

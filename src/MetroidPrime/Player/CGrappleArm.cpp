@@ -213,6 +213,7 @@ void CGrappleArm::Render(const CStateManager& mgr, const CVector3f& pos, const C
                                       CModelFlags::kF_DrawNormal);
       if (x3a4_rainSplashGenerator.get() && x3a4_rainSplashGenerator->IsRaining()) {
         CSkinnedModel::SetPointGeneratorFunc(x3a4_rainSplashGenerator.get(), PointGenerator);
+        CSkinnedModel::PortSetPointGeneratorSparse(); // 0.46.0 test 78: the splashes read a few points
       }
       RenderXRayModel(mgr, xf, xrayFlags);
       if (x3a4_rainSplashGenerator.get() && x3a4_rainSplashGenerator->IsRaining()) {
@@ -238,6 +239,9 @@ void CGrappleArm::Render(const CStateManager& mgr, const CVector3f& pos, const C
     const CActorLights* useLights = xray ? nullptr : lights;
     if (x3a4_rainSplashGenerator.get() && x3a4_rainSplashGenerator->IsRaining()) {
       CSkinnedModel::SetPointGeneratorFunc(x3a4_rainSplashGenerator.get(), PointGenerator);
+#ifdef TARGET_PC
+      CSkinnedModel::PortSetPointGeneratorSparse(); // 0.46.0 test 78: the splashes read a few points
+#endif
     }
     x0_grappleArmModel->Render(mgr, xf, useLights, useFlags);
     if (x3a4_rainSplashGenerator.get() && x3a4_rainSplashGenerator->IsRaining()) {

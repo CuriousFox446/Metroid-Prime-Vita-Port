@@ -196,6 +196,10 @@ OSTime OSGetSystemTime(void);
  * Use only for elapsed-time measurements.
  */
 OSTime OSGetNativeTime(void);
+/**
+ * Port extension (0.46.0 test 78): OSGetTime's calls since the last call (counted on the PS Vita).
+ */
+u32 OSPortTakeTimeCalls(void);
 
 #define OS_CONSOLE_MASK        0xF0000000
 #define OS_CONSOLE_RETAIL      0x00000000

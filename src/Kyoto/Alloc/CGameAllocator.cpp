@@ -29,6 +29,18 @@ static const char* string_NULL = "<NULL>";
 static const char* string_SOURCE_MODULE_UNLOADED = "<SOURCE MODULE UNLOADED>";
 static const char* string_ = "";
 static int gAllocatorTime = 0;
+#ifdef TARGET_PC
+// 0.46.0 test 78: retail times every allocation into gAllocatorTime, which nothing reads; on the
+// port each OSGetTick is a clock read (OSGetTime: 2.16 us a call on the PS Vita), two an
+// allocation. The port leaves the timing out and counts the allocations instead.
+static uint sPortAllocations = 0;
+
+uint CGameAllocator::PortTakeAllocations() {
+  const uint count = sPortAllocations;
+  sPortAllocations = 0;
+  return count;
+}
+#endif
 
 template < typename U1, typename U2 >
 static inline U1 T_round_up(U2 val, int align) {
@@ -158,7 +170,11 @@ void* CGameAllocator::Alloc(size_t size, const EHint hint, const EScope scope, c
   if (size > static_cast<size_t>(UINT32_MAX) - 31) {
     return nullptr;
   }
+#ifdef TARGET_PC
+  ++sPortAllocations;
+#else
   const OSTick startTick = OSGetTick();
+#endif
 
   if (hint & kHI_RoundUpLen) {
     size = T_round_up< size_t, size_t >(size, 32);
@@ -183,7 +199,9 @@ void* CGameAllocator::Alloc(size_t size, const EHint hint, const EScope scope, c
     }
 
     if (buf != nullptr) {
+#ifndef TARGET_PC
       gAllocatorTime += (OSGetTick() - startTick);
+#endif
       return buf;
     }
     x70_ = 25;
@@ -210,7 +228,9 @@ void* CGameAllocator::Alloc(size_t size, const EHint hint, const EScope scope, c
     }
 
     if (buf != nullptr) {
+#ifndef TARGET_PC
       gAllocatorTime += OSGetTick() - startTick;
+#endif
       return buf;
     }
 
@@ -271,7 +291,9 @@ void* CGameAllocator::Alloc(size_t size, const EHint hint, const EScope scope, c
   }
 
   UpdateAllocDebugStats(size, roundedSize, tmp);
+#ifndef TARGET_PC
   gAllocatorTime += OSGetTick() - startTick;
+#endif
   return ++info;
 }
 

@@ -4270,10 +4270,15 @@ void log_clock_costs() noexcept {
     mutex.unlock();
   });
   const double threadLocal = per_call([] { touch_thread_local(); });
+  // 0.46.0 test 78: what telling the main thread cost the zones (pthread_self, before) and the
+  // kernel's own thread id.
+  const pthread_t self = pthread_self();
+  const double selfCost = per_call([&sink, self] { sink = sink + pthread_equal(pthread_self(), self); });
+  const double threadId = per_call([&sink] { sink = sink + sceKernelGetThreadId(); });
   Log.info("clock costs (us a call, over {}): OSGetTime {:.2f}, steady_clock::now {:.2f}, sceKernelGetProcessTimeWide "
            "{:.2f}; a std::shared_mutex read lock and unlock {:.2f}, a std::mutex lock and unlock {:.2f}, a "
-           "thread_local access {:.2f}",
-           kCalls, osTime, steady, process, sharedLock, mutexLock, threadLocal);
+           "thread_local access {:.2f}, pthread_self {:.2f}, sceKernelGetThreadId {:.2f}",
+           kCalls, osTime, steady, process, sharedLock, mutexLock, threadLocal, selfCost, threadId);
 }
 
 // Whether `dir` holds no file at any depth (folders alone, or nothing).

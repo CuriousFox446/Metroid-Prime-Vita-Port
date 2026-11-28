@@ -48,6 +48,7 @@
 #include <dolphin/gx/GXExtra.h>
 
 #include "Kyoto/Alloc/CMemory.hpp"
+#include "Kyoto/Alloc/CGameAllocator.hpp"
 #include "Kyoto/Audio/CDSPStreamManager.hpp"
 #include "Kyoto/Audio/CAudioGroupSet.hpp"
 #include "Kyoto/Audio/CSfxManager.hpp"
@@ -1468,6 +1469,14 @@ int CMain::RsMain(int argc, const char* const* argv) {
               CGraphics::PortTakeLightStats(loads, repeats);
               PortLog::Write("[lights] per frame: %.1f light loads, %.1f of them repeats of the slot's last, not sent\n",
                              loads / frames, repeats / frames);
+            }
+            {
+              // 0.46.0 test 78: the game's allocations (two clock reads each in retail, none on the
+              // port now) and OSGetTime's calls (behind every CStopwatch).
+              const uint allocations = CGameAllocator::PortTakeAllocations();
+              const uint clockReads = OSPortTakeTimeCalls();
+              PortLog::Write("[clock] per frame: %.0f game allocations, %.0f OSGetTime calls\n", allocations / frames,
+                             clockReads / frames);
             }
             // The zone profiler's breakdown of the same frames (Vita, MP_PROFILE).
             PORT_PROFILE_REPORT(sFrames, [](const char* line) { PortLog::Write("%s", line); });

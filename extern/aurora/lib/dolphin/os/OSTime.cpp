@@ -4,6 +4,7 @@
 #include <mutex>
 
 #include "internal.hpp"
+#include "../../time_internal.hpp"
 #include <aurora/time.hpp>
 #include <dolphin/os.h>
 
@@ -22,6 +23,8 @@ OSTime s_gameEpochOffset;
 // Set once the epoch is: OSGetTime runs thousands of times a frame, and std::call_once's every call
 // (its thread-local callable, pthread_once) was not free on the PS Vita (0.42.0 test 17).
 std::atomic<bool> s_gameEpochReady{false};
+// 0.46.0 test 78: OSGetTime's calls, for the probe (OSPortTakeTimeCalls).
+std::atomic<uint32_t> s_timeCalls{0};
 
 #if defined(__cpp_lib_chrono) && __cpp_lib_chrono >= 201907L && !_WIN32
 #define CHRONO_TIME_WORKS 1
@@ -115,8 +118,22 @@ OSTick OSGetTick() { return OSGetTime() & 0xFFFFFFFF; }
 
 OSTime OSGetTime() {
   ensure_game_epoch();
+#if defined(__vita__)
+  s_timeCalls.fetch_add(1, std::memory_order_relaxed);
+  // 0.46.0 test 78: the unscaled game clock in whole microseconds (aurora::time::internal::
+  // game_now_micros) makes the ticks with integer maths alone: duration_to_ticks of its
+  // nanoseconds is floor(ns * 81 / 2000), floor(us * 81 / 2) here. Its two 64-bit divisions and
+  // the clock's double maths were most of OSGetTime's 2.16 us a call, behind every CStopwatch.
+  static_assert(OS_TIMER_CLOCK == 40500000);
+  int64_t micros = 0;
+  if (aurora::time::internal::game_now_micros(micros) && micros >= 0) {
+    return s_gameEpochOffset + ((micros * 81) >> 1);
+  }
+#endif
   return s_gameEpochOffset + duration_to_ticks(aurora::time::game_clock::now().time_since_epoch());
 }
+
+u32 OSPortTakeTimeCalls() { return s_timeCalls.exchange(0, std::memory_order_relaxed); }
 
 OSTime OSGetNativeTime() { return duration_to_ticks(aurora::time::native_clock::now().time_since_epoch()); }
 

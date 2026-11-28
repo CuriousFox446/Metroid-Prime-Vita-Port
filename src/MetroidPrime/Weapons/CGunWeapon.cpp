@@ -583,6 +583,9 @@ void CGunWeapon::Draw(const bool drawSuitArm, const CStateManager& mgr, const CT
 
   if (x1bc_rainSplashGenerator && x1bc_rainSplashGenerator->IsRaining()) {
     CSkinnedModel::SetPointGeneratorFunc(x1bc_rainSplashGenerator, &CGunWeapon::PointGenerator);
+#ifdef TARGET_PC
+    CSkinnedModel::PortSetPointGeneratorSparse(); // 0.46.0 test 78: the splashes read a few points
+#endif
   }
 
   if (mgr.GetThermalDrawFlag() == kTD_Hot && x200_beamId != CPlayerState::kBI_Ice) {

@@ -87,6 +87,12 @@ void Record(int points, Clock::time_point start) {
 
 CSkinnedModel::TPointGenFunc CSkinnedModel::sPointGen;
 void* CSkinnedModel::sPointGenData;
+#ifdef TARGET_PC
+// PortSetPointGeneratorSparse: the generator set reads a few points only.
+static bool sPortPointGenSparse = false;
+// The vertices a sparse generator is handed at most, every Nth of the model's.
+static const int kPortSparsePoints = 256;
+#endif
 
 struct SSkinnedAllocation {
   SSkinnedAllocation(void* ptr, int w1, ushort w2) : x0_ptr(ptr), x4_unk1(w1), x8_unk2(w2) {}
@@ -301,6 +307,9 @@ void CSkinnedModel::Calculate(const CPoseAsTransforms& pose,
   size_t vertSize = x10_skinRules->GetNumPoints() * sizeof(CVector3f);
   size_t normSize = x10_skinRules->GetNumNormals() * NormalStride(**x4_model);
   float* verts;
+#ifdef TARGET_PC
+  bool sideJob = false; // the side worker makes the vertices (PS Vita)
+#endif
 
   if (workVerts != nullptr) {
     verts = workVerts;
@@ -359,11 +368,14 @@ void CSkinnedModel::Calculate(const CPoseAsTransforms& pose,
     // 0.42.0 test 18: on the fourth core (CSkinRules::PortSubmitPointsAndNormals), when nothing here
     // reads the vertices before the draws (a morph, a point generator, the verify run) and they go
     // to this model's own workspace (the swarms' shared ones are posed once and drawn for many).
-    if (workVerts == nullptr && !morphEffect.valid() && sPointGen == nullptr && !PortSkin::Verify() &&
-        x10_skinRules->GetNumPoints() >= PortSkin::kSideJobMinPoints) {
+    // 0.46.0 test 78: a sparse point generator (the rain's splashes) reads points of its own, made
+    // after (PortGenerateSparsePoints).
+    if (workVerts == nullptr && !morphEffect.valid() && (sPointGen == nullptr || sPortPointGenSparse) &&
+        !PortSkin::Verify() && x10_skinRules->GetNumPoints() >= PortSkin::kSideJobMinPoints) {
       xPortSkinJob = x10_skinRules->PortSubmitPointsAndNormals(
           **x4_model, verts, normals, reinterpret_cast< uchar* >(verts) + vertSize,
           static_cast< uint >(alignedVertSize - vertSize));
+      sideJob = true;
     } else
 #endif
     {
@@ -402,6 +414,12 @@ void CSkinnedModel::Calculate(const CPoseAsTransforms& pose,
   }
 
   if (sPointGen != nullptr) {
+#ifdef TARGET_PC
+    if (sideJob) {
+      PortGenerateSparsePoints();
+      return;
+    }
+#endif
     const CVector3f* positions = reinterpret_cast< const CVector3f* >(verts);
     sPointGen(sPointGenData, positions, positions + x10_skinRules->GetNumPoints(),
               x10_skinRules->GetNumPoints());
@@ -580,9 +598,37 @@ void CSkinnedModel::SetPointGeneratorFunc(void* data, void (*func)(void*, const 
                                                                    const CVector3f*, int)) {
   sPointGen = func;
   sPointGenData = data;
+#ifdef TARGET_PC
+  sPortPointGenSparse = false;
+#endif
 }
 
-void CSkinnedModel::ClearPointGeneratorFunc() { sPointGen = nullptr; }
+#ifdef TARGET_PC
+void CSkinnedModel::PortSetPointGeneratorSparse() { sPortPointGenSparse = sPointGen != nullptr; }
+
+void CSkinnedModel::PortGenerateSparsePoints() const {
+  PORT_ZONE_TIMED("CPU skinning here: every Nth vertex for the rain splashes");
+  static std::vector< float > sPoints;
+  const int points = x10_skinRules->GetNumPoints();
+  const int stride = points > kPortSparsePoints ? points / kPortSparsePoints : 1;
+  const int most = (points + stride - 1) / stride;
+  sPoints.resize(static_cast< size_t >(most) * 6);
+  float* const positions = sPoints.data();
+  float* const normals = positions + static_cast< size_t >(most) * 3;
+  const int count = x10_skinRules->PortBuildSparsePointsAndNormals(**x4_model, stride, positions, normals);
+  if (count > 0) {
+    sPointGen(sPointGenData, reinterpret_cast< const CVector3f* >(positions),
+              reinterpret_cast< const CVector3f* >(normals), count);
+  }
+}
+#endif
+
+void CSkinnedModel::ClearPointGeneratorFunc() {
+  sPointGen = nullptr;
+#ifdef TARGET_PC
+  sPortPointGenSparse = false;
+#endif
+}
 
 float* CSkinnedModel::AllocateNewWorkspace(float** vertOut) {
   const CSkinRules* skinRules = *x10_skinRules;

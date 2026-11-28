@@ -96,6 +96,10 @@ public:
   bool Initialize(COsContext& ctx);
   void Shutdown();
   void* Alloc(size_t size, EHint hint, EScope scope, EType type, const CCallStack& cs) override;
+#ifdef TARGET_PC
+  // 0.46.0 test 78: the calls to Alloc since the last call (for the probe's [clock] line).
+  static uint PortTakeAllocations();
+#endif
   SGameMemInfo* FindFreeBlock(uint);
   SGameMemInfo* FindFreeBlockFromTopOfHeap(uint);
   uint FixupAllocPtrs(SGameMemInfo*, const uint, uint, EHint, const CCallStack&);

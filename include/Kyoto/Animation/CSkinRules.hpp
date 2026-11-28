@@ -32,6 +32,11 @@ public:
   // here (no worker, or a model the threads split).
   uint PortSubmitPointsAndNormals(const CModel& model, float* points, float* normals, uchar* pad,
                                   uint padBytes) const;
+  // Port (0.46.0 test 78): every `stride`-th vertex's skinned position and normal (an NBT entry's
+  // N), packed, as PortBuildPointsAndNormals makes them; returns how many. For a point generator
+  // that reads a few points only (CSkinnedModel::PortSetPointGeneratorSparse).
+  int PortBuildSparsePointsAndNormals(const CModel& model, int stride, float* points,
+                                      float* normals) const;
 #endif
   int GetNumPoints() const { return x10_vertexCount; }
   int GetNumNormals() const { return x14_normalCount; }
