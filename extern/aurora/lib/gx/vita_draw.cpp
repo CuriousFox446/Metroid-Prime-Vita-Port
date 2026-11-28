@@ -1969,9 +1969,13 @@ int resolve_units(vita_gl::TexUnit units[kTexUnits], const TcgConfig* tcgs[kTexU
 // fixed-function state. Working it out is most of a call's cost, so it is kept: for the next
 // draws while no register it reads changes (the Vita's own dirty bits, DirtyBits), and in a cache
 // by a hash of that state for when a material comes back.
-struct Material {
+// 0.46.0 test 81: what a set's search reads (hash, valid, used) at the front, the entry on a 32-byte
+// line (the Cortex-A9's): one line a way, where `used` at the end made two, some of 1.8 MiB gone
+// cold since the last frame.
+struct alignas(32) Material {
   u64 hash = 0;
   bool valid = false;
+  u32 used = 0;       // sMaterialClock at its last use, for the set's replacement
   u32 window = 0;     // the stats window it was last used in (log_stats frees the idle ones)
   int unitCount = 0;  // -1: a texture without a Vita copy (resolve_units)
   bool alphaMatters = false; // its alpha test or blending reads the fragment's alpha
@@ -1997,7 +2001,6 @@ struct Material {
   const TevProgram* alphaProgram = nullptr;
   u64 alphaFamily = 0;
   vita_gl::RenderState alphaState;
-  u32 used = 0; // sMaterialClock at its last use, for the set's replacement
 };
 // Sets of four, the least recently used of a set replaced: the frigate's heavy rooms keep about a
 // thousand materials alive, which in 1024 direct-mapped slots evicted each other (some 210 worked
@@ -2105,7 +2108,16 @@ u64 texture_key(u32 usedMaps, bool& readsCopy) noexcept {
   // often its replacement made it resolve again: a material drawn while a replacement (a prompt's
   // icon) was still loading took the game's texture, and kept it (the bind generation, which the
   // replacement moves too, is in the key only for an EFB copy's slot).
-  u32 textures[MaxTextures][13]{};
+  // 0.46.0 test 81: the used maps' words alone, each led by its slot, where every slot's were hashed
+  // (416 bytes, the unused ones zero: XXH3's long path, for most draws that changed a texture). The
+  // same maps make the same words, so a material is named as before; the key is held in memory only
+  // (sMaterials), never written anywhere.
+  u32 words[MaxTextures * 14];
+  u32 n = 0;
+  // Aurora's bind generation moves at every EFB copy (several a frame), and a static texture is
+  // already named by its identity above; only a slot holding a copy's destination resolves to
+  // something new when it moves (the key takes the generation in then: material_hash).
+  readsCopy = false;
   for (u32 i = 0; i < MaxTextures; ++i) {
     if ((usedMaps & (1u << i)) == 0) {
       continue;
@@ -2115,31 +2127,25 @@ u64 texture_key(u32 usedMaps, bool& readsCopy) noexcept {
     const bool palette = format == GX_TF_C4 || format == GX_TF_C8 || format == GX_TF_C14X2;
     const GXTlutObj_* tlut =
         palette && static_cast<size_t>(obj.tlut) < s.loadedTluts.size() ? &s.loadedTluts[obj.tlut] : nullptr;
-    textures[i][0] = static_cast<u32>(reinterpret_cast<uintptr_t>(obj.data));
-    textures[i][1] = obj.texObjId;
-    textures[i][2] = obj.texDataVersion;
-    textures[i][3] = obj.mode0;
-    textures[i][4] = obj.mode1;
-    textures[i][5] = obj.image0;
-    textures[i][6] = obj.mWidth;
-    textures[i][7] = obj.mHeight;
-    textures[i][8] = obj.mFormat;
-    textures[i][9] = obj.flags;
-    textures[i][10] = tlut != nullptr ? tlut->tlutObjId : 0;
-    textures[i][11] = tlut != nullptr ? tlut->tlutDataVersion : 0;
-    textures[i][12] = texture::replacement_version(obj.texObjId);
+    u32* const w = &words[n];
+    w[0] = i;
+    w[1] = static_cast<u32>(reinterpret_cast<uintptr_t>(obj.data));
+    w[2] = obj.texObjId;
+    w[3] = obj.texDataVersion;
+    w[4] = obj.mode0;
+    w[5] = obj.mode1;
+    w[6] = obj.image0;
+    w[7] = obj.mWidth;
+    w[8] = obj.mHeight;
+    w[9] = obj.mFormat;
+    w[10] = obj.flags;
+    w[11] = tlut != nullptr ? tlut->tlutObjId : 0;
+    w[12] = tlut != nullptr ? tlut->tlutDataVersion : 0;
+    w[13] = texture::replacement_version(obj.texObjId);
+    n += 14;
+    readsCopy = readsCopy || s.copyTextures.contains(obj.data);
   }
-  // Aurora's bind generation moves at every EFB copy (several a frame), and a static texture is
-  // already named by its identity above; only a slot holding a copy's destination resolves to
-  // something new when it moves (the key takes the generation in then: material_hash).
-  readsCopy = false;
-  for (u32 i = 0; i < MaxTextures; ++i) {
-    if ((usedMaps & (1u << i)) != 0 && s.copyTextures.contains(s.loadedTextures[i].data)) {
-      readsCopy = true;
-      break;
-    }
-  }
-  return XXH3_64bits(textures, sizeof(textures));
+  return XXH3_64bits(words, n * sizeof(u32));
 }
 
 // The key's parts as the last draw that worked them out left them.
@@ -2218,6 +2224,7 @@ const Material& current_material() noexcept {
   sLastGeneration = generation;
   bool readsCopy = false;
   const u64 hash = material_hash(changed, generation, readsCopy);
+  vita_gl::fifo_clock::mark(vita_gl::fifo_clock::kMaterialKey);
   // Its set: the entry holding it, else an empty one, else the least recently used.
   Material* const set = &sMaterials[(hash % kMaterialSets) * kMaterialWays];
   Material* found = nullptr;
@@ -2548,6 +2555,7 @@ void record_draw(const std::shared_ptr<vita_gl::Mesh>& mesh, const Material& mat
     // Never more than the program declares (the generators' types made both counts).
     inputs.vertexCount = static_cast<u8>(std::min(row, program.vertexCount));
     inputs.constantCount = static_cast<u8>(program.constantCount);
+    vita_gl::fifo_clock::mark(vita_gl::fifo_clock::kRows);
     // Into the frame's rows, unless they repeat this program's last ones there: the draw then points
     // at those, and the render worker sends nothing.
     const u32 serial = vita_gl::recording_serial();
@@ -2566,6 +2574,7 @@ void record_draw(const std::shared_ptr<vita_gl::Mesh>& mesh, const Material& mat
     };
     place(vertex, inputs.vertexCount, program.vertexAt);
     place(constants, inputs.constantCount, program.constantsAt);
+    vita_gl::fifo_clock::mark(vita_gl::fifo_clock::kRowsPlace);
     inputs.vertexAt = program.vertexAt;
     inputs.constantsAt = program.constantsAt;
     inputs.state = programState;
@@ -2581,7 +2590,9 @@ void record_draw(const std::shared_ptr<vita_gl::Mesh>& mesh, const Material& mat
   sStats.culled += state.cullFace != 0 ? 1 : 0;
   const vita_gl::ScreenRect viewport = draw.viewport;
   const vita_gl::ScreenRect scissor = draw.scissor;
+  vita_gl::fifo_clock::mark(vita_gl::fifo_clock::kRecord);
   vita_gl::record(std::move(draw));
+  vita_gl::fifo_clock::mark(vita_gl::fifo_clock::kRecordPush);
   ++sStats.recorded;
   ++sStats.drawsByUnits[material.unitCount];
   if (material.alphaProgram != nullptr) {

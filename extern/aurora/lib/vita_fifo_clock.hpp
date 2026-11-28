@@ -29,6 +29,12 @@ enum Section : uint8_t {
   kEndTextures, // texture::end_frame
   kEndFinish,   // gfx::finish
   kEndFrame,    // gfx::end_frame and the rest of the frame end
+  // 0.46.0 test 81, parts of the ones above (each mark also costs the clock's read, ~0.7 us: the
+  // [fifo marks] line counts them a timed frame, so a tool can take that out):
+  kListFind,    // a list call's command read and its list found (resident::find); dispatch the rest
+  kMaterialKey, // current_material's key worked out (material_hash); material the rest
+  kRowsPlace,   // record_draw's program rows compared with the last and put among the frame's
+  kRecordPush,  // the draw into the frame (vita_gl::record: a merge or a push)
   kSectionCount
 };
 

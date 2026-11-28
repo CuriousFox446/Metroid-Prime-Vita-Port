@@ -6070,3 +6070,45 @@ each draw costs Aurora's FIFO processor. With test 78's explored map it ran 3,12
 What to look for in test 80: the map screen (the probe's last section, and in play with an explored
 map: is it smoother?), and whether the map looks the same: the rooms, their outlines, the doors, the
 universe view's planets; the minimap too.
+
+## 0.46.0 test 81: the FIFO round's first cuts, and its clock taken out
+
+The user, on test 80's probe: "Yes, FIFO round" (cut the FIFO processor's cost a draw). First, what
+the probe's `[fifo path]` lines say once the section clock's own cost is out: a timed frame reads
+the clock at every mark, 0.73 µs each (the clock costs line's sceKernelGetProcessTimeWide), and
+Chozo Ruins' Main Plaza's timed frames read it 36,880 times, 27 ms of their 83 ms "busy". Net of
+it the FIFO processor is about 56 ms a frame there against 55 ms frames (17.7 FPS): it is the
+limit. The same in Landing Site (about 39 of 42 ms), Phendrana Shorelines (53 of 56) and the map
+screen (43.5 of 43). A list call (some 1,700 a frame in Main Plaza) costs it about 20 µs net:
+material 5.4, rows 5.1, record 4.8, dispatch 3.0, lookup 2.0.
+
+Cuts, nothing drawn differently:
+- **Texture coordinate arrays where they are read** (`CCubeModel::PortTexArraysUsed`): every model
+  set TEX1 to TEX7 to its UV array, each an array load and a stride write for the FIFO processor,
+  some 3,000 of each a frame in Main Plaza. Now TEX1 to TEX6 only where a material of the model's
+  surfaces indexes them (the descriptor each of their draws sets; worked out once a material set,
+  again after `RemapMaterialData`). One left out keeps the array it had, which no draw reads (the
+  Vita's list cache compares only indexed arrays). TEX0 and TEX7 as before (TEX7 is the bind pose's
+  slot too).
+- **The map's position array**: test 80's direct draws read none, so the surfaces and the doors set
+  none (some 650 array loads a frame on an explored map's screen, one each time a door's array had
+  been set between two surfaces); a draw still sent by index sets it (`PortSetPositionsArray`).
+- **Material keys**: the texture part hashes the used maps' words alone, each led by its slot (it
+  hashed 416 bytes, the unused slots zero: XXH3's long path); `replacement_version` skips its lookup
+  while no replacement has resolved again; the material cache's search fields (hash, valid, last use)
+  share one 32-byte line in each way (the last use was at the end of the 448-byte entry: two lines a
+  way, from 1.8 MiB gone cold since the last frame). The key is held in memory only, never written.
+- **List calls**: tested first among the extension commands (some thirty tests down the chain), the
+  list's byte count kept in its entry (the check read the vector's own size each call).
+
+For the next cuts, in the log:
+- `[fifo marks]` after each `[fifo path]` line: the marks that ended each section in a timed frame.
+  `~/tools/fifocat.py` prints the sections net of the clock with them.
+- Four finer sections: list find (a list call's command read and its list found), material key
+  (`material_hash`), rows placed (the rows compared with the program's last and put among the
+  frame's), record push (the draw into the frame).
+- `[ops]` ends with the register writes a frame: BP, CP and XF commands, and the XF words.
+
+What to look for in test 81: FPS in the heavy rooms (Main Plaza, Shorelines, Landing Site) and on
+the map screen; the `[ops]` array loads (Main Plaza about 6,000 a frame in test 80, the map screen
+654); nothing should look different (world textures, the map, the minimap).

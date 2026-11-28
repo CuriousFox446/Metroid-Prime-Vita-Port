@@ -50,6 +50,8 @@ struct Chunk {
 
 struct Entry {
   std::unique_ptr<std::vector<uint8_t>> bytes;
+  // bytes->size(), set at retain: a list call checks it without reading the vector (0.46.0 test 81).
+  uint32_t byteCount = 0;
 
   // As a vertex array: its copy in the storage region, made on first use.
   bool arrayTried = false;

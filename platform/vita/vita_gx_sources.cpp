@@ -66,9 +66,18 @@ const char* OpName(uint32_t op) {
 }
 
 uint32_t sLastOps[AURORA_GX_OPCODES] = {};
+uint32_t sLastRegisters[4] = {};
 
-// [ops]: extension commands per frame, most first, and their total.
+// [ops]: extension commands per frame, most first, and their total; then (0.46.0 test 81) the
+// register writes: BP, CP and XF commands, and the XF words.
 void ReportAuroraOps(double perFrame, void (*write)(const char* line)) {
+  uint32_t registers[4];
+  aurora_read_register_counts(registers);
+  double registerRates[4];
+  for (int i = 0; i < 4; ++i) {
+    registerRates[i] = static_cast< double >(registers[i] - sLastRegisters[i]) * perFrame;
+    sLastRegisters[i] = registers[i];
+  }
   uint32_t now[AURORA_GX_OPCODES];
   aurora_read_aurora_op_counts(now);
   uint32_t delta[AURORA_GX_OPCODES];
@@ -91,6 +100,10 @@ void ReportAuroraOps(double perFrame, void (*write)(const char* line)) {
     used += name != nullptr
                 ? std::snprintf(line + used, sizeof(line) - used, " %s %.0f", name, delta[op] * perFrame)
                 : std::snprintf(line + used, sizeof(line) - used, " 0x%02X %.0f", op, delta[op] * perFrame);
+  }
+  if (used > 0 && used < static_cast< int >(sizeof(line)) - 80) {
+    used += std::snprintf(line + used, sizeof(line) - used, " | registers: BP %.0f, CP %.0f, XF %.0f (%.0f words)",
+                          registerRates[0], registerRates[1], registerRates[2], registerRates[3]);
   }
   std::snprintf(line + std::min< int >(used, sizeof(line) - 2), 2, "\n");
   write(line);

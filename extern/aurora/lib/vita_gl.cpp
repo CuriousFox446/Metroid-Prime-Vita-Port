@@ -4934,7 +4934,8 @@ namespace fifo_clock {
 namespace {
 constexpr const char* kNames[kSectionCount] = {
     "idle",   "state", "copies",      "dispatch", "material", "lookup",   "skinned", "skinned copy", "immediate",
-    "mesh",   "record", "rows",       "other draws", "aurora", "vita",    "textures", "finish",      "frame"};
+    "mesh",   "record", "rows",       "other draws", "aurora", "vita",    "textures", "finish",      "frame",
+    "list find", "material key", "rows placed", "record push"};
 // 0.46.0 test 44: was 8; a timed frame reads the clock some 14,000 times, 11 ms more (render worker's
 // kTimedEvery).
 constexpr uint32_t kTimedEvery = 64;
@@ -4942,6 +4943,9 @@ constexpr uint32_t kTimedEvery = 64;
 uint64_t g_last = 0;
 uint64_t g_us[kSectionCount] = {};
 uint64_t g_calls = 0;
+// The marks that ended each section (0.46.0 test 81): each took a clock read, which its section's
+// time includes.
+uint64_t g_marks[kSectionCount] = {};
 uint32_t g_timedFrames = 0;
 uint32_t g_frames = 0;
 uint64_t g_reportStart = 0;
@@ -4954,6 +4958,7 @@ void mark_timed(Section section) noexcept {
   g_us[section] += now - g_last;
   g_last = now;
   ++g_calls;
+  ++g_marks[section];
 }
 
 void frame_end() noexcept {
@@ -4961,6 +4966,7 @@ void frame_end() noexcept {
   if (g_on) {
     g_us[kEndFrame] += now - g_last;
     ++g_calls;
+    ++g_marks[kEndFrame];
     ++g_timedFrames;
   }
   if (g_reportStart == 0) {
@@ -4976,8 +4982,18 @@ void frame_end() noexcept {
     }
     Log.info("[fifo path] ms/frame over {} timed: {:.2f} in all, {:.2f} busy | {} | {:.0f} timer calls a frame",
              g_timedFrames, ms(total), ms(total - g_us[kIdle]), sections, g_calls / frames);
+    std::string marks;
+    for (int s = 0; s < kSectionCount; ++s) {
+      if (g_marks[s] != 0) {
+        marks += fmt::format("{}{} {:.0f}", marks.empty() ? "" : ", ", kNames[s], static_cast<double>(g_marks[s]) / frames);
+      }
+    }
+    Log.info("[fifo marks] a timed frame: {}", marks);
     for (uint64_t& us : g_us) {
       us = 0;
+    }
+    for (uint64_t& count : g_marks) {
+      count = 0;
     }
     g_calls = 0;
     g_timedFrames = 0;

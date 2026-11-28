@@ -48,6 +48,13 @@ namespace aurora::gx::fifo {
 namespace {
 constexpr Module Log{"aurora::gx::fifo"};
 
+// The register writes processed (0.46.0 test 81, the [ops] line): BP, CP and XF commands, and the
+// XF words they carry. Only the FIFO thread writes them; the reader takes the difference between reads.
+std::array<std::atomic<u32>, 4> sRegisterCounts{};
+void bump(std::atomic<u32>& counter, u32 by = 1) noexcept {
+  counter.store(counter.load(std::memory_order_relaxed) + by, std::memory_order_relaxed);
+}
+
 u16 prepare_idx_buffer(ByteBuffer& buf, GXPrimitive prim, u16 vtxStart, u16 vtxCount) noexcept {
   // Sized once and written directly: this runs for nearly every draw.
   // Whole triangles only, as GX draws them: a merged draw's indices follow the last draw's, so a
@@ -310,6 +317,7 @@ ProcessResult process(const u8* data, u32 size) noexcept {
 
     case CP_CMD_LOAD_BP_REG: {
       const u32 value = reader.read<u32>();
+      bump(sRegisterCounts[0]);
       if (reg_get(value, 8, 24) == 0x52) { // an EFB copy or clear
         vita_gl::fifo_clock::mark(vita_gl::fifo_clock::kState);
         handle_bp(value);
@@ -327,6 +335,7 @@ ProcessResult process(const u8* data, u32 size) noexcept {
 
     case CP_CMD_LOAD_CP_REG: {
       const u8 addr = reader.read<u8>();
+      bump(sRegisterCounts[1]);
       handle_cp(addr, reader.read<u32>());
       break;
     }
@@ -335,6 +344,8 @@ ProcessResult process(const u8* data, u32 size) noexcept {
       const u32 header = reader.read<u32>();
       const u32 count = ((header >> 16) & 0xFFFF) + 1;
       const u16 addr = header & 0xFFFF;
+      bump(sRegisterCounts[2]);
+      bump(sRegisterCounts[3], count);
       handle_xf(addr, reader.take(count * sizeof(u32)));
       break;
     }
@@ -1180,7 +1191,8 @@ static void call_resident_dl(const void* key, u32 size) noexcept {
   ZoneScoped;
   count(sResidentStats.calls);
   resident::Entry* const entry = resident::find(key);
-  if (entry == nullptr || size > entry->bytes->size()) {
+  vita_gl::fifo_clock::mark(vita_gl::fifo_clock::kListFind);
+  if (entry == nullptr || size > entry->byteCount) {
     Log.error("GX_AURORA_RESIDENT_CALL_DL: {} is not retained with {} bytes", key, size);
     return;
   }
@@ -1242,7 +1254,14 @@ void handle_aurora(ByteReader& reader) noexcept {
     ops.store(ops.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
   }
 
-  if (subCmd == GX_AURORA_LOAD_VIEWPORT_RENDER) {
+  // 0.46.0 test 81: the list call first, the commonest (some 1,700 a frame in Chozo Ruins' Main
+  // Plaza); it was some thirty tests down the chain.
+  if (subCmd == GX_AURORA_RESIDENT_CALL_DL) {
+    const auto* key = reinterpret_cast<const void*>(reader.read<u64>());
+    const u32 size = reader.read<u32>();
+    call_resident_dl(key, size);
+    vita_gl::fifo_clock::mark(vita_gl::fifo_clock::kOtherDraws);
+  } else if (subCmd == GX_AURORA_LOAD_VIEWPORT_RENDER) {
     const f32 left = reader.read<f32>();
     const f32 top = reader.read<f32>();
     const f32 width = reader.read<f32>();
@@ -1441,11 +1460,6 @@ void handle_aurora(ByteReader& reader) noexcept {
         array.cachedRange = {};
       }
     }
-  } else if (subCmd == GX_AURORA_RESIDENT_CALL_DL) {
-    const auto* key = reinterpret_cast<const void*>(reader.read<u64>());
-    const u32 size = reader.read<u32>();
-    call_resident_dl(key, size);
-    vita_gl::fifo_clock::mark(vita_gl::fifo_clock::kOtherDraws);
   } else if (subCmd == GX_AURORA_DRAW_INDEXED) {
     ZoneScopedN("DRAW_INDEXED");
     const u8 cmd = reader.read<u8>();
@@ -2213,5 +2227,11 @@ void aurora_take_resident_dl_stats(AuroraResidentDlStats* out) {
 void aurora_read_aurora_op_counts(uint32_t out[AURORA_GX_OPCODES]) {
   for (uint32_t i = 0; i < AURORA_GX_OPCODES; ++i) {
     out[i] = aurora::gx::fifo::sAuroraOpCounts[i].load(std::memory_order_relaxed);
+  }
+}
+
+void aurora_read_register_counts(uint32_t out[4]) {
+  for (uint32_t i = 0; i < 4; ++i) {
+    out[i] = aurora::gx::fifo::sRegisterCounts[i].load(std::memory_order_relaxed);
   }
 }

@@ -129,13 +129,11 @@ void CMappableObject::PostConstruct(const void*) {
 static inline void draw_door_surface(const CColor& firstColor, const CColor& secondColor,
                                      int surfaceIdx, bool needsVtxLoad) {
   const SDrawData& drawData = skDoorSurfaceInfos[surfaceIdx];
-  if (needsVtxLoad) {
-    CGX::SetArrayNative(GX_VA_POS, skDoorVerts, sizeof(skDoorVerts), sizeof(skDoorVerts[0]));
-  }
 #ifdef TARGET_PC
   if (CMapArea::CMapAreaSurface::PortDirectPositions()) {
     // 0.46.0 test 80: positions in the commands (CMapArea::CMapAreaSurface::PortDirectPositions),
-    // the outline strip as its four segments, which is what Aurora draws a strip as.
+    // the outline strip as its four segments, which is what Aurora draws a strip as. Test 81: so no
+    // array either (the map's surfaces set theirs for a draw by index, CMapArea.cpp).
     CMapArea::CMapAreaSurface::PortSetPositionsDesc(true);
     const auto put = [](uint index) {
       const CVector3f& p = skDoorVerts[index & 7];
@@ -162,6 +160,9 @@ static inline void draw_door_surface(const CColor& firstColor, const CColor& sec
     return;
   }
 #endif
+  if (needsVtxLoad) {
+    CGX::SetArrayNative(GX_VA_POS, skDoorVerts, sizeof(skDoorVerts), sizeof(skDoorVerts[0]));
+  }
 
   CGX::SetTevKColor(GX_KCOLOR0, firstColor.GetGXColor());
   CGX::Begin(GX_TRIANGLESTRIP, GX_VTXFMT0, 4);

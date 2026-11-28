@@ -883,6 +883,11 @@ void invalidate_replacement(uint64_t replacementId) noexcept {
 }
 
 uint32_t replacement_version(u32 texObjId) noexcept {
+  // 0.46.0 test 81: none until a replacement first resolves again (a lookup for every map of most
+  // Vita draws, gx/vita_draw.cpp's texture_key).
+  if (s_replacementVersions.empty()) {
+    return 0;
+  }
   const auto it = s_replacementVersions.find(texObjId);
   return it != s_replacementVersions.end() ? it->second : 0;
 }

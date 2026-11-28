@@ -274,6 +274,10 @@ public:
   // The CMDL this model was loaded from (0 for an area's models), for diagnostics.
   void PortSetAssetId(uint id) { xPort_assetId = id; }
   uint PortAssetId() const { return xPort_assetId; }
+  // The TEXn arrays (bit n, 0 to 6) a material of this model's surfaces indexes in its current
+  // material set: the descriptor each of their draws sets (SetVtxDescv_Compressed), so nothing else
+  // reads the model's other ones. Worked out once a set (SetStaticArraysCurrent).
+  uint PortTexArraysUsed() const;
 
   // Draw identification (console `drawlog`, `pick`, `view drawid`). While the log or the draw id
   // view is on, every surface drawn gets a serial (1.., 24 bits), which Aurora can draw as a
@@ -378,6 +382,9 @@ private:
   int x44_idx;
 #ifdef TARGET_PC
   uint xPort_assetId = 0;
+  // PortTexArraysUsed's answer and the material set it is for (null: not worked out).
+  mutable const void* xPort_texArraysFor = nullptr;
+  mutable uint xPort_texArrays = 0;
 #endif
 
   static bool sUsingPackedLightmaps;

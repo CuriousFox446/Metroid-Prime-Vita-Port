@@ -120,14 +120,57 @@ void CCubeModel::SetStaticArraysCurrent() const {
   }
 
   if (unpacked) {
+#ifdef TARGET_PC
+    // 0.46.0 test 81: TEX1 to TEX6 only where a material of the model's surfaces indexes them
+    // (PortTexArraysUsed): every model sent all seven, each an array load and a stride write for the
+    // FIFO thread, some 3,000 of each a frame in Chozo Ruins' Main Plaza. One no draw indexes keeps
+    // the array it had, which nothing reads. TEX7 as before: it is the bind pose's slot too
+    // (SetArraysCurrent, SetSkinningArraysCurrent).
+    const uint used = PortTexArraysUsed();
+    for (int i = 1; i <= GX_VA_TEX7 - GX_VA_TEX0; ++i) {
+      if (i == GX_VA_TEX7 - GX_VA_TEX0 || (used & (1u << i)) != 0) {
+        CGX::SetArray(static_cast< GXAttr >(i + GX_VA_TEX0), unpacked, x0_instance.GetTCSize(),
+                      sizeof(CVector2f));
+      }
+    }
+#else
     for (int i = 1; i <= GX_VA_TEX7 - GX_VA_TEX0; ++i) {
       CGX::SetArray(static_cast< GXAttr >(i + GX_VA_TEX0), unpacked, x0_instance.GetTCSize(),
                     sizeof(CVector2f));
     }
+#endif
   }
 
   CCubeMaterial::KillCachedViewDepState();
 }
+
+#ifdef TARGET_PC
+uint CCubeModel::PortTexArraysUsed() const {
+  const void* materials = x0_instance.GetMaterialPointer();
+  if (materials == nullptr) {
+    return 0x7f; // no materials to read: every one, as before
+  }
+  if (xPort_texArraysFor == materials) {
+    return xPort_texArrays;
+  }
+  uint used = 0;
+  for (int pass = 0; pass < 2; ++pass) {
+    for (CCubeSurface surface = pass == 0 ? x38_firstUnsorted : x3c_firstSorted; surface.IsValid();
+         surface = surface.GetNextSurface()) {
+      // The compressed descriptor's two bits an attribute from GX_VA_POS: TEXn's at 4 + n.
+      const uint desc = GetMaterialByIndex(static_cast< int >(surface.GetMaterialIndex())).GetVertexDesc();
+      for (int n = 0; n <= GX_VA_TEX6 - GX_VA_TEX0; ++n) {
+        if (((desc >> ((GX_VA_TEX0 - GX_VA_POS + n) * 2)) & 3) != 0) {
+          used |= 1u << n;
+        }
+      }
+    }
+  }
+  xPort_texArraysFor = materials;
+  xPort_texArrays = used;
+  return used;
+}
+#endif
 
 void CCubeModel::SetArraysCurrent() const {
   CGX::SetArray(GX_VA_POS, x0_instance.GetVertexPointer(), x0_instance.GetVertexSize(),
@@ -1788,6 +1831,9 @@ void CCubeModel::RemapMaterialData(const void* data,
   x0_instance.SetMaterialPointer(data);
   x1c_textures = texture;
   x40_24_loadTextures = false;
+#ifdef TARGET_PC
+  xPort_texArraysFor = nullptr; // another set: its descriptors are read again
+#endif
 }
 
 void CCubeModel::DrawNormal(const float* positions, const float* normals,

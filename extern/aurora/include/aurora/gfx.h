@@ -163,6 +163,9 @@ void aurora_take_gx_source_counts(AuroraGxSourceCounts out[AURORA_GX_SOURCES]);
 // opcodes from AURORA_GX_OPCODES - 1 up share the last slot. Any thread.
 #define AURORA_GX_OPCODES 128
 void aurora_read_aurora_op_counts(uint32_t out[AURORA_GX_OPCODES]);
+// Register writes it has handled since it started: BP, CP and XF commands, and the XF words those
+// carry. Any thread.
+void aurora_read_register_counts(uint32_t out[4]);
 // fifo::drain calls the game waited in, by call site. caller is the return address in the
 // function that called drain; origin, for GXDrawDone, AuroraGXSync and GXSetDrawSync, the one
 // in their caller (else null). Offsets from aurora_drain_anchor() locate both in the binary.

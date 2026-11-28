@@ -261,12 +261,24 @@ void PortOutlineSegments(const int* outlineOffset, std::vector< uchar >& out) {
 const CVector3f* sPortMapVerts = nullptr;
 uint sPortMapVertCount = 0;
 
+// 0.46.0 test 81: the area's positions as GX's array, for a draw by index. With direct positions
+// (PortDirectPositions) Draw sends none (some 650 array loads a frame on an explored map's screen,
+// one each time a door's array had been set between two surfaces), so a draw by index sets it here.
+void PortSetPositionsArray() {
+  if (sPortMapVerts != nullptr) {
+    CGX::SetArrayNative(GX_VA_POS, sPortMapVerts, sPortMapVertCount * sizeof(CVector3f), sizeof(CVector3f));
+  }
+}
+
 // The indices as primitives of `per` vertices, in GX's draws of at most 65,535 vertices: as indices
 // into the area's array, or (test 80, PortDirectPositions) as the positions they index.
 void PortDrawIndexed(GXPrimitive primitive, const std::vector< uchar >& indices, size_t per) {
   const bool direct = CMapArea::CMapAreaSurface::PortDirectPositions() && sPortMapVerts != nullptr &&
                       sPortMapVertCount != 0;
   CMapArea::CMapAreaSurface::PortSetPositionsDesc(direct);
+  if (!direct) {
+    PortSetPositionsArray();
+  }
   const size_t most = 65535 / per * per;
   for (size_t at = 0; at < indices.size();) {
     const size_t count = std::min(indices.size() - at, most);
@@ -321,12 +333,16 @@ void CMapArea::CMapAreaSurface::Draw(const CVector3f* verts, uint vertexCount, c
   int numSurfaces = CBasics::SwapBytes(*x18_surfOffset);
   int numOutlines = CBasics::SwapBytes(*x1c_outlineOffset);
   if (verts) {
-    // Map vertices are byte-swapped to host order at load, so they are native.
-    CGX::SetArrayNative(GX_VA_POS, verts, vertexCount * sizeof(CVector3f), sizeof(CVector3f));
 #ifdef TARGET_PC
     sPortMapVerts = verts;
     sPortMapVertCount = vertexCount;
+    // Test 81: no array for direct positions (PortSetPositionsArray sets it for a draw by index).
+    if (!PortDirectPositions())
 #endif
+    {
+      // Map vertices are byte-swapped to host order at load, so they are native.
+      CGX::SetArrayNative(GX_VA_POS, verts, vertexCount * sizeof(CVector3f), sizeof(CVector3f));
+    }
   }
   if (hasSurfAlpha) {
     CGX::SetTevKColor(GX_KCOLOR0, surfColor.GetGXColor());
@@ -335,8 +351,10 @@ void CMapArea::CMapAreaSurface::Draw(const CVector3f* verts, uint vertexCount, c
       PortDrawIndexed(GX_TRIANGLES, sPortFills, 3);
       numSurfaces = 0; // sent
     } else {
-      // Sent as it was, by index (the descriptor test 80's direct draws may have changed).
+      // Sent as it was, by index (the descriptor test 80's direct draws may have changed, and the
+      // array test 81's leave out).
       PortSetPositionsDesc(false);
+      PortSetPositionsArray();
     }
 #endif
     const int* surface = &x18_surfOffset[1];

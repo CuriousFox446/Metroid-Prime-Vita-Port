@@ -111,6 +111,7 @@ void retain(const void* key, std::unique_ptr<std::vector<uint8_t>> bytes) {
   release(key);
   Entry entry;
   entry.bytes = std::move(bytes);
+  entry.byteCount = entry.bytes != nullptr ? static_cast<uint32_t>(entry.bytes->size()) : 0;
   g_state.entries.emplace(key, std::move(entry));
 }
 
