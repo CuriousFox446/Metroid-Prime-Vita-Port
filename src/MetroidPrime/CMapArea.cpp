@@ -256,20 +256,62 @@ void PortOutlineSegments(const int* outlineOffset, std::vector< uchar >& out) {
   }
 }
 
-// The indices as primitives of `per` vertices, in GX's draws of at most 65,535 vertices.
+// 0.46.0 test 80: the area's positions the surfaces draw with (the last array sent; a draw without
+// one is of the same area, CMapWorld::DrawAreas, CMapUniverse::Draw).
+const CVector3f* sPortMapVerts = nullptr;
+uint sPortMapVertCount = 0;
+
+// The indices as primitives of `per` vertices, in GX's draws of at most 65,535 vertices: as indices
+// into the area's array, or (test 80, PortDirectPositions) as the positions they index.
 void PortDrawIndexed(GXPrimitive primitive, const std::vector< uchar >& indices, size_t per) {
+  const bool direct = CMapArea::CMapAreaSurface::PortDirectPositions() && sPortMapVerts != nullptr &&
+                      sPortMapVertCount != 0;
+  CMapArea::CMapAreaSurface::PortSetPositionsDesc(direct);
   const size_t most = 65535 / per * per;
   for (size_t at = 0; at < indices.size();) {
     const size_t count = std::min(indices.size() - at, most);
     CGX::Begin(primitive, GX_VTXFMT0, static_cast< ushort >(count));
     for (size_t k = 0; k < count; ++k) {
-      GXPosition1x8(indices[at + k]);
+      if (direct) {
+        // An index past the array (none in the game's maps) takes its first position.
+        const uint index = indices[at + k];
+        const CVector3f& p = sPortMapVerts[index < sPortMapVertCount ? index : 0];
+        GXPosition3f32(p.GetX(), p.GetY(), p.GetZ());
+      } else {
+        GXPosition1x8(indices[at + k]);
+      }
     }
     CGX::End();
     at += count;
   }
 }
 } // namespace
+
+// 0.46.0 test 80: on the PS Vita the map's surfaces, doors and the universe's hexes send their
+// positions in the draw commands. Aurora's FIFO processor decodes an all-direct immediate draw
+// through its compact path (one plan, 24-byte vertices); an indexed one took its general path (the
+// vertex plan made three times, 56-byte vertices), some 14 us a draw: an explored map's screen made
+// 3,126 such draws a frame and held the FIFO processor at 84 ms (15 FPS, test 78's probe). The same
+// positions, primitives and order: what is drawn is the same.
+bool CMapArea::CMapAreaSurface::PortDirectPositions() {
+#if defined(__vita__)
+  return true;
+#else
+  return false;
+#endif
+}
+
+void CMapArea::CMapAreaSurface::PortSetPositionsDesc(bool direct) {
+  static const GXVtxDescList kDirect[2] = {
+      {GX_VA_POS, GX_DIRECT},
+      {GX_VA_NULL, GX_NONE},
+  };
+  static const GXVtxDescList kIndexed[2] = {
+      {GX_VA_POS, GX_INDEX8},
+      {GX_VA_NULL, GX_NONE},
+  };
+  CGX::SetVtxDescv(direct ? kDirect : kIndexed);
+}
 #endif
 
 void CMapArea::CMapAreaSurface::Draw(const CVector3f* verts, uint vertexCount, const CColor& surfColor,
@@ -281,6 +323,10 @@ void CMapArea::CMapAreaSurface::Draw(const CVector3f* verts, uint vertexCount, c
   if (verts) {
     // Map vertices are byte-swapped to host order at load, so they are native.
     CGX::SetArrayNative(GX_VA_POS, verts, vertexCount * sizeof(CVector3f), sizeof(CVector3f));
+#ifdef TARGET_PC
+    sPortMapVerts = verts;
+    sPortMapVertCount = vertexCount;
+#endif
   }
   if (hasSurfAlpha) {
     CGX::SetTevKColor(GX_KCOLOR0, surfColor.GetGXColor());
@@ -288,6 +334,9 @@ void CMapArea::CMapAreaSurface::Draw(const CVector3f* verts, uint vertexCount, c
     if (PortFillTriangles(x18_surfOffset, sPortFills)) {
       PortDrawIndexed(GX_TRIANGLES, sPortFills, 3);
       numSurfaces = 0; // sent
+    } else {
+      // Sent as it was, by index (the descriptor test 80's direct draws may have changed).
+      PortSetPositionsDesc(false);
     }
 #endif
     const int* surface = &x18_surfOffset[1];
@@ -311,6 +360,23 @@ void CMapArea::CMapAreaSurface::Draw(const CVector3f* verts, uint vertexCount, c
     bool thickLine = lineWidth > 1.f;
 #ifdef TARGET_PC
     PortOutlineSegments(x1c_outlineOffset, sPortOutlines);
+#endif
+#if defined(__vita__)
+    // 0.46.0 test 80: Aurora draws every line a pixel wide on the Vita (gx/vita_draw.cpp's
+    // line_width), so a thick outline's two passes (widths w and w - 1, each at half alpha) cover the
+    // same pixels, and blended twice at alpha p they come to one blend at 1 - (1 - p)^2: the map
+    // writes no depth, and its test is the same for both (CInGameGuiManager's GEqual without update,
+    // the only place the map is drawn). One pass at that alpha, with the line width the second pass
+    // left: a third of the map screen's draws (the universe's hexes take the same path).
+    if (thickLine) {
+      CGraphics::SetLineWidth(lineWidth - 1.f, kTO_One);
+      GXColor color = lineColor.WithAlphaModulatedBy(0.5f).GetGXColor();
+      const float p = color.a / 255.f;
+      color.a = static_cast< u8 >((1.f - (1.f - p) * (1.f - p)) * 255.f + 0.5f);
+      CGX::SetTevKColor(GX_KCOLOR0, color);
+      PortDrawIndexed(GX_LINES, sPortOutlines, 2);
+      return;
+    }
 #endif
     for (int j = 0; j < (thickLine ? 1 : 0) + 1; ++j) {
       const int* outline = &x1c_outlineOffset[1];

@@ -6044,3 +6044,29 @@ So test 79:
 What to look for in test 79: slot 3 empty (the log lists the slots). The probe run: the Landing
 Site's skinning zones (no "point generator" zone left), the surface zones, and the frame times
 against test 77's (a new game's state, as test 77's warped Frigate save mostly was).
+
+## 0.46.0 test 80: the map screen's draws made cheap, every one kept
+
+The user, after test 78's map screen at 15 FPS with an explored map: "try a different way to fix the
+slow map menu" (test 25's batch, the whole map as one draw with outlines as thin triangles and the
+areas moved on the CPU, looked glitchy and went back). This way keeps every draw the map makes, in
+its order, with its own transform and its own primitive (lines stay lines); what changes is what
+each draw costs Aurora's FIFO processor. With test 78's explored map it ran 3,126 GX draws a frame
+(84 ms of the FIFO processor, about 27 µs a draw: 30.5 ms of it decoding their vertices):
+- **Positions in the commands** (`CMapArea::CMapAreaSurface::PortDirectPositions`, PS Vita): the
+  surfaces, the doors and the universe's hexes send each vertex's position (GX_DIRECT) where they
+  sent an index into the area's array. An all-direct immediate draw takes the FIFO processor's
+  compact path (one plan, 24-byte vertices, the core 0 helper for the big ones), where an indexed
+  one took the general one (its vertex plan made three times, 56-byte vertices). The positions are
+  the array's, the primitives and the order the same; the vertex descriptor is set by each draw
+  (CGX caches it), back to indexed for a surface sent as it was.
+- **One pass for a thick outline** (the map screen's and the universe's, width 2): Aurora draws every
+  line a pixel wide on the Vita, so the two passes (widths 2 and 1, each at half alpha) cover the
+  same pixels, and blended twice at alpha p they come to one blend at 1 - (1 - p)^2 (the map writes
+  no depth and tests both the same). One pass at that alpha: the map screen's draws a third fewer.
+  The colour can differ by a rounding step (1/255) from the two blends'.
+- **The doors' outlines** as their four segments (GX_LINES), which is what Aurora draws a strip as.
+
+What to look for in test 80: the map screen (the probe's last section, and in play with an explored
+map: is it smoother?), and whether the map looks the same: the rooms, their outlines, the doors, the
+universe view's planets; the minimap too.

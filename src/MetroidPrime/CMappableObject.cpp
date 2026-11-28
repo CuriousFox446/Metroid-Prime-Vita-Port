@@ -5,6 +5,9 @@
 #include "MetroidPrime/Tweaks/CTweakPlayerRes.hpp"
 
 #include "port_map_icons.h"
+#ifdef TARGET_PC
+#include "MetroidPrime/CMapArea.hpp"
+#endif
 
 #include "Kyoto/Basics/CBasics.hpp"
 #include "Kyoto/CResFactory.hpp"
@@ -129,6 +132,36 @@ static inline void draw_door_surface(const CColor& firstColor, const CColor& sec
   if (needsVtxLoad) {
     CGX::SetArrayNative(GX_VA_POS, skDoorVerts, sizeof(skDoorVerts), sizeof(skDoorVerts[0]));
   }
+#ifdef TARGET_PC
+  if (CMapArea::CMapAreaSurface::PortDirectPositions()) {
+    // 0.46.0 test 80: positions in the commands (CMapArea::CMapAreaSurface::PortDirectPositions),
+    // the outline strip as its four segments, which is what Aurora draws a strip as.
+    CMapArea::CMapAreaSurface::PortSetPositionsDesc(true);
+    const auto put = [](uint index) {
+      const CVector3f& p = skDoorVerts[index & 7];
+      GXPosition3f32(p.GetX(), p.GetY(), p.GetZ());
+    };
+    CGX::SetTevKColor(GX_KCOLOR0, firstColor.GetGXColor());
+    CGX::Begin(GX_TRIANGLESTRIP, GX_VTXFMT0, 4);
+    put(drawData.xc_idxA);
+    put(drawData.xd_idxB);
+    put(drawData.xe_idxC);
+    put(drawData.xf_idxD);
+    CGX::End();
+    CGX::SetTevKColor(GX_KCOLOR0, secondColor.GetGXColor());
+    CGX::Begin(GX_LINES, GX_VTXFMT0, 8);
+    put(drawData.xc_idxA);
+    put(drawData.xd_idxB);
+    put(drawData.xd_idxB);
+    put(drawData.xf_idxD);
+    put(drawData.xf_idxD);
+    put(drawData.xe_idxC);
+    put(drawData.xe_idxC);
+    put(drawData.xc_idxA);
+    CGX::End();
+    return;
+  }
+#endif
 
   CGX::SetTevKColor(GX_KCOLOR0, firstColor.GetGXColor());
   CGX::Begin(GX_TRIANGLESTRIP, GX_VTXFMT0, 4);

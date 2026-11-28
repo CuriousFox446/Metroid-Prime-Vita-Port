@@ -40,6 +40,11 @@ public:
 #ifdef TARGET_PC
     // Calls fn with the vertex indices of each filled triangle Draw emits.
     void PortForEachTriangle(void (*fn)(void* ctx, int a, int b, int c), void* ctx) const;
+    // 0.46.0 test 80 (PS Vita): whether the map's draws send their positions in the commands
+    // (GX_DIRECT) rather than as indices into an array, and the vertex descriptor for either (CGX
+    // caches it: setting it again costs a compare).
+    static bool PortDirectPositions();
+    static void PortSetPositionsDesc(bool direct);
 #endif
   };
   enum EVisMode { kVM_Always, kVM_MapStationOrVisit, kVM_Visit, kVM_Never };
