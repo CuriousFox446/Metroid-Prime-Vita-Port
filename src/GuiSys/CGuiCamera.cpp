@@ -264,6 +264,16 @@ float CGuiCamera::GetLaggedSliceOffset(const CVector3f& eye, bool curved, float 
   return moved.GetY() > 0.f ? moved.GetX() / moved.GetY() - eye.GetX() / eye.GetY() : 0.f;
 }
 
+bool CGuiCamera::PortGetSliceWarp(bool curved, float& inner, float& outer, float& shift,
+                                  bool& eased) const {
+  if (!GetAspectSlices(inner, outer, curved)) {
+    return false;
+  }
+  eased = IsSliceCurved(curved);
+  shift = (mSpread - 1.f) * mSpreadHalfTan;
+  return true;
+}
+
 float CGuiCamera::GetAspectSliceOffset(float tangent, bool curved) const {
   float inner, outer;
   if (!GetAspectSlices(inner, outer, curved)) {

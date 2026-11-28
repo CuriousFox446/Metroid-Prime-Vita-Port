@@ -93,6 +93,13 @@ public:
   // How far the warp moves the image at view-space point `eye`, as a drawn screen tangent: the
   // point is taken back through the lag, warped there, and lagged again.
   float GetLaggedSliceOffset(const CVector3f& eye, bool curved = false, float weight = 1.f) const;
+  // 0.46.0 test 77: GetAspectSliceOffset's warp for a caller moving many points itself (CGuiFrame's
+  // models warped vertex by vertex): up to `inner` nothing, from there to `outer` a stretch,
+  // smoothstepped when `eased`, out to `shift`, past `outer` the whole shift. False without a warp.
+  bool PortGetSliceWarp(bool curved, float& inner, float& outer, float& shift, bool& eased) const;
+  // The spread lag (SetSpreadLag): the frame's view without lag onto the one drawn, and back.
+  const CTransform4f& GetSpreadLag() const { return mSpreadLag; }
+  const CTransform4f& GetSpreadLagInverse() const { return mSpreadLagInv; }
   // Where the curved warp's band ends, as a fraction of the authored half width.
   static constexpr float kCurveOuter = 0.85f;
   // A frame whose centre piece is wider than the combat HUD's energy bar (the thermal and X-ray

@@ -10,6 +10,7 @@
 #include "GuiSys/CGuiSys.hpp"
 #include "GuiSys/CGuiTextPane.hpp"
 #include "GuiSys/CGuiWidget.hpp"
+#include "Kyoto/Animation/CSkinnedModel.hpp"
 #include "Kyoto/Graphics/CGraphics.hpp"
 #include "Kyoto/Graphics/CCubeMaterial.hpp"
 #include "Kyoto/Graphics/CCubeModel.hpp"
@@ -24,8 +25,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 namespace rstl {
 class CWidgetFartherFromCamera {
@@ -288,6 +291,128 @@ void CGuiFrame::Draw(const CGuiWidgetDrawParms& parms) const {
     piece(-edge, -outer, -edge - shift, -fromWarped);
     GXSetScissor(old[0], old[1], old[2], old[3]);
   };
+#ifdef TARGET_PC
+  // 0.46.0 test 77: a model under the eased warp (the helmet's arcs and glow, the X-ray visor's
+  // ring) is warped vertex by vertex here and drawn once, where the slices drew it in 35 scissored
+  // pieces: in test 76's probe run the helmet alone was some 630 display list calls a frame and 6
+  // to 9 ms of the game thread. Each vertex is taken into the frame's unlagged view (the lag
+  // undone), moved by the warp at its own screen tangent there (GetAspectSliceOffset's), lagged
+  // again (as GetLaggedSliceOffset does for a compact widget) and brought back into the model's
+  // space, so the model draws with its own transform: the curve the pieces' chords followed,
+  // without their joints. The vertices go in the skinning ring and are drawn as a skinned model's.
+  // False to draw the slices instead: a warp with a straight stretch (its narrow band is left to
+  // the scissors), NBT normals, no ring.
+  const auto drawWarped = [&](CGuiWidget* widget, const CModel& model, const CTransform4f& world,
+                              bool curved) {
+    float inner, outer, shift;
+    bool eased;
+    if (!x14_camera->PortGetSliceWarp(curved, inner, outer, shift, eased) || !eased ||
+        outer <= inner) {
+      return false;
+    }
+    const CCubeModel* cube = model.GetCubeModel();
+    if (cube == nullptr || cube->HasNbtNormals()) {
+      return false;
+    }
+    // The vertices come back into the model's space: a widget scaled to nothing (by an animation)
+    // has no inverse, and the slices draw it (as nothing).
+    const float det = world.Get00() * (world.Get11() * world.Get22() - world.Get12() * world.Get21()) -
+                      world.Get01() * (world.Get10() * world.Get22() - world.Get12() * world.Get20()) +
+                      world.Get02() * (world.Get10() * world.Get21() - world.Get11() * world.Get20());
+    if (!(std::fabs(det) > 1e-12f)) {
+      return false;
+    }
+    const CCubeModel::ModelInstance& instance = cube->GetModelInstance();
+    const auto* positions = static_cast< const uchar* >(instance.GetVertexPointer());
+    const auto* normals = static_cast< const uchar* >(instance.GetNormalPointer());
+    const uint vertices = instance.GetVertexSize() / 12;
+    // CMDL flag 2 (x41's bit 0): normals as three shorts (GX_S16, 14 fraction bits).
+    const bool shortNormals = (cube->GetModelFlags() & 1) != 0;
+    const uint normalStride = shortNormals ? 6 : 12;
+    const uint normalCount = normals != nullptr ? instance.GetNormalSize() / normalStride : 0;
+    if (positions == nullptr || vertices == 0) {
+      return false;
+    }
+    const uint positionBytes = (vertices * 12 + 31) & ~31u;
+    const uint normalBytes = (normalCount * normalStride + 31) & ~31u;
+    auto* scratch =
+        static_cast< uchar* >(CSkinnedModel::PortScratch(static_cast< int >(positionBytes + normalBytes)));
+    if (scratch == nullptr) {
+      return false;
+    }
+    // Model space to the unlagged view, and from there (warped) back to model space through the
+    // drawn view, the HUD scale and the model's own transform.
+    const CTransform4f toIdle = x14_camera->GetSpreadLagInverse() * invView * world;
+    const CTransform4f fromIdle =
+        world.GetInverse() * hudScaleXf * spreadView * x14_camera->GetSpreadLag();
+    const float a00 = toIdle.Get00(), a01 = toIdle.Get01(), a02 = toIdle.Get02(), a03 = toIdle.Get03();
+    const float a10 = toIdle.Get10(), a11 = toIdle.Get11(), a12 = toIdle.Get12(), a13 = toIdle.Get13();
+    const float a20 = toIdle.Get20(), a21 = toIdle.Get21(), a22 = toIdle.Get22(), a23 = toIdle.Get23();
+    const float b00 = fromIdle.Get00(), b01 = fromIdle.Get01(), b02 = fromIdle.Get02(), b03 = fromIdle.Get03();
+    const float b10 = fromIdle.Get10(), b11 = fromIdle.Get11(), b12 = fromIdle.Get12(), b13 = fromIdle.Get13();
+    const float b20 = fromIdle.Get20(), b21 = fromIdle.Get21(), b22 = fromIdle.Get22(), b23 = fromIdle.Get23();
+    const float perBand = 1.f / (outer - inner);
+    const auto bigFloat = [](const uchar* p) {
+      uint32_t word;
+      std::memcpy(&word, p, sizeof(word));
+      word = __builtin_bswap32(word);
+      float value;
+      std::memcpy(&value, &word, sizeof(value));
+      return value;
+    };
+    float* out = reinterpret_cast< float* >(scratch);
+    for (uint i = 0; i < vertices; ++i, positions += 12, out += 3) {
+      const float x = bigFloat(positions);
+      const float y = bigFloat(positions + 4);
+      const float z = bigFloat(positions + 8);
+      float ix = a00 * x + a01 * y + a02 * z + a03;
+      const float iy = a10 * x + a11 * y + a12 * z + a13;
+      const float iz = a20 * x + a21 * y + a22 * z + a23;
+      if (iy > 0.f) {
+        const float tangent = ix / iy;
+        const float a = std::fabs(tangent);
+        if (a > inner) {
+          float along = a >= outer ? 1.f : (a - inner) * perBand;
+          if (eased) {
+            along = along * along * (3.f - 2.f * along);
+          }
+          const float moved = shift * along;
+          ix += (tangent < 0.f ? -moved : moved) * iy;
+        }
+      }
+      out[0] = b00 * ix + b01 * iy + b02 * iz + b03;
+      out[1] = b10 * ix + b11 * iy + b12 * iz + b13;
+      out[2] = b20 * ix + b21 * iy + b22 * iz + b23;
+    }
+    // The normals as they are, in host order: the model keeps its own transform.
+    uchar* normalsOut = scratch + positionBytes;
+    if (shortNormals) {
+      auto* dst = reinterpret_cast< uint16_t* >(normalsOut);
+      for (uint i = 0; i < normalCount * 3; ++i) {
+        uint16_t half;
+        std::memcpy(&half, normals + i * 2, sizeof(half));
+        dst[i] = __builtin_bswap16(half);
+      }
+    } else {
+      auto* dst = reinterpret_cast< uint32_t* >(normalsOut);
+      for (uint i = 0; i < normalCount * 3; ++i) {
+        uint32_t word;
+        std::memcpy(&word, normals + i * 4, sizeof(word));
+        dst[i] = __builtin_bswap32(word);
+      }
+    }
+    CGraphics::sRenderState.SetSkinnedArraySizes(vertices * 12, normalCount * normalStride,
+                                                 normalStride);
+    CGuiModel::PortSetVertices(static_cast< const CGuiModel* >(widget),
+                               reinterpret_cast< const float* >(scratch),
+                               normalCount != 0 ? reinterpret_cast< const float* >(normalsOut)
+                                                : nullptr);
+    widget->DrawWithWorldTransform(parms, world);
+    CGuiModel::PortSetVertices(nullptr, nullptr, nullptr);
+    CSkinnedModel::PortScratchDrawn();
+    return true;
+  };
+#endif
   for (AUTO(it, x2c_widgets.begin()); it != x2c_widgets.end(); ++it) {
     CGuiWidget* widget = *it;
     if (!widget->GetIsVisible()) {
@@ -398,6 +523,11 @@ void CGuiFrame::Draw(const CGuiWidgetDrawParms& parms) const {
                                    bounds.GetMaxPoint().GetZ() > quarterHeight;
 
           if (sliced && spansWidth && bounds.GetMinPoint().GetY() > projection.GetNear()) {
+#ifdef TARGET_PC
+            if (drawWarped(widget, *model, world, curved)) {
+              continue;
+            }
+#endif
             const CVector3f mid = bounds.GetCenterPoint();
             drawSliced(widget, world, curved, mid.GetY());
             continue;

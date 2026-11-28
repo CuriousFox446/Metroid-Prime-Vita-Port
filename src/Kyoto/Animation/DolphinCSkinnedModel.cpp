@@ -557,6 +557,21 @@ void CSkinnedModel::PostDrawFunc() const {
   }
 }
 
+#ifdef TARGET_PC
+void* CSkinnedModel::PortScratch(int size) {
+  if (Skinning::sNumSkinnedObjects == 0) {
+    return nullptr;
+  }
+  TickAllocations();
+  return EnsureAllocation(size);
+}
+
+void CSkinnedModel::PortScratchDrawn() {
+  GXSetDrawSync(Skinning::skCurrentToken);
+  ++Skinning::skCurrentToken;
+}
+#endif
+
 void CSkinnedModel::AddDummySkinnedModelRef() { Skinning::AddSkinnedRef(); }
 
 void CSkinnedModel::RemoveDummySkinnedModelRef() { Skinning::DelSkinnedRef(); }

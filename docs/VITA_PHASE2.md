@@ -5939,3 +5939,38 @@ the particles 1.4. Three things in it are measured now, and one is cut (the user
 
 What to look for in test 76: the same probe run (probe.txt staged again); the `[lights]` lines, the
 GUI's zones and the frame times against test 75's room by room (`~/tools/probe.py <a> <b>`).
+
+## 0.46.0 test 77: the helmet drawn once (speed round 2)
+
+Test 76's probe run (the user's log of 2026-11-28) found the GUI's 630 calls: the helmet
+(`CSamusHud::DrawHelmet`), 6 to 8.7 ms of the game thread a frame in every room and some 630 display
+list calls a frame (46% of the Landing Site's draws). That is the widescreen HUD (`hud_wide`): a 4:3
+model spanning the screen is warped wider in slices (`CGuiCamera::GetAspectSlices`), each slice the
+whole model drawn under its own scissor, and the helmet's arcs and glow take the eased curve, 16 chords
+a side with the middle and the two ends: 35 draws of every surface of each of its models, every frame.
+
+A model under the eased warp is now warped vertex by vertex on the game thread and drawn once
+(`CGuiFrame::Draw`'s `drawWarped`): each vertex is taken into the frame's unlagged view (the HUD lag
+undone), moved by the warp at its own screen tangent there (`GetAspectSliceOffset`'s), lagged again
+(as `GetLaggedSliceOffset` does for a compact widget, the helmet's lights) and brought back into the
+model's space, so the model draws with its own transform; its normals are left as they are. The curve
+is the one the chords followed, without their joints. The vertices go in the skinning ring
+(`CSkinnedModel::PortScratch`, held until the GPU has drawn them, as a skinned model's workspace) and
+are drawn as a skinned model's (`CGuiModel::PortSetVertices`, `CModel::Draw` with positions): the
+FIFO processor poses them from the list's template. The X-ray visor's frame (its ring and outer arcs
+are one mesh) takes the eased warp too and is drawn the same way. A straight stretch's narrow band
+(the combat visor's frame, the thermal visor's bars: 5 pieces) keeps the slices, as does a model with
+NBT normals.
+
+Also from test 76's run: 21 of the Landing Site's 45 light loads a frame were repeats (not sent now);
+a world model's arrays take 6.5 µs each (3 ms a frame in Main Plaza), its surfaces 11.9 ms there; the
+rain's splashes skin on the game thread for their point generator (4.4 ms a frame at the Landing
+Site). Every room ran 10 to 15% slower than in test 75, most likely the zones' own cost (some 1,400 a
+frame at about 1 µs each) with the run's variance; test 77 keeps the same zones, so its run compares
+with test 76's directly. The card's slot 1 holds the save test 75's new game made (the Frigate, 0
+minutes), so the probe continues it.
+
+What to look for in test 77: the helmet as before, in every visor (its arcs' curve, the glow along
+them, the corners, the HUD lag when turning and jumping), and the X-ray visor's ring; the probe run
+again (probe.txt staged again): "HUD: the helmet" and the draws a frame against test 76's
+(`~/tools/probe.py <a> <b>`).

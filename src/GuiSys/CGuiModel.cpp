@@ -40,6 +40,21 @@ CGuiModel::CGuiModel(const CGuiWidgetParms& parms, CSimplePool* sp, CAssetId mod
 
 CGuiModel::~CGuiModel() {}
 
+#ifdef TARGET_PC
+namespace {
+const CGuiModel* sPortVerticesModel = nullptr;
+const float* sPortPositions = nullptr;
+const float* sPortNormals = nullptr;
+} // namespace
+
+void CGuiModel::PortSetVertices(const CGuiModel* model, const float* positions,
+                                const float* normals) {
+  sPortVerticesModel = positions != nullptr ? model : nullptr;
+  sPortPositions = positions;
+  sPortNormals = normals;
+}
+#endif
+
 void CGuiModel::Draw(const CGuiWidgetDrawParms& parms) const {
   CGraphics::SetModelMatrix(GetWorldTransform());
   if (!xb8_model) {
@@ -66,6 +81,17 @@ void CGuiModel::Draw(const CGuiWidgetDrawParms& parms) const {
       CGraphics::SetCullMode(kCM_Front);
     }
 
+    // Port (0.46.0 test 77): a model CGuiFrame warps for the widescreen HUD draws its warped
+    // vertices (PortSetVertices).
+    const auto drawModel = [&](const CModelFlags& drawFlags) {
+#ifdef TARGET_PC
+      if (sPortVerticesModel == this) {
+        model->Draw(sPortPositions, sPortNormals, drawFlags);
+        return;
+      }
+#endif
+      model->Draw(drawFlags);
+    };
     CModelFlags flags = CModelFlags::Normal();
     bool doDraw = true;
     switch (GetDrawFlags()) {
@@ -88,13 +114,13 @@ void CGuiModel::Draw(const CGuiWidgetDrawParms& parms) const {
       if (GetIsDepthBackwards()) {
         flags = flags.DepthBackwards();
       }
-      model->Draw(flags);
+      drawModel(flags);
       flags = CModelFlags::AdditiveRGB(col).DepthCompareUpdate(GetIsAlwaysDepthRead(),
              GetIsAlwaysDepthWrite());
       if (GetIsDepthBackwards()) {
         flags = flags.DepthBackwards();
       }
-      model->Draw(flags);
+      drawModel(flags);
       doDraw = false;
       break;
     default:
@@ -106,7 +132,7 @@ void CGuiModel::Draw(const CGuiWidgetDrawParms& parms) const {
       if (GetIsDepthBackwards()) {
         flags = flags.DepthBackwards();
       }
-      model->Draw(flags);
+      drawModel(flags);
     }
 
     if (cullChanged) {

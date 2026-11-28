@@ -60,6 +60,14 @@ public:
   void AllocateStorage();
   static void TickAllocations();
   static void* EnsureAllocation(int size);
+#ifdef TARGET_PC
+  // 0.46.0 test 77: `size` bytes of the skinning ring for vertices made by a caller of its own (the
+  // HUD's warped widescreen models, CGuiFrame::Draw), held until the GPU has passed the draws sent
+  // before the next PortScratchDrawn, as a skinned model's workspace is (AllocateStorage and
+  // PostDrawFunc). Null without a ring (no skinned model alive).
+  static void* PortScratch(int size);
+  static void PortScratchDrawn();
+#endif
 
   typedef void (*TPointGenFunc)(void*, const CVector3f*, const CVector3f*, int);
   static TPointGenFunc sPointGen;

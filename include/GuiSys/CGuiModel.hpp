@@ -26,6 +26,13 @@ public:
   virtual rstl::vector< CAssetId > GetModelAssets() const;
   FourCC GetWidgetTypeID() const;
 
+#ifdef TARGET_PC
+  // 0.46.0 test 77: `model`'s draws take these vertices (host-native, the model's own count and
+  // layout, CModel::Draw(positions, normals, flags)) instead of its file's until set again: the
+  // widescreen HUD's models CGuiFrame::Draw warps vertex by vertex. Null for none.
+  static void PortSetVertices(const CGuiModel* model, const float* positions, const float* normals);
+#endif
+
 private:
   mutable rstl::optional_object< TCachedToken< CModel > > xb8_model;
   CAssetId xc8_modelId;
