@@ -6207,12 +6207,13 @@ the minimap and the map looking as they did.
 The user, on test 84's probe: "Yes, the ticks". Test 84's log has the game thread the limit in
 nearly every room, its ticks the biggest part (9 to 30 ms a frame), and in Magmoor's Lava Lake (19.9
 FPS) two parts standing out:
-- **The Puffers** (12 of them): 6.2 ms a frame ([think] lines: Think 4.8, Move 1.0, Touch 0.44). Of
-  their Think, 3.6 ms is `CAnimData::AdvanceParticles`, their 14 gas jets each: some 520 particle
-  systems a tick placed at their locators (the systems' own steps run on the fourth core since 0.42.0
-  test 19; the game thread waits for those 0.65 ms a frame).
-- **`TravelToArea`**: 4.15 ms a frame (1.3 ms a tick, every tick), where the code it runs for loaded
-  areas looks cheap.
+- **The Puffers** (12 of them): 6.2 ms a frame ([think] lines: Think 4.8, Move 1.0, Touch 0.44).
+  Their Think's biggest part is the actors' particle update, `CAnimData::AdvanceParticles` (3.3 to
+  3.65 ms a frame, 37 of its 50 calls a frame theirs, with 14 gas jets each): in all some 520 to 650
+  particle systems a frame (175 to 215 a tick) placed at their locators (the systems' own steps run
+  on the fourth core since 0.42.0 test 19; the game thread waits for those 0.45 to 0.65 ms a frame).
+- **`TravelToArea`**: 2.5 to 4.3 ms a frame (0.9 to 1.3 ms a call, one every tick), where the code
+  it runs for loaded areas looks cheap.
 
 This test:
 - **Each particle system's locator found once** (`CParticleGenInfo::PortLocatorSeg`): the update
