@@ -137,8 +137,13 @@ void CMapUniverse::Draw(const CMapUniverseDrawParms& parms, const CVector3f& pos
         if (changed) {
           gpRender->SetModelMatrix(model * transform);
         }
+#ifdef TARGET_PC
+        // 0.46.0 test 84: the hex's index lists kept by its area (CMapArea::PortDrawSurface).
+        mapArea.PortDrawSurface(objectIndex, changed ? mapArea.GetVertices() : nullptr, color, outlineColor, 2.f);
+#else
         surface.Draw(changed ? mapArea.GetVertices() : nullptr, mapArea.GetVertexCount(), color,
                      outlineColor, 2.f);
+#endif
         lastWorld = worldIndex;
         lastArea = areaIndex;
       }

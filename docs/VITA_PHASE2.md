@@ -6172,3 +6172,32 @@ Aurora's `LOAD_TEXOBJ`, eight commands the processor read and dispatched one by 
 What to look for in test 83: FPS; the `[ops]` line's registers (BP about 17,000 a frame in Main
 Plaza in test 82) and its TEXOBJ_REGS count; the zones "surface: the material's textures" and "the
 material"; textures as they were (wrapping, filtering, mip levels; the HUD and the visors').
+
+## 0.46.0 test 84: the minimap's draws made once, sent at once
+
+The user, on test 83's probe: "Yes, the minimap". Test 83's log has the game thread the limit in
+every section but Phendrana Shorelines and the map screen, and the minimap costing it 1.3 to 4.3 ms
+a frame in every room (Main Quarry's 4.2, Main Plaza's 3.2; Phendrana Shorelines' was 3.7 in test 81,
+424 GX draws and 5,749 vertices a frame). For every surface of every area drawn, every frame, the
+map remade its index lists (test 24's fills as triangles, test 80's outlines as segments), wrote each
+vertex's position a float at a time (three calls a vertex), and worked out its area's map area and
+post transform again (a token's look-up, three virtual calls and a 48-byte transform). Nothing drawn
+differently:
+- **Each area's index lists made once** (`CMapArea::PortDrawSurface`): at an area's first draw, all
+  its surfaces' lists into one buffer, with each surface's spans (the area owns them, so they go with
+  it: some 30 bytes a surface). `CMapAreaSurface::Draw` is `PortDraw` with no lists given, as before.
+  CMapWorld::DrawAreas and CMapUniverse::Draw draw through it.
+- **A draw's positions in one write** (`PortDrawIndexed`): gathered as GXPosition3f32 wrote them
+  (each float's bits big-endian) and sent with `GXPortWriteVertexBytes`, as the snow and rain are.
+- **An area's map area and transform once a draw** (`DrawAreas`), where each of its surfaces and
+  objects worked them out again.
+- Checked offline (`~/scratch/mapcache/check.cpp`): the gathered bytes against `write_f32`'s for
+  200,008 floats (signed zeros, denormals, infinities and NaNs among them), and the buffer's lists
+  against the lists made as `Draw` made them for 58,616 random surfaces in the MAPA layout.
+- Zones for what is left: "map: all of it", "map: the sort", "map: the draws" (DrawAreas; the sort
+  list is the rest).
+
+What to look for in test 84: FPS in every room (the minimap is in all of them but Shorelines' no
+minimap section), the zones "HUD: the map (CAutoMapper::Draw)" (1.3 to 4.3 ms a frame in test 83) and
+the three new ones; the map screen (2,498 draws a frame in test 83; its draws vary with the view);
+the minimap and the map looking as they did.

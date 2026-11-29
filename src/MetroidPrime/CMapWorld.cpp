@@ -25,8 +25,22 @@
 #include "MetroidPrime/Player/CGameState.hpp"
 #include "port_map_marks.h"
 #include "port_map_pickups.h"
+#include "port_profile.h"
+
+#include <vector>
 
 namespace {
+// 0.46.0 test 84: an area's map area and post transform for DrawAreas' draws, worked out once a
+// DrawAreas (stamp) where each of its surfaces and objects worked them out again (a token's look-up,
+// three virtual calls and a 48-byte transform each).
+struct SPortAreaDraw {
+  unsigned stamp = 0;
+  CMapArea* area = nullptr;
+  CTransform4f xf = CTransform4f::Identity();
+};
+std::vector< SPortAreaDraw > sPortAreaDraws;
+unsigned sPortAreaStamp = 0;
+
 // Rooms mode: true when the area still holds a pickup whose memory relay is not
 // in the world's mailbox.
 bool PortRoomHoldsPickup(const IWorld& world, int areaIdx) {
@@ -341,6 +355,11 @@ bool CMapWorld::IsMapAreaValid(const IWorld& wld, const int areaIdx, bool checkL
 
 void CMapWorld::DrawAreas(const CMapWorldDrawParms& parms, int selArea,
                           const rstl::vector< CMapAreaBFSInfo >& bfsInfos, bool inMapScreen) const {
+#ifdef TARGET_PC
+  // 0.46.0 test 84: all of it, then its sort and its draws (the sort list is the rest). Timed alone:
+  // the draws stay counted under the HUD's map stage ([gxsrc]).
+  PORT_ZONE_TIMED("map: all of it (DrawAreas)");
+#endif
   gpRender->SetBlendMode_AlphaBlended();
   CGraphics::SetLineWidth(1.f, kTO_One);
   rstl::vector< CMapObjectSortInfo > sortInfos;
@@ -466,7 +485,19 @@ void CMapWorld::DrawAreas(const CMapWorldDrawParms& parms, int selArea,
   const CTransform4f& cameraXf = parms.GetCameraTransform();
   float outlineWidth = parms.GetOutlineWidthScale();
   if (sortInfos.size() > 0) {
-    rstl::sort(sortInfos.begin(), sortInfos.end(), CMapObjectSortInfoGreaterThan());
+    {
+#ifdef TARGET_PC
+      PORT_ZONE_TIMED("map: the sort (DrawAreas)");
+#endif
+      rstl::sort(sortInfos.begin(), sortInfos.end(), CMapObjectSortInfoGreaterThan());
+    }
+#ifdef TARGET_PC
+    PORT_ZONE_TIMED("map: the draws (DrawAreas)");
+    ++sPortAreaStamp;
+    if (sPortAreaDraws.size() < static_cast< size_t >(x0_areas.size())) {
+      sPortAreaDraws.resize(x0_areas.size());
+    }
+#endif
     enum EDrawMode { kDM_Invalid = -1, kDM_Surface, kDM_Door, kDM_DoorSurface, kDM_Object };
     EDrawMode lastMode = kDM_Invalid;
     int lastArea = -1;
@@ -478,8 +509,19 @@ void CMapWorld::DrawAreas(const CMapWorldDrawParms& parms, int selArea,
       int idx = info.GetLocalObjectIndex();
       const CColor& surfaceColor = info.GetSurfaceColor();
       const CColor& outlineColor = info.GetOutlineColor();
+#ifdef TARGET_PC
+      SPortAreaDraw& areaDraw = sPortAreaDraws[areaIdx];
+      if (areaDraw.stamp != sPortAreaStamp) {
+        areaDraw.stamp = sPortAreaStamp;
+        areaDraw.area = GetMapArea(areaIdx);
+        areaDraw.xf = areaDraw.area->GetAreaPostTransform(parms.GetWorld(), areaIdx);
+      }
+      CMapArea* area = areaDraw.area;
+      const CTransform4f& areaXf = areaDraw.xf;
+#else
       CMapArea* area = GetMapArea(areaIdx);
       const CTransform4f& areaXf = area->GetAreaPostTransform(parms.GetWorld(), areaIdx);
+#endif
       if (type == CMapObjectSortInfo::kOC_Surface) {
         const CMapArea::CMapAreaSurface& surface = area->GetSurface(idx);
         float linear = gpTweakAutoMapper->x54_mapSurfaceNormColorLinear;
@@ -495,7 +537,12 @@ void CMapWorld::DrawAreas(const CMapWorldDrawParms& parms, int selArea,
           gpRender->SetModelMatrix(modelXf * areaXf);
         }
         const CVector3f* vertices = needsVertices ? area->GetVertices() : nullptr;
+#ifdef TARGET_PC
+        // 0.46.0 test 84: the surface's index lists kept by its area (CMapArea::PortDrawSurface).
+        area->PortDrawSurface(idx, vertices, color, outlineColor, outlineWidth);
+#else
         surface.Draw(vertices, area->GetVertexCount(), color, outlineColor, outlineWidth);
+#endif
         lastMode = kDM_Surface;
       } else if (type == CMapObjectSortInfo::kOC_Door || type == CMapObjectSortInfo::kOC_Object) {
         EDrawMode mode = type == CMapObjectSortInfo::kOC_Door ? kDM_Door : kDM_Object;

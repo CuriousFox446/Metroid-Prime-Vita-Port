@@ -13,6 +13,10 @@
 #include "rstl/single_ptr.hpp"
 #include "rstl/vector.hpp"
 
+#ifdef TARGET_PC
+#include <vector>
+#endif
+
 class IWorld;
 
 class CMapArea {
@@ -45,6 +49,18 @@ public:
     // caches it: setting it again costs a compare).
     static bool PortDirectPositions();
     static void PortSetPositionsDesc(bool direct);
+    // 0.46.0 test 84: the index lists Draw makes of the surface each time (its fills as triangles,
+    // fillsOk false when one is of another kind and the surface is sent as it was; its outlines as
+    // segments), kept by CMapArea::PortDrawSurface; Draw with them given makes none.
+    struct PortLists {
+      const uchar* fills;
+      uint fillCount;
+      bool fillsOk;
+      const uchar* outlines;
+      uint outlineCount;
+    };
+    void PortDraw(const CVector3f* verts, uint vertexCount, const CColor& surfColor, const CColor& lineColor,
+                  float lineWidth, const PortLists* lists) const;
 #endif
   };
   enum EVisMode { kVM_Always, kVM_MapStationOrVisit, kVM_Visit, kVM_Never };
@@ -55,6 +71,10 @@ public:
   int GetNumMappableObjects() const { return x28_mappableObjCount; }
 #ifdef TARGET_PC
   void PortSetDoorTypes(uint mapa);
+  // 0.46.0 test 84: GetSurface(idx).Draw(verts, GetVertexCount(), ...), with the surface's index lists
+  // made once for all the area's surfaces (at its first draw) where Draw made them at every draw.
+  void PortDrawSurface(int idx, const CVector3f* verts, const CColor& surfColor, const CColor& lineColor,
+                       float lineWidth) const;
 #endif
   const CMappableObject& GetMappableObject(int idx) const { return x38_moStart[idx]; }
   int GetNumSurfaces() const { return x30_surfaceCount; }
@@ -86,6 +106,19 @@ private:
 
 #if UINTPTR_MAX > UINT32_MAX
   rstl::vector< CMapAreaSurface > mNativeSurfaces;
+#endif
+#ifdef TARGET_PC
+  // PortDrawSurface's lists: every surface's fills then outlines in one buffer, and where each
+  // surface's are (empty until the area's first such draw; they go with the area).
+  struct SPortSpan {
+    uint fillsAt;
+    uint fillCount;
+    uint outlinesAt;
+    uint outlineCount;
+    bool fillsOk;
+  };
+  mutable std::vector< uchar > xPort_indices;
+  mutable std::vector< SPortSpan > xPort_spans;
 #endif
 
   static int gUsedMemory;

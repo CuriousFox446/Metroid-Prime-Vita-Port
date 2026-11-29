@@ -26,7 +26,10 @@
 #ifdef TARGET_PC
 #include "port_apclient.h"
 
+#include <dolphin/gx/GXPortVertexBytes.h>
+
 #include <algorithm>
+#include <cstring>
 #include <utility>
 #include <vector>
 #endif
@@ -270,9 +273,19 @@ void PortSetPositionsArray() {
   }
 }
 
+// 0.46.0 test 84: a direct draw's positions gathered as GXPosition3f32 writes them (each float's bits
+// big-endian), for one write a primitive.
+std::vector< uint > sPortStage;
+
+uint PortBigEndianBits(const float value) {
+  uint bits;
+  std::memcpy(&bits, &value, sizeof(bits));
+  return __builtin_bswap32(bits);
+}
+
 // The indices as primitives of `per` vertices, in GX's draws of at most 65,535 vertices: as indices
 // into the area's array, or (test 80, PortDirectPositions) as the positions they index.
-void PortDrawIndexed(GXPrimitive primitive, const std::vector< uchar >& indices, size_t per) {
+void PortDrawIndexed(GXPrimitive primitive, const uchar* indices, const size_t total, size_t per) {
   const bool direct = CMapArea::CMapAreaSurface::PortDirectPositions() && sPortMapVerts != nullptr &&
                       sPortMapVertCount != 0;
   CMapArea::CMapAreaSurface::PortSetPositionsDesc(direct);
@@ -280,16 +293,28 @@ void PortDrawIndexed(GXPrimitive primitive, const std::vector< uchar >& indices,
     PortSetPositionsArray();
   }
   const size_t most = 65535 / per * per;
-  for (size_t at = 0; at < indices.size();) {
-    const size_t count = std::min(indices.size() - at, most);
+  for (size_t at = 0; at < total;) {
+    const size_t count = std::min(total - at, most);
     CGX::Begin(primitive, GX_VTXFMT0, static_cast< ushort >(count));
-    for (size_t k = 0; k < count; ++k) {
-      if (direct) {
+    if (direct) {
+      // Test 84: the bytes the GXPosition3f32 calls wrote, a component at a time (three calls a
+      // vertex, some 5,700 vertices a frame on Phendrana Shorelines' minimap), in one write.
+      if (sPortStage.size() < count * 3) {
+        sPortStage.resize(count * 3);
+      }
+      uint* out = sPortStage.data();
+      for (size_t k = 0; k < count; ++k) {
         // An index past the array (none in the game's maps) takes its first position.
         const uint index = indices[at + k];
         const CVector3f& p = sPortMapVerts[index < sPortMapVertCount ? index : 0];
-        GXPosition3f32(p.GetX(), p.GetY(), p.GetZ());
-      } else {
+        out[0] = PortBigEndianBits(p.GetX());
+        out[1] = PortBigEndianBits(p.GetY());
+        out[2] = PortBigEndianBits(p.GetZ());
+        out += 3;
+      }
+      GXPortWriteVertexBytes(sPortStage.data(), static_cast< u32 >(count * 3 * sizeof(uint)));
+    } else {
+      for (size_t k = 0; k < count; ++k) {
         GXPosition1x8(indices[at + k]);
       }
     }
@@ -324,10 +349,57 @@ void CMapArea::CMapAreaSurface::PortSetPositionsDesc(bool direct) {
   };
   CGX::SetVtxDescv(direct ? kDirect : kIndexed);
 }
+
+void CMapArea::PortDrawSurface(const int idx, const CVector3f* verts, const CColor& surfColor,
+                               const CColor& lineColor, const float lineWidth) const {
+  if (xPort_spans.size() != static_cast< size_t >(x30_surfaceCount)) {
+    // The area's first such draw: every surface's lists at once, from the area's data, which they
+    // last as long as (CMapArea owns both).
+    xPort_spans.clear();
+    xPort_indices.clear();
+    xPort_spans.reserve(x30_surfaceCount);
+    std::vector< uchar > fills;
+    std::vector< uchar > outlines;
+    for (int i = 0; i < x30_surfaceCount; ++i) {
+      const CMapAreaSurface& surface = x40_surfaceStart[i];
+      SPortSpan span;
+      span.fillsOk = PortFillTriangles(surface.x18_surfOffset, fills);
+      PortOutlineSegments(surface.x1c_outlineOffset, outlines);
+      span.fillsAt = static_cast< uint >(xPort_indices.size());
+      span.fillCount = span.fillsOk ? static_cast< uint >(fills.size()) : 0;
+      if (span.fillsOk) {
+        xPort_indices.insert(xPort_indices.end(), fills.begin(), fills.end());
+      }
+      span.outlinesAt = static_cast< uint >(xPort_indices.size());
+      span.outlineCount = static_cast< uint >(outlines.size());
+      xPort_indices.insert(xPort_indices.end(), outlines.begin(), outlines.end());
+      xPort_spans.push_back(span);
+    }
+    xPort_indices.shrink_to_fit();
+  }
+  const SPortSpan& span = xPort_spans[idx];
+  const uchar* base = xPort_indices.data();
+  const CMapAreaSurface::PortLists lists = {base + span.fillsAt, span.fillCount, span.fillsOk,
+                                            base + span.outlinesAt, span.outlineCount};
+  x40_surfaceStart[idx].PortDraw(verts, GetVertexCount(), surfColor, lineColor, lineWidth, &lists);
+}
 #endif
 
+#ifdef TARGET_PC
 void CMapArea::CMapAreaSurface::Draw(const CVector3f* verts, uint vertexCount, const CColor& surfColor,
                                      const CColor& lineColor, float lineWidth) const {
+  PortDraw(verts, vertexCount, surfColor, lineColor, lineWidth, nullptr);
+}
+
+// Draw's body, with the surface's index lists given (0.46.0 test 84, CMapArea::PortDrawSurface) or
+// made here as Draw made them (null).
+void CMapArea::CMapAreaSurface::PortDraw(const CVector3f* verts, uint vertexCount, const CColor& surfColor,
+                                         const CColor& lineColor, float lineWidth,
+                                         const PortLists* lists) const {
+#else
+void CMapArea::CMapAreaSurface::Draw(const CVector3f* verts, uint vertexCount, const CColor& surfColor,
+                                     const CColor& lineColor, float lineWidth) const {
+#endif
   bool hasSurfAlpha = surfColor.GetAlpha() > 0.0f;
   bool hasLineAlpha = lineColor.GetAlpha() > 0.0f;
   int numSurfaces = CBasics::SwapBytes(*x18_surfOffset);
@@ -347,8 +419,14 @@ void CMapArea::CMapAreaSurface::Draw(const CVector3f* verts, uint vertexCount, c
   if (hasSurfAlpha) {
     CGX::SetTevKColor(GX_KCOLOR0, surfColor.GetGXColor());
 #ifdef TARGET_PC
-    if (PortFillTriangles(x18_surfOffset, sPortFills)) {
-      PortDrawIndexed(GX_TRIANGLES, sPortFills, 3);
+    // Test 84: the lists kept (lists), or made now.
+    const bool fillsOk = lists != nullptr ? lists->fillsOk : PortFillTriangles(x18_surfOffset, sPortFills);
+    if (fillsOk) {
+      if (lists != nullptr) {
+        PortDrawIndexed(GX_TRIANGLES, lists->fills, lists->fillCount, 3);
+      } else {
+        PortDrawIndexed(GX_TRIANGLES, sPortFills.data(), sPortFills.size(), 3);
+      }
       numSurfaces = 0; // sent
     } else {
       // Sent as it was, by index (the descriptor test 80's direct draws may have changed, and the
@@ -377,7 +455,16 @@ void CMapArea::CMapAreaSurface::Draw(const CVector3f* verts, uint vertexCount, c
   if (hasLineAlpha) {
     bool thickLine = lineWidth > 1.f;
 #ifdef TARGET_PC
-    PortOutlineSegments(x1c_outlineOffset, sPortOutlines);
+    const uchar* outlines;
+    size_t outlineCount;
+    if (lists != nullptr) {
+      outlines = lists->outlines;
+      outlineCount = lists->outlineCount;
+    } else {
+      PortOutlineSegments(x1c_outlineOffset, sPortOutlines);
+      outlines = sPortOutlines.data();
+      outlineCount = sPortOutlines.size();
+    }
 #endif
 #if defined(__vita__)
     // 0.46.0 test 80: Aurora draws every line a pixel wide on the Vita (gx/vita_draw.cpp's
@@ -392,7 +479,7 @@ void CMapArea::CMapAreaSurface::Draw(const CVector3f* verts, uint vertexCount, c
       const float p = color.a / 255.f;
       color.a = static_cast< u8 >((1.f - (1.f - p) * (1.f - p)) * 255.f + 0.5f);
       CGX::SetTevKColor(GX_KCOLOR0, color);
-      PortDrawIndexed(GX_LINES, sPortOutlines, 2);
+      PortDrawIndexed(GX_LINES, outlines, outlineCount, 2);
       return;
     }
 #endif
@@ -406,7 +493,7 @@ void CMapArea::CMapAreaSurface::Draw(const CVector3f* verts, uint vertexCount, c
                         lineColor.WithAlphaModulatedBy(thickLine ? 0.5f : 1.0f).GetGXColor());
 
 #ifdef TARGET_PC
-      PortDrawIndexed(GX_LINES, sPortOutlines, 2);
+      PortDrawIndexed(GX_LINES, outlines, outlineCount, 2);
       continue;
 #endif
       for (int i = 0; i < numOutlines; ++i) {
