@@ -6201,3 +6201,29 @@ What to look for in test 84: FPS in every room (the minimap is in all of them bu
 minimap section), the zones "HUD: the map (CAutoMapper::Draw)" (1.3 to 4.3 ms a frame in test 83) and
 the three new ones; the map screen (2,498 draws a frame in test 83; its draws vary with the view);
 the minimap and the map looking as they did.
+
+## 0.46.0 test 85: the ticks, first: the particles' locators found once, and where travel goes
+
+The user, on test 84's probe: "Yes, the ticks". Test 84's log has the game thread the limit in
+nearly every room, its ticks the biggest part (9 to 30 ms a frame), and in Magmoor's Lava Lake (19.9
+FPS) two parts standing out:
+- **The Puffers** (12 of them): 6.2 ms a frame ([think] lines: Think 4.8, Move 1.0, Touch 0.44). Of
+  their Think, 3.6 ms is `CAnimData::AdvanceParticles`, their 14 gas jets each: some 520 particle
+  systems a tick placed at their locators (the systems' own steps run on the fourth core since 0.42.0
+  test 19; the game thread waits for those 0.65 ms a frame).
+- **`TravelToArea`**: 4.15 ms a frame (1.3 ms a tick, every tick), where the code it runs for loaded
+  areas looks cheap.
+
+This test:
+- **Each particle system's locator found once** (`CParticleGenInfo::PortLocatorSeg`): the update
+  looked its segment up by name (`CCharLayoutInfo::GetSegIdFromString`, a map of strings) for every
+  system every tick. The name is set at construction and never changes; the layout lives as long as
+  the animation data that holds both. The same segment, so the same placement.
+- **Zones** to find the rest: "particles: the last update finished (PortFinish)" and "particles: the
+  systems placed (PortPrepareParticleGenDB)" in `CParticleDatabase::Update`; and in `CWorld::
+  TravelToArea`: "travel: deallocations (Invalidate)", "travel: the area validated and visible",
+  "travel: adjacent areas scheduled", "travel: static geometry removed (RemoveStaticGeometry)",
+  "travel: streaming in (StartStreamIn)", "travel: map areas (SetWhichMapAreasLoaded)".
+
+What to look for in test 85: Lava Lake's FPS and its zones above; Monitor Station (its Puffers and
+gun turrets); nothing should play or look differently (the Puffers' jets, effects on every actor).

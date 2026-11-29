@@ -12,8 +12,13 @@
 #include "rstl/rc_ptr.hpp"
 #include "rstl/string.hpp"
 
+#ifdef TARGET_PC
+#include "Kyoto/Animation/CSegId.hpp"
+#endif
+
 enum EParticleGenType { kPGT_Normal, kPGT_Auxiliary };
 
+class CCharLayoutInfo;
 class CStateManager;
 class CColor;
 class CAABox;
@@ -53,6 +58,11 @@ public:
   // Set by CParticleDatabase for the systems the update it is running steps: the ones its first
   // half did not pass over.
   bool xPortStepPending = false;
+  // 0.46.0 test 85: the locator's segment in `layout` (GetSegIdFromString, a look-up in a map of
+  // strings, which CParticleDatabase's update made for every system every tick: some 500 a frame in
+  // Magmoor's Lava Lake, the Puffers' gas jets), worked out once a layout. The locator's name is set
+  // at construction and never changes; a layout lives as long as the animation data holding both.
+  CSegId PortLocatorSeg(const CCharLayoutInfo& layout) const;
 #endif
 
   EParticleGenType GetType() const { return x80_type; }
@@ -90,6 +100,11 @@ private:
   CTransform4f x44_transform;
   CVector3f x74_offset;
   EParticleGenType x80_type;
+#ifdef TARGET_PC
+  // PortLocatorSeg's answer and the layout it is for (null: not worked out).
+  mutable const CCharLayoutInfo* xPortSegLayout = nullptr;
+  mutable CSegId xPortSeg = CSegId::Invalid();
+#endif
 };
 CHECK_SIZEOF(CParticleGenInfo, 0x84)
 

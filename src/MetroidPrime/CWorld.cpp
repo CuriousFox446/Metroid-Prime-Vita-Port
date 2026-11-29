@@ -41,11 +41,15 @@
 #include <cstdlib>
 
 #include "Kyoto/Graphics/CCubeModel.hpp"
+#include "port_profile.h"
 #include "port_room_env.h"
 #include "port_room_geo.h"
 #include "port_room_sky.h"
 
 bool PortWarpKeepsMusic(); // CStateManager.cpp
+#endif
+#ifndef TARGET_PC
+#define PORT_ZONE_TIMED(name)
 #endif
 
 CGameArea::CConstChainIterator CWorld::skGlobalEnd;
@@ -310,12 +314,16 @@ void CWorld::TravelToArea(const TAreaId& aid, CStateManager& mgr, EAreaTravelTyp
   x70_24_currentAreaNeedsAllocation = false;
   x68_curAreaId = aid;
   CGameArea* toDeallocateAreas = x48_chainHeads[0];
-  while (toDeallocateAreas) {
-    if (toDeallocateAreas->Invalidate(&mgr)) {
-      MoveToChain(toDeallocateAreas, kC_Deallocated);
-      break;
+  {
+    // 0.46.0 test 85: where a tick's travel goes (Magmoor's Lava Lake: 1.3 ms a tick in test 84).
+    PORT_ZONE_TIMED("travel: deallocations (Invalidate)");
+    while (toDeallocateAreas) {
+      if (toDeallocateAreas->Invalidate(&mgr)) {
+        MoveToChain(toDeallocateAreas, kC_Deallocated);
+        break;
+      }
+      toDeallocateAreas = toDeallocateAreas->GetNext();
     }
-    toDeallocateAreas = toDeallocateAreas->GetNext();
   }
 
   CGameArea* aliveAreas = x48_chainHeads[3];
@@ -334,13 +342,17 @@ void CWorld::TravelToArea(const TAreaId& aid, CStateManager& mgr, EAreaTravelTyp
   CGameArea* const area = x18_areas[aid.Value()].get();
   if (area->GetCurChain() != kC_AliveJudgement)
     x70_24_currentAreaNeedsAllocation = true;
-  area->Validate(mgr);
-  MoveToChain(area, kC_Alive);
-  area->SetOcclusionState(CGameArea::kOS_Visible);
+  {
+    PORT_ZONE_TIMED("travel: the area validated and visible");
+    area->Validate(mgr);
+    MoveToChain(area, kC_Alive);
+    area->SetOcclusionState(CGameArea::kOS_Visible);
+  }
 
   bool otherLoading = false;
   CGameArea* otherLoadArea = nullptr;
   if (travelType == kATT_LoadAdjacent) {
+    PORT_ZONE_TIMED("travel: adjacent areas scheduled");
     for (int i = 0; i < area->GetDockCount(); ++i) {
       const CGameArea::Dock& dock = area->GetDock(i);
       const int dockRefCount = dock.GetDockRefs().size();
@@ -369,10 +381,13 @@ void CWorld::TravelToArea(const TAreaId& aid, CStateManager& mgr, EAreaTravelTyp
   }
 
   toDeallocateAreas = x48_chainHeads[0];
-  while (toDeallocateAreas) {
-    toDeallocateAreas->RemoveStaticGeometry();
-    toDeallocateAreas = toDeallocateAreas->GetNext();
-    ++toStreamCount;
+  {
+    PORT_ZONE_TIMED("travel: static geometry removed (RemoveStaticGeometry)");
+    while (toDeallocateAreas) {
+      toDeallocateAreas->RemoveStaticGeometry();
+      toDeallocateAreas = toDeallocateAreas->GetNext();
+      ++toStreamCount;
+    }
   }
 
 #ifdef TARGET_PC
@@ -389,10 +404,15 @@ void CWorld::TravelToArea(const TAreaId& aid, CStateManager& mgr, EAreaTravelTyp
     }
   }
 #endif
-  if (!toStreamCount && otherLoadArea && !x70_25_loadPaused)
+  if (!toStreamCount && otherLoadArea && !x70_25_loadPaused) {
+    PORT_ZONE_TIMED("travel: streaming in (StartStreamIn)");
     otherLoadArea->StartStreamIn(mgr);
+  }
 
-  MapWorld()->SetWhichMapAreasLoaded(*this, aid.Value(), 3);
+  {
+    PORT_ZONE_TIMED("travel: map areas (SetWhichMapAreasLoaded)");
+    MapWorld()->SetWhichMapAreasLoaded(*this, aid.Value(), 3);
+  }
 }
 
 void CWorld::MoveToChain(CGameArea* area, EChain chain) {

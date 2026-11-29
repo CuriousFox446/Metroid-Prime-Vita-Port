@@ -5,6 +5,18 @@
 
 #include "Kyoto/Particles/CParticleGen.hpp"
 
+#ifdef TARGET_PC
+#include "Kyoto/Animation/CCharLayoutInfo.hpp"
+
+CSegId CParticleGenInfo::PortLocatorSeg(const CCharLayoutInfo& layout) const {
+  if (xPortSegLayout != &layout) {
+    xPortSeg = layout.GetSegIdFromString(x10_boneName);
+    xPortSegLayout = &layout;
+  }
+  return xPortSeg;
+}
+#endif
+
 CParticleGenInfo::CParticleGenInfo(const SObjectTag& part, int frameCount,
                                    const rstl::string& boneName, const CVector3f& scale,
                                    CParticleData::EParentedMode parentMode, int flags,

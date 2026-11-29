@@ -349,15 +349,24 @@ void CParticleDatabase::Update(float dt, const CPoseAsTransforms& pose,
   }
 #ifdef TARGET_PC
   // A previous update's third part first (one update a tick is the rule, but not every actor's).
-  PortFinish();
+  {
+    // 0.46.0 test 85: the game thread's parts of an actor's update (CAnimData::AdvanceParticles:
+    // 3.6 ms a frame in Magmoor's Lava Lake in test 84), the wait for the side worker among this one.
+    PORT_ZONE_TIMED("particles: the last update finished (PortFinish)");
+    PortFinish();
+  }
   if (sPortAsyncWindow && !sPortNoWorker) {
     // The first part, on this thread, in the maps' order (UpdateParticleGenDB's).
-    bool any = PortPrepareParticleGenDB(pose, layout, xf, scale, mgr, x3c_rendererDrawLoop);
-    any = PortPrepareParticleGenDB(pose, layout, xf, scale, mgr, x50_firstDrawLoop) || any;
-    any = PortPrepareParticleGenDB(pose, layout, xf, scale, mgr, x64_lastDrawLoop) || any;
-    any = PortPrepareParticleGenDB(pose, layout, xf, scale, mgr, x78_rendererDraw) || any;
-    any = PortPrepareParticleGenDB(pose, layout, xf, scale, mgr, x8c_firstDraw) || any;
-    any = PortPrepareParticleGenDB(pose, layout, xf, scale, mgr, xa0_lastDraw) || any;
+    bool any;
+    {
+      PORT_ZONE_TIMED("particles: the systems placed (PortPrepareParticleGenDB)");
+      any = PortPrepareParticleGenDB(pose, layout, xf, scale, mgr, x3c_rendererDrawLoop);
+      any = PortPrepareParticleGenDB(pose, layout, xf, scale, mgr, x50_firstDrawLoop) || any;
+      any = PortPrepareParticleGenDB(pose, layout, xf, scale, mgr, x64_lastDrawLoop) || any;
+      any = PortPrepareParticleGenDB(pose, layout, xf, scale, mgr, x78_rendererDraw) || any;
+      any = PortPrepareParticleGenDB(pose, layout, xf, scale, mgr, x8c_firstDraw) || any;
+      any = PortPrepareParticleGenDB(pose, layout, xf, scale, mgr, xa0_lastDraw) || any;
+    }
     xPortDt = dt;
     xPortMgr = &mgr;
     xPortPending = true;
@@ -399,7 +408,8 @@ bool CParticleDatabase::PortPrepareParticleGen(CParticleGenInfo& info, const CPo
     switch (info.GetType()) {
     case kPGT_Normal: {
       const CParticleData::EParentedMode mode = info.GetParentedMode();
-      const CSegId seg = layout.GetSegIdFromString(info.GetLocatorName());
+      // 0.46.0 test 85: found once a layout (CParticleGenInfo::PortLocatorSeg), not every tick.
+      const CSegId seg = info.PortLocatorSeg(layout);
       if (seg == CSegId::Invalid()) {
         return false;
       }
