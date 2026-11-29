@@ -33,7 +33,13 @@ uint32_t sDlWritePos = 0;
 namespace {
 constexpr Module Log{"aurora::gx::fifo"};
 constexpr auto kProcessingMode = ProcessingMode::Thread;
-constexpr uint32_t kDrawBatchSize = 1;
+// 0.46.0 test 82: was 1. Each publish is a release store, an atomic add and a notify on the game
+// thread (the Vita's notify, with no futex, another atomic add and a fenced load in libstdc++'s
+// waiter pool), and every draw and list call published: some 2,100 a frame in Chozo Ruins' Main
+// Plaza. Now every eighth. Whatever waits on the processor publishes first (drain, GXSetDrawSync,
+// GXSetDrawDone, the frame end), so a batch never strands a wait; a draw reaches the processor with
+// at most seven more behind it.
+constexpr uint32_t kDrawBatchSize = 8;
 
 bool sFrameActive = false;
 uint32_t sPendingDraws = 0;

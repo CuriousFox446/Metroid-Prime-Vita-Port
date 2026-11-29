@@ -135,6 +135,10 @@ public:
   int PortReadPBRMaterial(const int idx, float values[19], uint* wrap = nullptr,
                           float lightScale[2] = nullptr, uint* cube = nullptr, float* shield = nullptr) const;
   uint PortMaterialCount() const;
+  // The maps' wrap word of PortReadPBRMaterial (every axis repeat without a record), read once a
+  // material of the current set (0.46.0 test 82: CCubeMaterial::SetCurrent read the record at every
+  // call, some 1,700 a frame).
+  uint PortMaterialWrap(int idx) const;
   // The vertex texcoord slot of the material's lightmap UV (its 'LMUV' trailer), or -1.
   int PortLightmapSlot(const int idx) const;
   // For a PBR material drawn by its embedded TEV: its emissive konst follows the room's
@@ -385,6 +389,8 @@ private:
   // PortTexArraysUsed's answer and the material set it is for (null: not worked out).
   mutable const void* xPort_texArraysFor = nullptr;
   mutable uint xPort_texArrays = 0;
+  // PortMaterialWrap's words by material index, bit 32 set once read (cleared for another set).
+  mutable std::vector< unsigned long long > xPort_wraps;
 #endif
 
   static bool sUsingPackedLightmaps;

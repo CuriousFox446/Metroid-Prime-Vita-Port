@@ -13,6 +13,7 @@
 
 #ifdef TARGET_PC
 #include <algorithm>
+#include "port_profile.h"
 #endif
 #include "Kyoto/Math/CPlane.hpp"
 #include "Kyoto/Math/CTransform4f.hpp"
@@ -726,11 +727,12 @@ void CCubeMaterial::SetCurrent(const CModelFlags& flags, const CCubeSurface& sur
     const rstl::vector< TCachedToken< CTexture > >& textures = model.GetTextures();
     materialDataCur.words += 2;
 #ifdef TARGET_PC
+    // 0.46.0 test 82: the part of the material's cost that is its textures' loads, sampled.
+    PORT_ZONE_SPARSE("surface: the material's textures (SetCurrent)");
     // A converted Remastered material samples each map with its own wrap modes: a PBR one
-    // from its record, a TEV one from its 'WRAP' word; anything else repeats.
-    uint wrap = 0x55555555;
-    f32 values[19];
-    model.PortReadPBRMaterial(static_cast< int >(surface.GetMaterialIndex()), values, &wrap);
+    // from its record, a TEV one from its 'WRAP' word; anything else repeats. Read once a
+    // material (0.46.0 test 82, CCubeModel::PortMaterialWrap).
+    const uint wrap = model.PortMaterialWrap(static_cast< int >(surface.GetMaterialIndex()));
     for (uint i = 0; i < texCount; ++i) {
       const uint bits = i < 8 ? wrap >> (i * 4) : 0x5;
       textures[SBig(*materialDataCur.words)].GetObject()->PortLoad(

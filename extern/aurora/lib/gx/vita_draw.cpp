@@ -15,6 +15,9 @@
 
 #include <tracy/Tracy.hpp>
 #include <xxhash.h>
+#ifndef ZoneScopedSparse
+#define ZoneScopedSparse ZoneScoped // the Vita's Tracy shim samples it (platforms/vita/profile)
+#endif
 
 #include <algorithm>
 #include <array>
@@ -3177,7 +3180,7 @@ bool skinned_from_template(const void* key, const resident::Entry& entry, u32 si
 } // namespace
 
 bool draw_resident(const void* key, const resident::Entry& entry, u32 size) noexcept {
-  ZoneScoped;
+  ZoneScopedSparse;
   vita_gl::fifo_clock::mark(vita_gl::fifo_clock::kDispatch);
   ++sStats.calls;
   const Material& material = current_material();
@@ -3228,7 +3231,7 @@ bool draw_resident(const void* key, const resident::Entry& entry, u32 size) noex
 }
 
 bool draw_immediate(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, std::span<const u8> vertices) noexcept {
-  ZoneScoped;
+  ZoneScopedSparse;
   vita_gl::fifo_clock::mark(vita_gl::fifo_clock::kDispatch);
   const Material& material = current_material();
   vita_gl::fifo_clock::mark(vita_gl::fifo_clock::kMaterial);
@@ -3362,7 +3365,7 @@ bool draw_immediate(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, std::span<cons
 }
 
 bool draw_indexed(GXVtxFmt fmt, u16 vtxCount, std::span<const u8> vertices, std::span<const u8> indices) noexcept {
-  ZoneScoped;
+  ZoneScopedSparse;
   vita_gl::fifo_clock::mark(vita_gl::fifo_clock::kDispatch);
   const Material& material = current_material();
   vita_gl::fifo_clock::mark(vita_gl::fifo_clock::kMaterial);

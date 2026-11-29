@@ -33,6 +33,15 @@ static bool sDrawingOccluders = false;
 static bool sDrawingWireframe = false;
 // Port: the current arrays carry a bind pose at GX_VA_TEX7 (SetSkinningArraysCurrent).
 static bool sPortBindPose = false;
+// 0.46.0 test 82: GX_VA_TEX7's arrays (the UVs, and a skinned draw's bind pose) are the PBR
+// backlight's alone: no material's descriptor indexes TEX7 (SetVtxDescv_Compressed sets POS to TEX6),
+// and the PS Vita's draws read no PBR state (gx/vita_draw.cpp), so there nothing reads them. Two
+// array loads a model, some 900 a frame in Chozo Ruins' Main Plaza, for the game thread and the FIFO.
+#if defined(__vita__)
+static const bool kPortTex7Arrays = false;
+#else
+static const bool kPortTex7Arrays = true;
+#endif
 // Where the model drawing now takes its room probe, and the camera's cube for a material that
 // reflects that (E2644678): set by PortSetPBRMaterial, bound by the draw after it.
 static float sPortProbePos[3];
@@ -124,11 +133,11 @@ void CCubeModel::SetStaticArraysCurrent() const {
     // 0.46.0 test 81: TEX1 to TEX6 only where a material of the model's surfaces indexes them
     // (PortTexArraysUsed): every model sent all seven, each an array load and a stride write for the
     // FIFO thread, some 3,000 of each a frame in Chozo Ruins' Main Plaza. One no draw indexes keeps
-    // the array it had, which nothing reads. TEX7 as before: it is the bind pose's slot too
-    // (SetArraysCurrent, SetSkinningArraysCurrent).
+    // the array it had, which nothing reads. TEX7 as before where it is read (kPortTex7Arrays): it is
+    // the bind pose's slot too (SetArraysCurrent, SetSkinningArraysCurrent).
     const uint used = PortTexArraysUsed();
     for (int i = 1; i <= GX_VA_TEX7 - GX_VA_TEX0; ++i) {
-      if (i == GX_VA_TEX7 - GX_VA_TEX0 || (used & (1u << i)) != 0) {
+      if ((i == GX_VA_TEX7 - GX_VA_TEX0 && kPortTex7Arrays) || (used & (1u << i)) != 0) {
         CGX::SetArray(static_cast< GXAttr >(i + GX_VA_TEX0), unpacked, x0_instance.GetTCSize(),
                       sizeof(CVector2f));
       }
@@ -178,7 +187,9 @@ void CCubeModel::SetArraysCurrent() const {
   // Not a skinned draw: no bind pose (see SetSkinningArraysCurrent). SetStaticArraysCurrent
   // puts the UVs at TEX7, so DrawSurface asks for no bind-pose height either.
   sPortBindPose = false;
-  CGX::ClearArray(GX_VA_TEX7);
+  if (kPortTex7Arrays) {
+    CGX::ClearArray(GX_VA_TEX7);
+  }
   const int stride = HasNbtNormals()          ? sizeof(float) * 3 * NormalVecs()
                      : (x41_visorFlags & 1) ? sizeof(short) * 3
                                             : sizeof(CVector3f);
@@ -205,7 +216,9 @@ void CCubeModel::SetSkinningArraysCurrent(const float* positions, const float* n
   // which fades by the bind-pose height, as Remastered's CharacterBacklight does. It must come
   // after SetStaticArraysCurrent, which fills TEX1..TEX7 with the UVs.
   sPortBindPose = true;
-  CGX::SetArray(GX_VA_TEX7, x0_instance.GetVertexPointer(), x0_instance.GetVertexSize(), sizeof(CVector3f));
+  if (kPortTex7Arrays) {
+    CGX::SetArray(GX_VA_TEX7, x0_instance.GetVertexPointer(), x0_instance.GetVertexSize(), sizeof(CVector3f));
+  }
 }
 
 void CCubeModel::SetUsingPackedLightmaps(const bool use) const {
@@ -293,6 +306,24 @@ uint CCubeModel::PortMaterialCount() const {
   const uchar* table = static_cast< const uchar* >(x0_instance.GetMaterialPointer()) +
                        (x1c_textures->size() + 1) * 4;
   return CBasics::SwapBytes(*reinterpret_cast< const uint* >(table));
+}
+
+uint CCubeModel::PortMaterialWrap(const int idx) const {
+  static const unsigned long long kRead = 1ull << 32;
+  if (idx >= 0 && static_cast< size_t >(idx) < xPort_wraps.size() && (xPort_wraps[idx] & kRead) != 0) {
+    return static_cast< uint >(xPort_wraps[idx]);
+  }
+  uint wrap = 0x55555555;
+  f32 values[19];
+  PortReadPBRMaterial(idx, values, &wrap);
+  if (idx >= 0) {
+    if (static_cast< size_t >(idx) >= xPort_wraps.size()) {
+      const size_t count = PortMaterialCount();
+      xPort_wraps.resize(count > static_cast< size_t >(idx) ? count : static_cast< size_t >(idx) + 1, 0);
+    }
+    xPort_wraps[idx] = kRead | wrap;
+  }
+  return wrap;
 }
 
 // Values a debugging session puts in place of a record's (the console's `roomgeo mat`).
@@ -1833,6 +1864,7 @@ void CCubeModel::RemapMaterialData(const void* data,
   x40_24_loadTextures = false;
 #ifdef TARGET_PC
   xPort_texArraysFor = nullptr; // another set: its descriptors are read again
+  xPort_wraps.clear();          // and its wrap words
 #endif
 }
 

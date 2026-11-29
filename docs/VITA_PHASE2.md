@@ -6112,3 +6112,40 @@ For the next cuts, in the log:
 What to look for in test 81: FPS in the heavy rooms (Main Plaza, Shorelines, Landing Site) and on
 the map screen; the `[ops]` array loads (Main Plaza about 6,000 a frame in test 80, the map screen
 654); nothing should look different (world textures, the map, the minimap).
+
+## 0.46.0 test 82: the game thread's draws made cheaper
+
+The user, on test 81's probe: "Yes, game thread". Test 81's log has the game thread the limit in 12
+of the probe's 19 sections: the FIFO processor's CPU time a frame fell 2 to 6% in every one
+(`~/tools/cpums.py` compares each thread's share of the CPU times the frame), the game thread's did
+not move. It draws 16-29 ms a frame and runs the ticks 9-33 ms. A surface drawn costs it about
+8.7 µs (Main Plaza: some 1,730 a frame, 15 ms): its material 3.6 µs (`SetCurrent`), its display list
+call 4.4 µs, which only sends a 14-byte command. Cuts, nothing drawn differently:
+- **Publishing in batches** (fifo.cpp, `kDrawBatchSize` 1 → 8): every draw and every list call
+  published the stream to the FIFO processor on its own: a release store, an atomic add and a notify
+  on the game thread (on the Vita, libstdc++'s waiter pool with no futex: another atomic add and a
+  fenced load), some 2,100 a frame in Main Plaza, and on the processor's side a chunk of its own each
+  (a DSB, a store and a notify). Now every eighth draw. Whatever waits on the processor publishes
+  first (drain, GXSetDrawSync, GXSetDrawDone, the frame end), so no wait is stranded; a draw reaches
+  the processor with at most seven more after it.
+- **The retained lists' lookup** (GXDispList.cpp): an absl flat map, where `std::unordered_map`'s took
+  the Cortex-A9's software division for its bucket and a node to chase, at every list call.
+- **No TEX7 arrays on the PS Vita** (`CCubeModel`, `kPortTex7Arrays`): TEX7's arrays (the UVs, and a
+  skinned draw's bind pose) are the PBR backlight's. No material's descriptor indexes TEX7, and the
+  Vita's draws read no PBR state, so two array loads a model went for nothing: some 900 a frame in
+  Main Plaza, for both threads. The PC keeps them.
+- **A material's wrap modes read once** (`CCubeModel::PortMaterialWrap`): `SetCurrent` read the
+  material's PBR record, at the end of its data, for its maps' wrap modes at every call.
+- **The FIFO processor's per-draw zones sampled** (`ZoneScopedSparse`: `call_resident_dl`,
+  `draw_resident`, `draw_prim`, `draw_immediate`, `draw_indexed`): Aurora's Tracy zones are the Vita's
+  zone profiler (on by default), and each of these took three atomics a call, some 4,300 a frame in
+  Main Plaza (about 1.5 ms of the processor's frame). One call in 32 is timed now, as the game's
+  per-surface zones are.
+- A sampled zone for the material's textures ("surface: the material's textures (SetCurrent)"), for
+  what is left of a material's cost.
+
+What to look for in test 82: FPS in the rooms the game thread limits (Lava Lake, Monitor Station,
+Ice Ruins West, Research Lab Hydra, Main Quarry, Phazon Processing Center, Frigate Crash Site) and in
+Main Plaza; the probe's game thread line (drawing) and the zones "surface: all of it", "its display
+list" and "the material"; nothing should look or play differently (a hitch or a stall would point at
+the batching).

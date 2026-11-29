@@ -28,6 +28,9 @@
 
 #include <absl/container/flat_hash_map.h>
 #include <tracy/Tracy.hpp>
+#ifndef ZoneScopedSparse
+#define ZoneScopedSparse ZoneScoped // the Vita's Tracy shim samples it (platforms/vita/profile)
+#endif
 
 #include <aurora/gfx.h>
 #include <aurora/vfx.hpp>
@@ -985,7 +988,7 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, g
 }
 
 static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, ByteReader& reader) noexcept {
-  ZoneScoped;
+  ZoneScopedSparse;
   u32 vtxSize;
   if (g_gxState.lastVtxFmt == fmt)
     LIKELY { vtxSize = g_gxState.lastVtxSize; }
@@ -1188,7 +1191,7 @@ static bool build_resident_dl(resident::Entry& entry) noexcept {
 }
 
 static void call_resident_dl(const void* key, u32 size) noexcept {
-  ZoneScoped;
+  ZoneScopedSparse;
   count(sResidentStats.calls);
   resident::Entry* const entry = resident::find(key);
   vita_gl::fifo_clock::mark(vita_gl::fifo_clock::kListFind);

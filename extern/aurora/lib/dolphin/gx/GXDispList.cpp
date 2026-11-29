@@ -7,20 +7,22 @@
 
 #include <aurora/gfx.h>
 
+#include <absl/container/flat_hash_map.h>
+
 #include <cstring>
-#include <unordered_map>
 #include <vector>
 
 static __GXData_struct sSavedGXData;
 
 namespace {
 // What the game has retained (GXPortRetainResident), on the game thread: the processor holds
-// the copies, by the same pointers.
+// the copies, by the same pointers. 0.46.0 test 82: a flat map (no bucket modulo, the Cortex-A9's
+// software division, nor a node to chase) for the lookup every list call makes, some 1,700 a frame.
 struct Retained {
   u32 size;
   u32 count;
 };
-std::unordered_map<const void*, Retained> sRetained;
+absl::flat_hash_map<const void*, Retained> sRetained;
 
 // aurora_take_gx_source_counts: by the source the game names, on the game thread.
 struct SourceCounts {
@@ -95,11 +97,12 @@ void GXCallDisplayList(const void* data, u32 nbytes) {
   if (!sRetained.empty() && !aurora::gx::fifo::in_display_list()) {
     const auto found = sRetained.find(data);
     if (found != sRetained.end() && found->second.size == nbytes) {
-      // The processor draws its copy.
+      // The processor draws its copy. A draw as GXEnd's are, published in their batches (fifo.cpp,
+      // kDrawBatchSize; 0.46.0 test 82: each was published on its own).
       GX_WRITE_AURORA(GX_AURORA_RESIDENT_CALL_DL);
       GX_WRITE_U64(reinterpret_cast<u64>(data));
       GX_WRITE_U32(nbytes);
-      aurora::gx::fifo::publish();
+      aurora::gx::fifo::finish_draw();
       ++sSourceCounts[sSource].residentLists;
       return;
     }
