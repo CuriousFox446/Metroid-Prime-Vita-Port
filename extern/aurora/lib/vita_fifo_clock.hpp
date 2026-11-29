@@ -35,6 +35,9 @@ enum Section : uint8_t {
   kMaterialKey, // current_material's key worked out (material_hash); material the rest
   kRowsPlace,   // record_draw's program rows compared with the last and put among the frame's
   kRecordPush,  // the draw into the frame (vita_gl::record: a merge or a push)
+  // 0.46.0 test 86: an immediate draw right after the last one in the FIFO, added to its draw
+  // (gx/vita_draw.cpp, join_run): its vertices decoded, its indices made; dispatch before it.
+  kJoin,
   kSectionCount
 };
 

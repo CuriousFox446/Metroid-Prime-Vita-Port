@@ -53,6 +53,57 @@
 #include "port_probe.h"
 #include "port_room_env.h"
 #include "Kyoto/Graphics/CCubeModel.hpp"
+#include "dolphin/gx/GXPortVertexBytes.h"
+#endif
+
+#ifdef TARGET_PC
+namespace {
+// 0.46.0 test 86: a particle's quad, its corners' bytes put together here and sent in one write
+// (GXPortWriteVertexBytes): what GXPosition3f32, GXColor1u32 and GXTexCoord1s16 (or GXTexCoord2f32)
+// write for each corner, in GX's byte order, the same values. A quad was twelve calls, each a
+// function of its own checking the FIFO's room (Magmoor's Lava Lake: some 3,000 corners a frame).
+inline void PortPutBigEndian(unsigned char* p, unsigned int v) {
+  p[0] = static_cast< unsigned char >(v >> 24);
+  p[1] = static_cast< unsigned char >(v >> 16);
+  p[2] = static_cast< unsigned char >(v >> 8);
+  p[3] = static_cast< unsigned char >(v);
+}
+inline void PortPutBigEndian(unsigned char* p, float f) {
+  unsigned int v;
+  std::memcpy(&v, &f, sizeof(v));
+  PortPutBigEndian(p, v);
+}
+class CPortQuad {
+public:
+  // A corner with the constant coordinate pair (GXTexCoord1s16's two bytes).
+  void Corner(float x, float y, float z, uint color, unsigned short st) {
+    unsigned char* p = x0_bytes + x60_size;
+    PortPutBigEndian(p, x);
+    PortPutBigEndian(p + 4, y);
+    PortPutBigEndian(p + 8, z);
+    PortPutBigEndian(p + 12, static_cast< unsigned int >(color));
+    p[16] = static_cast< unsigned char >(st >> 8);
+    p[17] = static_cast< unsigned char >(st);
+    x60_size += 18;
+  }
+  // A corner with its own coordinates (GXTexCoord2f32).
+  void Corner(float x, float y, float z, uint color, float s, float t) {
+    unsigned char* p = x0_bytes + x60_size;
+    PortPutBigEndian(p, x);
+    PortPutBigEndian(p + 4, y);
+    PortPutBigEndian(p + 8, z);
+    PortPutBigEndian(p + 12, static_cast< unsigned int >(color));
+    PortPutBigEndian(p + 16, s);
+    PortPutBigEndian(p + 20, t);
+    x60_size += 24;
+  }
+  void Send() { GXPortWriteVertexBytes(x0_bytes, x60_size); }
+
+private:
+  unsigned char x0_bytes[4 * 24];
+  unsigned int x60_size = 0;
+};
+} // namespace
 #endif
 
 #ifdef TARGET_PC
@@ -3261,6 +3312,18 @@ void CElementGen::RenderBasicParticlesNoRotTS(const CTransform4f& xf) {
     float y = viewPos.GetY();
     float z = viewPos.GetZ() + halfSize;
 
+#ifdef TARGET_PC
+    CPortQuad quad;
+    quad.Corner(x, y, z, color, 0x0202);
+    x -= particle.x2c_lineLengthOrSize;
+    quad.Corner(x, y, z, color, 0x0002);
+    z -= particle.x2c_lineLengthOrSize;
+    quad.Corner(x, y, z, color, 0x0000);
+    x += particle.x2c_lineLengthOrSize;
+    quad.Corner(x, y, z, color, 0x0200);
+    quad.Send();
+    continue;
+#endif
     GXPosition3f32(x, y, z);
     GXColor1u32(color);
     GXTexCoord1s16(0x0202);
@@ -3298,6 +3361,15 @@ void CElementGen::RenderBasicParticlesRotTS(const CTransform4f& xf) {
     float y = viewPos.GetY();
     float z = viewPos.GetZ();
 
+#ifdef TARGET_PC
+    CPortQuad quad;
+    quad.Corner(x + sinPlusCos, y, z - sinMinusCos, color, 0x0202);
+    quad.Corner(x + sinMinusCos, y, z + sinPlusCos, color, 0x0002);
+    quad.Corner(x - sinPlusCos, y, z + sinMinusCos, color, 0x0000);
+    quad.Corner(x - sinMinusCos, y, z - sinPlusCos, color, 0x0200);
+    quad.Send();
+    continue;
+#endif
     GXPosition3f32(x + sinPlusCos, y, z - sinMinusCos);
     GXColor1u32(color);
     GXTexCoord1s16(0x0202);
@@ -3327,6 +3399,18 @@ void CElementGen::RenderBasicParticlesNoRotNoTS(const CTransform4f& xf) {
     float y = viewPos.GetY();
     float z = viewPos.GetZ() + halfSize;
 
+#ifdef TARGET_PC
+    CPortQuad quad;
+    quad.Corner(x, y, z, color, 0x0202);
+    x -= particle.x2c_lineLengthOrSize;
+    quad.Corner(x, y, z, color, 0x0002);
+    z -= particle.x2c_lineLengthOrSize;
+    quad.Corner(x, y, z, color, 0x0000);
+    x += particle.x2c_lineLengthOrSize;
+    quad.Corner(x, y, z, color, 0x0200);
+    quad.Send();
+    continue;
+#endif
     GXPosition3f32(x, y, z);
     GXColor1u32(color);
     GXTexCoord1s16(0x0202);
@@ -3364,6 +3448,15 @@ void CElementGen::RenderBasicParticlesRotNoTS(const CTransform4f& xf) {
     float y = viewPos.GetY();
     float z = viewPos.GetZ();
 
+#ifdef TARGET_PC
+    CPortQuad quad;
+    quad.Corner(x + sinPlusCos, y, z - sinMinusCos, color, 0x0202);
+    quad.Corner(x + sinMinusCos, y, z + sinPlusCos, color, 0x0002);
+    quad.Corner(x - sinPlusCos, y, z + sinMinusCos, color, 0x0000);
+    quad.Corner(x - sinMinusCos, y, z - sinPlusCos, color, 0x0200);
+    quad.Send();
+    continue;
+#endif
     GXPosition3f32(x + sinPlusCos, y, z - sinMinusCos);
     GXColor1u32(color);
     GXTexCoord1s16(0x0202);
@@ -3630,6 +3723,17 @@ void CElementGen::RenderParticles() {
             float y = viewPoint.GetY();
             float z = (particle.x2c_lineLengthOrSize * 0.5f) + viewPoint.GetZ();
 
+#ifdef TARGET_PC
+            CPortQuad quad;
+            quad.Corner(x, y, z, color, uvs.xMax, uvs.yMax);
+            x -= particle.x2c_lineLengthOrSize;
+            quad.Corner(x, y, z, color, uvs.xMin, uvs.yMax);
+            z -= particle.x2c_lineLengthOrSize;
+            quad.Corner(x, y, z, color, uvs.xMin, uvs.yMin);
+            x += particle.x2c_lineLengthOrSize;
+            quad.Corner(x, y, z, color, uvs.xMax, uvs.yMin);
+            quad.Send();
+#else
             GXPosition3f32(x, y, z);
             GXColor1u32(color);
             GXTexCoord2f32(uvs.xMax, uvs.yMax);
@@ -3648,6 +3752,7 @@ void CElementGen::RenderParticles() {
             GXPosition3f32(x, y, z);
             GXColor1u32(color);
             GXTexCoord2f32(uvs.xMax, uvs.yMin);
+#endif
           } else {
             float halfSize = 0.5f * particle.x2c_lineLengthOrSize;
             float theta = particle.x30_lineWidthOrRota * (M_PIF / 180.f);
@@ -3663,6 +3768,14 @@ void CElementGen::RenderParticles() {
             float vpY = viewPoint.GetY();
             float vpZ = viewPoint.GetZ();
 
+#ifdef TARGET_PC
+            CPortQuad quad;
+            quad.Corner(sinPlusCos + vpX, vpY, cosMinusSin + vpZ, color, uvs.xMax, uvs.yMax);
+            quad.Corner(sinMinusCos + vpX, vpY, sinPlusCos + vpZ, color, uvs.xMin, uvs.yMax);
+            quad.Corner(vpX - sinPlusCos, vpY, vpZ - cosMinusSin, color, uvs.xMin, uvs.yMin);
+            quad.Corner(negSinPlusCos + vpX, vpY, (-cosT - sinT) + vpZ, color, uvs.xMax, uvs.yMin);
+            quad.Send();
+#else
             GXPosition3f32(sinPlusCos + vpX, vpY, cosMinusSin + vpZ);
             GXColor1u32(color);
             GXTexCoord2f32(uvs.xMax, uvs.yMax);
@@ -3678,12 +3791,24 @@ void CElementGen::RenderParticles() {
             GXPosition3f32(negSinPlusCos + vpX, vpY, (-cosT - sinT) + vpZ);
             GXColor1u32(color);
             GXTexCoord2f32(uvs.xMax, uvs.yMin);
+#endif
           }
         } else if (noRota) {
           float x = (particle.x2c_lineLengthOrSize * 0.5f) + viewPoint.GetX();
           float y = viewPoint.GetY();
           float z = (particle.x2c_lineLengthOrSize * 0.5f) + viewPoint.GetZ();
 
+#ifdef TARGET_PC
+          CPortQuad quad;
+          quad.Corner(x, y, z, color, 0x0202);
+          x -= particle.x2c_lineLengthOrSize;
+          quad.Corner(x, y, z, color, 0x0002);
+          z -= particle.x2c_lineLengthOrSize;
+          quad.Corner(x, y, z, color, 0x0000);
+          x += particle.x2c_lineLengthOrSize;
+          quad.Corner(x, y, z, color, 0x0200);
+          quad.Send();
+#else
           GXPosition3f32(x, y, z);
           GXColor1u32(color);
           GXTexCoord1s16(0x0202);
@@ -3702,6 +3827,7 @@ void CElementGen::RenderParticles() {
           GXPosition3f32(x, y, z);
           GXColor1u32(color);
           GXTexCoord1s16(0x0200);
+#endif
         } else {
           float halfSize = 0.5f * particle.x2c_lineLengthOrSize;
           float theta = particle.x30_lineWidthOrRota * (M_PIF / 180.f);
@@ -3715,6 +3841,14 @@ void CElementGen::RenderParticles() {
           float vpY = viewPoint.GetY();
           float vpZ = viewPoint.GetZ();
 
+#ifdef TARGET_PC
+          CPortQuad quad;
+          quad.Corner(vpX + sinPlusCos, vpY, vpZ - sinMinusCos, color, 0x0202);
+          quad.Corner(vpX + sinMinusCos, vpY, vpZ + sinPlusCos, color, 0x0002);
+          quad.Corner(vpX - sinPlusCos, vpY, vpZ + sinMinusCos, color, 0x0000);
+          quad.Corner(vpX - sinMinusCos, vpY, vpZ - sinPlusCos, color, 0x0200);
+          quad.Send();
+#else
           GXPosition3f32(vpX + sinPlusCos, vpY, vpZ - sinMinusCos);
           GXColor1u32(color);
           GXTexCoord1s16(0x0202);
@@ -3730,6 +3864,7 @@ void CElementGen::RenderParticles() {
           GXPosition3f32(vpX - sinMinusCos, vpY, vpZ - sinPlusCos);
           GXColor1u32(color);
           GXTexCoord1s16(0x0200);
+#endif
         }
 
 #if NONMATCHING
@@ -3934,6 +4069,14 @@ void CElementGen::RenderParticles() {
             float vpY = viewPoint.GetY();
             float vpZ = viewPoint.GetZ();
 
+#ifdef TARGET_PC
+            CPortQuad quad;
+            quad.Corner(sinPlusCos + vpX, vpY, cosMinusSin + vpZ, color, uvs.xMax, uvs.yMax);
+            quad.Corner(sinMinusCos + vpX, vpY, sinPlusCos + vpZ, color, uvs.xMin, uvs.yMax);
+            quad.Corner(vpX - sinPlusCos, vpY, vpZ - cosMinusSin, color, uvs.xMin, uvs.yMin);
+            quad.Corner(negSinPlusCos + vpX, vpY, (-cosT - sinT) + vpZ, color, uvs.xMax, uvs.yMin);
+            quad.Send();
+#else
             GXPosition3f32(sinPlusCos + vpX, vpY, cosMinusSin + vpZ);
             GXColor1u32(color);
             GXTexCoord2f32(uvs.xMax, uvs.yMax);
@@ -3949,6 +4092,7 @@ void CElementGen::RenderParticles() {
             GXPosition3f32(negSinPlusCos + vpX, vpY, (-cosT - sinT) + vpZ);
             GXColor1u32(color);
             GXTexCoord2f32(uvs.xMax, uvs.yMin);
+#endif
           }
         }
       } else if (noRota) {
@@ -3994,6 +4138,14 @@ void CElementGen::RenderParticles() {
           float vpY = viewPoint.GetY();
           float vpZ = viewPoint.GetZ();
 
+#ifdef TARGET_PC
+          CPortQuad quad;
+          quad.Corner(vpX + sinPlusCos, vpY, vpZ - sinMinusCos, color, 0x0202);
+          quad.Corner(vpX + sinMinusCos, vpY, vpZ + sinPlusCos, color, 0x0002);
+          quad.Corner(vpX - sinPlusCos, vpY, vpZ + sinMinusCos, color, 0x0000);
+          quad.Corner(vpX - sinMinusCos, vpY, vpZ - sinPlusCos, color, 0x0200);
+          quad.Send();
+#else
           GXPosition3f32(vpX + sinPlusCos, vpY, vpZ - sinMinusCos);
           GXColor1u32(color);
           GXTexCoord1s16(0x0202);
@@ -4009,6 +4161,7 @@ void CElementGen::RenderParticles() {
           GXPosition3f32(vpX - sinMinusCos, vpY, vpZ - sinPlusCos);
           GXColor1u32(color);
           GXTexCoord1s16(0x0200);
+#endif
         }
       }
     }

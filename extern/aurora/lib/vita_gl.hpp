@@ -409,6 +409,13 @@ inline void finish_vertex_writes() noexcept {
 uint32_t frame_vertex_room() noexcept;
 // FIFO thread: a FrameMesh's indices copied to the frame's own; returns where they start.
 uint32_t frame_indices(const uint16_t* indices, uint32_t count) noexcept;
+// FIFO thread (0.46.0 test 86, gx/vita_draw.cpp's join_run): the frame's last draw recorded so far
+// (null before its first), which an immediate draw right after it in the FIFO is added to; where a
+// place among the frame's vertices is (it holds for the frame); and such a draw counted, as
+// merge_into_last counts the ones it joins.
+Draw* last_recorded_draw() noexcept;
+Vertex* frame_vertex_at(uint32_t at) noexcept;
+void count_joined_draw() noexcept;
 // The warm-up's side here (gx/vita_tev.cpp has the rest): the material records on the card, read at
 // initialize, each a 32-bit length and its bytes; and a new one, appended there (FIFO thread; the
 // card thread writes them a batch at a time).
@@ -481,6 +488,9 @@ inline Vertex* frame_vertices(uint32_t, uint32_t&) noexcept { return nullptr; }
 inline void trim_frame_vertices(uint32_t) noexcept {}
 inline uint32_t frame_vertex_room() noexcept { return 0; }
 inline uint32_t frame_indices(const uint16_t*, uint32_t) noexcept { return 0; }
+inline Draw* last_recorded_draw() noexcept { return nullptr; }
+inline Vertex* frame_vertex_at(uint32_t) noexcept { return nullptr; }
+inline void count_joined_draw() noexcept {}
 inline const std::vector<uint8_t>& saved_materials() noexcept {
   static const std::vector<uint8_t> none;
   return none;

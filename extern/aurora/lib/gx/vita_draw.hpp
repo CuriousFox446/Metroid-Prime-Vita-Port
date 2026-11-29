@@ -14,6 +14,10 @@
 
 namespace aurora::gx::vita {
 #ifdef AURORA_VITA_GL
+// 0.46.0 test 86: the FIFO commands processed so far, each counted as command_processor's loop
+// reads it (its no-ops apart: they change nothing). An immediate draw whose command's number follows
+// the last immediate draw's had nothing between them (draw_immediate's join_run). FIFO thread.
+extern u32 g_commandSerial;
 // A call of a retained display list (call_resident_dl); false when this path cannot draw it.
 bool draw_resident(const void* key, const resident::Entry& entry, u32 size) noexcept;
 // An immediate draw: one primitive's vertices as the FIFO carries them (draw_prim), or an

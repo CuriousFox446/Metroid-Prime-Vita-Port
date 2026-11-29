@@ -6228,3 +6228,65 @@ This test:
 
 What to look for in test 85: Lava Lake's FPS and its zones above; Monitor Station (its Puffers and
 gun turrets); nothing should play or look differently (the Puffers' jets, effects on every actor).
+
+## 0.46.0 test 86: the water round: strips back to back joined as they come, vertices sent whole
+
+Test 85's probe (FPS flat, as expected of a measuring round: Lava Lake 19.9 to 19.6 at the same 765
+draws) answered its two questions:
+- **`TravelToArea` is no cost a frame.** All of it is "travel: streaming in (StartStreamIn)", and only
+  in the first five seconds or so after the probe's warp, while the rooms around load; then it is
+  gone from the zones. Test 84's 4.15 ms a frame came from those seconds.
+- **The particle update** in Lava Lake: 3.5 ms a frame, the last update's end 0.95 (its wait for the
+  side worker 0.45 to 0.65 among it), the systems' placing 0.75; about three updates a frame come
+  outside the entities' Think and step their systems on the game thread.
+
+And it showed a larger cost, in every room with water or lava: **their surfaces' strips**
+(`CFluidPlaneRender`, the ripples' triangle strips and fans). Each strip is an immediate draw of its own,
+some 11 vertices, and on the Vita each went through the whole of the FIFO thread's draw: the material,
+its vertex plans worked out twice, the decode (on the FIFO thread itself: a strip is below the core 0
+helper's 32 vertices), the index pattern, then `record_draw` with its rows worked out and compared,
+for `merge_into_last` to join it to the draw before all the same (test 85: 669 draws a frame joined in
+the Shorelines). Immediate draws a frame from the actors' draws (the water's among them): the
+Shorelines 600, the Reflecting Pool 283, the Landing Site 257, Monitor Station 164, Lava Lake 103,
+the Frigate Crash Site 69; rooms without water 3 to 7. The Shorelines' probe sections tell their FIFO
+cost apart: of the FIFO thread's 17.4 ms a frame of "immediate" (its decoding and triangulating),
+the minimap took 3.0, the snow 1.5, the particles and the HUD 0.2 each: some 12 ms was the water's,
+and the FIFO thread is what sets the Shorelines' frame rate (49.5 ms a frame there).
+
+The user: "Yes, the water". This test:
+- **Immediate draws back to back joined as they come** (gx/vita_draw.cpp, `join_run`): a draw whose
+  FIFO command comes right after the last immediate draw's, nothing between them (command_processor's
+  loop now counts its commands, `g_commandSerial`), has the same state, so the same material, program,
+  rows, viewport and scissor. It is added to that draw: its vertices decoded right after the run's
+  with the run's plan, its triangles' indices (the run's numbering) after the draw's. The draws are
+  the ones `merge_into_last` made of them; a run of compact vertices (which it leaves apart, a compact
+  mesh's place counting Vertex slots) is one draw too, its vertices one after another from the run's
+  first, the last slot's room used first. A run starts after a draw drawn as before (`start_run`):
+  with its own program, linked (never a stand-in), no fixed-function part, no alpha pass. Where the
+  frame's vertices go on in another chunk, the draw is drawn as before; where its indices do, it gets
+  a draw of its own, the run's but for its indices. A draw of 32 vertices or more goes to the core 0
+  helper as before.
+- **The water's vertices decoded in a loop of their own** (`decode_direct_known`: a float position,
+  an s8 normal or the bump-mapped water's three, an RGBA8 colour), and the basic particles' and the
+  water's without normals in decode_compact: the general loops' switch mispredicts each step. The
+  values are the general loops'.
+- **GX's vertex calls write their components in one write** (GXVert.cpp: GXPosition3f32 and the rest):
+  one room check where each component was a write of its own. The same bytes in the same order; a
+  display list too full for all of them takes what fits, a component at a time, as before.
+- **The particles' quads sent in one write each** (CElementGen's `CPortQuad`: the basic quads, the
+  general loop's, the motion blur's): a quad's corners put together and sent with
+  GXPortWriteVertexBytes, the bytes the twelve GX calls wrote.
+
+Offline (host g++, ~/scratch/water/check.cpp): the one-write calls against the per-component ones,
+20,000 call sequences half into display lists with every room left (overflow included); 200,000
+quads against the GX calls; the new decode loops against the general ones, 40,000 runs; and the
+joining against the old flow, 3,000 frames of up to 400 strips and fans (half compact), with vertex
+and index chunk boundaries: 424,000 of 603,000 draws joined, the triangles drawn the same in every
+frame. Nothing differs.
+
+What to look for in test 86: FPS in the Shorelines (FIFO-bound), the Landing Site, the Reflecting
+Pool, Monitor Station and Lava Lake; the FIFO thread's "immediate" and the new "joined" ([fifo path],
+fifocat.py); the log's "immediate draws: ... added to the draw before them as they came"; the water,
+the lava and the particles looking as they did. The probe's "a frame N draws" counts the render
+worker's draws, which fall where compact runs now join: tell the scenes apart by its "immediate"
+count (each joined draw still counts there) instead.

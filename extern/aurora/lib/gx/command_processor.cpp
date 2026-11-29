@@ -314,6 +314,12 @@ ProcessResult process(const u8* data, u32 size) noexcept {
     const u8 cmd = reader.read<u8>();
     u8 opcode = cmd & CP_OPCODE_MASK;
 
+#ifdef AURORA_VITA_GL
+    // 0.46.0 test 86: every command but a no-op counted (vita_draw.hpp, g_commandSerial).
+    if (opcode != CP_CMD_NOP) {
+      ++vita::g_commandSerial;
+    }
+#endif
     switch (opcode) {
     case CP_CMD_NOP:
       continue;

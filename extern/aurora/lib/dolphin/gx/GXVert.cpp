@@ -97,59 +97,77 @@ void GXEnd() {
   }
 }
 
+} // extern "C"
+
+namespace {
+// 0.46.0 test 86: a call's components in one write, where each was a write of its own checking the
+// FIFO's room again (GXPosition3f32 three times; the water's vertices, CFluidPlaneRender, three
+// calls and ten checks each, the particles' twelve calls a quad). The same bytes in the same order.
+// A display list too full for all of them takes what fits, a component at a time, as before (a full
+// list's write is dropped whole, a component's as it was).
+template <typename T, size_t N>
+inline void write_components(const T (&parts)[N]) noexcept {
+  namespace detail = aurora::gx::fifo::detail;
+  if (detail::sInDisplayList && sizeof(parts) > detail::sDlSize - detail::sDlWritePos) {
+    for (const T& part : parts) {
+      aurora::gx::fifo::write_data(&part, sizeof(T));
+    }
+    return;
+  }
+  aurora::gx::fifo::write_data(parts, sizeof(parts));
+}
+} // namespace
+
+extern "C" {
+
 void GXPosition3f32(f32 x, f32 y, f32 z) {
-  GX_WRITE_F32(x);
-  GX_WRITE_F32(y);
-  GX_WRITE_F32(z);
+  const f32 parts[3] = {bswap(x), bswap(y), bswap(z)};
+  write_components(parts);
 }
 
 void GXPosition3u16(u16 x, u16 y, u16 z) {
-  GX_WRITE_U16(x);
-  GX_WRITE_U16(y);
-  GX_WRITE_U16(z);
+  const u16 parts[3] = {bswap(x), bswap(y), bswap(z)};
+  write_components(parts);
 }
 
 void GXPosition3s16(s16 x, s16 y, s16 z) {
-  GX_WRITE_U16(static_cast<u16>(x));
-  GX_WRITE_U16(static_cast<u16>(y));
-  GX_WRITE_U16(static_cast<u16>(z));
+  const u16 parts[3] = {bswap(static_cast<u16>(x)), bswap(static_cast<u16>(y)), bswap(static_cast<u16>(z))};
+  write_components(parts);
 }
 
 void GXPosition3u8(u8 x, u8 y, u8 z) {
-  GX_WRITE_U8(x);
-  GX_WRITE_U8(y);
-  GX_WRITE_U8(z);
+  const u8 parts[3] = {x, y, z};
+  write_components(parts);
 }
 
 void GXPosition3s8(s8 x, s8 y, s8 z) {
-  GX_WRITE_U8(static_cast<u8>(x));
-  GX_WRITE_U8(static_cast<u8>(y));
-  GX_WRITE_U8(static_cast<u8>(z));
+  const u8 parts[3] = {static_cast<u8>(x), static_cast<u8>(y), static_cast<u8>(z)};
+  write_components(parts);
 }
 
 void GXPosition2f32(f32 x, f32 y) {
-  GX_WRITE_F32(x);
-  GX_WRITE_F32(y);
+  const f32 parts[2] = {bswap(x), bswap(y)};
+  write_components(parts);
 }
 
 void GXPosition2u16(u16 x, u16 y) {
-  GX_WRITE_U16(x);
-  GX_WRITE_U16(y);
+  const u16 parts[2] = {bswap(x), bswap(y)};
+  write_components(parts);
 }
 
 void GXPosition2s16(s16 x, s16 y) {
-  GX_WRITE_U16(static_cast<u16>(x));
-  GX_WRITE_U16(static_cast<u16>(y));
+  const u16 parts[2] = {bswap(static_cast<u16>(x)), bswap(static_cast<u16>(y))};
+  write_components(parts);
 }
 
 void GXPosition2u8(u8 x, u8 y) {
-  GX_WRITE_U8(x);
-  GX_WRITE_U8(y);
+  const u8 parts[2] = {x, y};
+  write_components(parts);
 }
 
 void GXPosition2s8(s8 x, s8 y) {
-  GX_WRITE_U8(static_cast<u8>(x));
-  GX_WRITE_U8(static_cast<u8>(y));
+  const u8 parts[2] = {static_cast<u8>(x), static_cast<u8>(y)};
+  write_components(parts);
 }
 
 void GXPosition1x16(u16 idx) { GX_WRITE_U16(idx); }
@@ -157,21 +175,18 @@ void GXPosition1x16(u16 idx) { GX_WRITE_U16(idx); }
 void GXPosition1x8(u8 idx) { GX_WRITE_U8(idx); }
 
 void GXNormal3f32(f32 x, f32 y, f32 z) {
-  GX_WRITE_F32(x);
-  GX_WRITE_F32(y);
-  GX_WRITE_F32(z);
+  const f32 parts[3] = {bswap(x), bswap(y), bswap(z)};
+  write_components(parts);
 }
 
 void GXNormal3s16(s16 x, s16 y, s16 z) {
-  GX_WRITE_U16(static_cast<u16>(x));
-  GX_WRITE_U16(static_cast<u16>(y));
-  GX_WRITE_U16(static_cast<u16>(z));
+  const u16 parts[3] = {bswap(static_cast<u16>(x)), bswap(static_cast<u16>(y)), bswap(static_cast<u16>(z))};
+  write_components(parts);
 }
 
 void GXNormal3s8(s8 x, s8 y, s8 z) {
-  GX_WRITE_U8(static_cast<u8>(x));
-  GX_WRITE_U8(static_cast<u8>(y));
-  GX_WRITE_U8(static_cast<u8>(z));
+  const u8 parts[3] = {static_cast<u8>(x), static_cast<u8>(y), static_cast<u8>(z)};
+  write_components(parts);
 }
 
 void GXNormal1x16(u16 index) { GX_WRITE_U16(index); }
@@ -179,23 +194,19 @@ void GXNormal1x16(u16 index) { GX_WRITE_U16(index); }
 void GXNormal1x8(u8 index) { GX_WRITE_U8(index); }
 
 void GXColor4f32(f32 r, f32 g, f32 b, f32 a) {
-  GX_WRITE_U8(static_cast<u8>(r * 255.0));
-  GX_WRITE_U8(static_cast<u8>(g * 255.0));
-  GX_WRITE_U8(static_cast<u8>(b * 255.0));
-  GX_WRITE_U8(static_cast<u8>(a * 255.0));
+  const u8 parts[4] = {static_cast<u8>(r * 255.0), static_cast<u8>(g * 255.0), static_cast<u8>(b * 255.0),
+                       static_cast<u8>(a * 255.0)};
+  write_components(parts);
 }
 
 void GXColor4u8(u8 r, u8 g, u8 b, u8 a) {
-  GX_WRITE_U8(r);
-  GX_WRITE_U8(g);
-  GX_WRITE_U8(b);
-  GX_WRITE_U8(a);
+  const u8 parts[4] = {r, g, b, a};
+  write_components(parts);
 }
 
 void GXColor3u8(u8 r, u8 g, u8 b) {
-  GX_WRITE_U8(r);
-  GX_WRITE_U8(g);
-  GX_WRITE_U8(b);
+  const u8 parts[3] = {r, g, b};
+  write_components(parts);
 }
 
 void GXColor1u32(u32 clr) { GX_WRITE_U32(clr); }
@@ -207,28 +218,28 @@ void GXColor1x16(u16 index) { GX_WRITE_U16(index); }
 void GXColor1x8(u8 index) { GX_WRITE_U8(index); }
 
 void GXTexCoord2f32(f32 s, f32 t) {
-  GX_WRITE_F32(s);
-  GX_WRITE_F32(t);
+  const f32 parts[2] = {bswap(s), bswap(t)};
+  write_components(parts);
 }
 
 void GXTexCoord2u16(u16 s, u16 t) {
-  GX_WRITE_U16(s);
-  GX_WRITE_U16(t);
+  const u16 parts[2] = {bswap(s), bswap(t)};
+  write_components(parts);
 }
 
 void GXTexCoord2s16(s16 s, s16 t) {
-  GX_WRITE_U16(static_cast<u16>(s));
-  GX_WRITE_U16(static_cast<u16>(t));
+  const u16 parts[2] = {bswap(static_cast<u16>(s)), bswap(static_cast<u16>(t))};
+  write_components(parts);
 }
 
 void GXTexCoord2u8(u8 s, u8 t) {
-  GX_WRITE_U8(s);
-  GX_WRITE_U8(t);
+  const u8 parts[2] = {s, t};
+  write_components(parts);
 }
 
 void GXTexCoord2s8(s8 s, s8 t) {
-  GX_WRITE_U8(static_cast<u8>(s));
-  GX_WRITE_U8(static_cast<u8>(t));
+  const u8 parts[2] = {static_cast<u8>(s), static_cast<u8>(t)};
+  write_components(parts);
 }
 
 void GXTexCoord1f32(f32 s) { GX_WRITE_F32(s); }

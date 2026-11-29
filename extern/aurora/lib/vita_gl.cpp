@@ -2611,6 +2611,12 @@ uint32_t frame_indices(const uint16_t* indices, uint32_t count) noexcept {
   return at;
 }
 
+Draw* last_recorded_draw() noexcept { return g_recording.draws.empty() ? nullptr : &g_recording.draws.back(); }
+
+Vertex* frame_vertex_at(uint32_t at) noexcept { return g_recording.vertices.at(at); }
+
+void count_joined_draw() noexcept { ++g_recording.merged; }
+
 void end_frame_draws() noexcept {
   const size_t kept = g_recording.kept.size();
   const uint32_t indices = g_recording.indices.size();
@@ -4935,7 +4941,7 @@ namespace {
 constexpr const char* kNames[kSectionCount] = {
     "idle",   "state", "copies",      "dispatch", "material", "lookup",   "skinned", "skinned copy", "immediate",
     "mesh",   "record", "rows",       "other draws", "aurora", "vita",    "textures", "finish",      "frame",
-    "list find", "material key", "rows placed", "record push"};
+    "list find", "material key", "rows placed", "record push", "joined"};
 // 0.46.0 test 44: was 8; a timed frame reads the clock some 14,000 times, 11 ms more (render worker's
 // kTimedEvery).
 constexpr uint32_t kTimedEvery = 64;

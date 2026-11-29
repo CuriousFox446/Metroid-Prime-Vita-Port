@@ -318,6 +318,11 @@ struct Stats {
   u32 skinnedPosed = 0;
   u32 immediateCompact = 0;
   u64 immediateCompactVertices = 0;
+  // 0.46.0 test 86: immediate draws added to the draw before them as they came (join_run), their
+  // vertices, and those that took a draw of their own for indices in another chunk.
+  u32 immediateJoined = 0;
+  u64 immediateJoinedVertices = 0;
+  u32 immediateJoinedApart = 0;
   // Materials worked out whose stages read an indirect stage (water, heat haze, distortion), and
   // of those the ones left without a program: a layout a program cannot draw, or a texture
   // without a Vita copy.
@@ -823,6 +828,28 @@ bool decode_direct_known(const u8* vtx, const DirectStep* steps, u32 nsteps, u32
     }
     return true;
   }
+  // 0.46.0 test 86: the water's and the lava's (CFluidPlaneRender: a float position, an s8 normal,
+  // or the bump-mapped water's three of which the first is read, then an RGBA8 colour), as the
+  // general loop's Normal step reads it (read_components' S8 case, then pack_normal).
+  if (nsteps == 3 && steps[0].op == DirectOp::PosF32x3 && steps[1].op == DirectOp::Normal &&
+      steps[1].type == GX_S8 && steps[2].op == DirectOp::ClrRgba8) {
+    const float ns = steps[1].scale;
+    const u32 nrmAt = steps[0].advance;
+    const u32 clrAt = nrmAt + steps[1].advance;
+    for (u32 i = 0; i < count; ++i, vtx += stride) {
+      vita_gl::Vertex v = base;
+      v.pos[0] = std::bit_cast<float>(read32(vtx, false));
+      v.pos[1] = std::bit_cast<float>(read32(vtx + 4, false));
+      v.pos[2] = std::bit_cast<float>(read32(vtx + 8, false));
+      const float n[3] = {static_cast<s8>(vtx[nrmAt]) * ns, static_cast<s8>(vtx[nrmAt + 1]) * ns,
+                          static_cast<s8>(vtx[nrmAt + 2]) * ns};
+      pack_normal(n, v.normal);
+      std::memcpy(v.color, vtx + clrAt, 4);
+      std::memcpy(v.raw, vtx + clrAt, 4);
+      out[i] = v;
+    }
+    return true;
+  }
   return false;
 }
 
@@ -1001,6 +1028,38 @@ void decode_compact(const u8* vtx, const CompactPlan& cp, u32 count, vita_gl::Co
       std::memcpy(v.raw, vtx + clrAt, 4);
       v.uv[0] = std::bit_cast<float>(read32(vtx + texAt, false));
       v.uv[1] = std::bit_cast<float>(read32(vtx + texAt + 4, false));
+      out[i] = v;
+    }
+    return;
+  }
+  // 0.46.0 test 86: a basic particle's (CElementGen: a float position, an RGBA8 colour, its constant
+  // s8 pair) and the water's without normals (a float position and an RGBA8 colour), as the loop
+  // below decodes them: every field the first sets, the second's pair the base's zeros.
+  if (nsteps == 3 && steps[0].op == DirectOp::PosF32x3 && steps[1].op == DirectOp::ClrRgba8 &&
+      steps[2].op == DirectOp::TexS8x2) {
+    const float ts = steps[2].scale;
+    const u32 clrAt = steps[0].advance;
+    const u32 texAt = clrAt + steps[1].advance;
+    for (u32 i = 0; i < count; ++i, vtx += stride) {
+      vita_gl::CompactVertex v;
+      v.pos[0] = std::bit_cast<float>(read32(vtx, false));
+      v.pos[1] = std::bit_cast<float>(read32(vtx + 4, false));
+      v.pos[2] = std::bit_cast<float>(read32(vtx + 8, false));
+      std::memcpy(v.raw, vtx + clrAt, 4);
+      v.uv[0] = static_cast<s8>(vtx[texAt]) * ts;
+      v.uv[1] = static_cast<s8>(vtx[texAt + 1]) * ts;
+      out[i] = v;
+    }
+    return;
+  }
+  if (nsteps == 2 && steps[0].op == DirectOp::PosF32x3 && steps[1].op == DirectOp::ClrRgba8) {
+    const u32 clrAt = steps[0].advance;
+    for (u32 i = 0; i < count; ++i, vtx += stride) {
+      vita_gl::CompactVertex v = base;
+      v.pos[0] = std::bit_cast<float>(read32(vtx, false));
+      v.pos[1] = std::bit_cast<float>(read32(vtx + 4, false));
+      v.pos[2] = std::bit_cast<float>(read32(vtx + 8, false));
+      std::memcpy(v.raw, vtx + clrAt, 4);
       out[i] = v;
     }
     return;
@@ -3177,7 +3236,176 @@ bool skinned_from_template(const void* key, const resident::Entry& entry, u32 si
   vita_gl::fifo_clock::mark(vita_gl::fifo_clock::kSkinnedCopy);
   return true;
 }
+
+// 0.46.0 test 86. Immediate draws back to back: the second's command right after the first's in the
+// FIFO, nothing between them, so the same state: material, program, its rows, viewport, scissor. The
+// water's and the lava's strips and fans (CFluidPlaneRender) are such runs, some 600 draws a frame in
+// Phendrana's Shorelines and 100 to 300 in the rooms with a pool or lava, each through the whole of
+// draw_immediate and record_draw (the material, its plans worked out twice, the rows worked out and
+// compared), about 20 us of the FIFO thread's (the FIFO thread the one that set the Shorelines' frame
+// rate in test 85), for merge_into_last to join it to the draw before all the same. Such a draw is
+// added to that draw here: its vertices decoded right after the run's (as its first were), its
+// triangles' indices (the run's numbering) after the draw's. The draws are the ones merge_into_last
+// made of them, and a compact run's (which it leaves apart: a compact mesh's place counts Vertex
+// slots) one draw too. Where the frame's indices go on in another chunk, the draw is the run's own
+// but for its indices, its vertices still numbered from the run's first. A draw of
+// kHelperImmediateMin vertices or more goes on to the core 0 helper as before.
+struct ImmediateRun {
+  u32 serial = 0;     // its frame's (vita_gl::recording_serial); 0: none
+  u32 command = 0;    // g_commandSerial at its last draw
+  u32 draws = 0;      // the frame's draws then, its draw the last
+  GXVtxFmt fmt{};
+  bool compact = false;
+  u32 baseAt = 0;     // its draw's place among the frame's vertices
+  u32 count = 0;      // its draw's vertices (compact ones in a compact run)
+  u32 slots = 0;      // a compact run's Vertex slots
+  u8* base = nullptr; // its first vertex
+  u32 stride = 0;     // a vertex's bytes in the FIFO
+  CompactPlan cp;     // a compact run's decode (decode_compact)
+  DirectStep steps[GX_VA_TEX7 + 1]; // a whole run's (decode_direct)
+  u32 nsteps = 0;
+  u8 grey = 255;
+};
+ImmediateRun sRun;
+std::vector<u16> sRunIndices;
+
+// The draw just recorded (its mesh `mesh`, `count` vertices of `bytes` in the FIFO) as the start of
+// a run, where the next draw may join it: its frame's last draw is it (or the one merge_into_last
+// joined it to), drawn with its own program, linked, no fixed-function part or alpha pass.
+void start_run(GXVtxFmt fmt, const TexAttrs& texAttrs, const Material& material, const vita_gl::FrameMesh& mesh,
+               const CompactPlan* cp, u32 count, size_t bytes) noexcept {
+  ImmediateRun& r = sRun;
+  r.serial = 0;
+  if (mesh.vertexCount == 0 || mesh.indexCount == 0 || material.alphaProgram != nullptr) {
+    return;
+  }
+  const vita_gl::Draw* const last = vita_gl::last_recorded_draw();
+  if (last == nullptr || last->mesh != nullptr || last->clear || last->copyTo != nullptr ||
+      last->fixed != vita_gl::kNoFixed || last->program.program == nullptr || last->program.wanted != nullptr) {
+    return;
+  }
+  const vita_gl::FrameMesh& lm = last->frameMesh;
+  if (lm.kind != vita_gl::MeshKind::Immediate || lm.primitive != vita_gl::MeshPrimitive::Triangles ||
+      lm.layout != mesh.layout || lm.indexCount == 0) {
+    return;
+  }
+  if (mesh.layout == vita_gl::VertexLayout::Compact) {
+    // Never joined by merge_into_last: the draw is this one.
+    if (cp == nullptr || lm.vertexAt != mesh.vertexAt || lm.vertexCount != mesh.vertexCount ||
+        lm.uvSets != mesh.uvSets) {
+      return;
+    }
+    r.cp = *cp;
+    r.stride = cp->stride;
+    r.slots = vita_gl::frame_slots(mesh.vertexCount, sizeof(vita_gl::CompactVertex));
+  } else if (mesh.layout == vita_gl::VertexLayout::Full) {
+    // This one, or the one it was joined to: its vertices end with these (one chunk's places).
+    if (lm.vertexAt + lm.vertexCount != mesh.vertexAt + mesh.vertexCount) {
+      return;
+    }
+    DecodePlan plan;
+    u32 steps = 0;
+    if (!plan_vertices(g_gxState.vtxFmts[fmt], texAttrs, plan, steps) || steps == 0 ||
+        !plan_direct(plan.data(), steps, r.steps, r.stride)) {
+      return;
+    }
+    r.nsteps = steps;
+    r.grey = grey_for(texAttrs);
+  } else {
+    return;
+  }
+  if (r.stride == 0 || bytes != static_cast<size_t>(count) * r.stride) {
+    return;
+  }
+  r.compact = mesh.layout == vita_gl::VertexLayout::Compact;
+  r.fmt = fmt;
+  r.baseAt = lm.vertexAt;
+  r.count = lm.vertexCount;
+  r.base = reinterpret_cast<u8*>(vita_gl::frame_vertex_at(lm.vertexAt));
+  r.draws = vita_gl::recorded_draw_count();
+  r.command = g_commandSerial;
+  r.serial = vita_gl::recording_serial();
+}
+
+// The draw added to the run's (true), or nothing done (false: draw_immediate draws it as before).
+bool join_run(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, std::span<const u8> vertices) noexcept {
+  ImmediateRun& r = sRun;
+  if (r.serial == 0 || g_commandSerial != r.command + 1 || r.serial != vita_gl::recording_serial() ||
+      fmt != r.fmt || vita_gl::recorded_draw_count() != r.draws || vtxCount >= kHelperImmediateMin ||
+      prim == GX_LINES || prim == GX_LINESTRIP || prim == GX_POINTS ||
+      vertices.size() != static_cast<size_t>(vtxCount) * r.stride || r.count + vtxCount > 0x10000) {
+    return false;
+  }
+  vita_gl::Draw* const last = vita_gl::last_recorded_draw();
+  if (last == nullptr || last->mesh != nullptr || last->frameMesh.vertexAt != r.baseAt ||
+      last->frameMesh.vertexCount != r.count || last->frameMesh.indexCount == 0) {
+    return false;
+  }
+  const std::shared_ptr<const std::vector<u16>> pattern = triangle_indices(prim, vtxCount);
+  if (pattern == nullptr) {
+    return false;
+  }
+  // Room right after the run's vertices, in its chunk: a compact run's last slot may have it.
+  u32 extra = vtxCount;
+  if (r.compact) {
+    const u32 needed = vita_gl::frame_slots(r.count + vtxCount, sizeof(vita_gl::CompactVertex));
+    extra = needed > r.slots ? needed - r.slots : 0;
+  }
+  if (extra != 0) {
+    u32 at = 0;
+    frame_vertices_safe(extra, at);
+    if (at != r.baseAt + (r.compact ? r.slots : r.count)) {
+      vita_gl::trim_frame_vertices(at);
+      return false;
+    }
+  }
+  // Its triangles in the run's numbering.
+  const std::vector<u16>& order = *pattern;
+  sRunIndices.resize(order.size());
+  for (size_t i = 0; i < order.size(); ++i) {
+    sRunIndices[i] = static_cast<u16>(order[i] + r.count);
+  }
+  const u32 indexCount = static_cast<u32>(sRunIndices.size());
+  const u32 indexAt = vita_gl::frame_indices(sRunIndices.data(), indexCount);
+  // Its vertices, as the run's first were decoded.
+  if (r.compact) {
+    decode_compact(vertices.data(), r.cp, vtxCount, reinterpret_cast<vita_gl::CompactVertex*>(r.base) + r.count);
+  } else {
+    decode_direct(vertices.data(), r.steps, r.nsteps, r.stride, vtxCount, r.grey,
+                  reinterpret_cast<vita_gl::Vertex*>(r.base) + r.count);
+  }
+  r.count += vtxCount;
+  if (r.compact) {
+    r.slots += extra;
+  }
+  vita_gl::FrameMesh& mesh = last->frameMesh;
+  if (indexAt == mesh.indexAt + mesh.indexCount) {
+    mesh.indexCount += indexCount;
+    mesh.vertexCount = r.count;
+    vita_gl::count_joined_draw();
+  } else {
+    // The frame's indices went on in another chunk: the run's draw but for its indices.
+    vita_gl::Draw draw = *last;
+    draw.frameMesh.vertexCount = r.count;
+    draw.frameMesh.indexAt = indexAt;
+    draw.frameMesh.indexCount = indexCount;
+    vita_gl::record(std::move(draw));
+    r.draws = vita_gl::recorded_draw_count();
+    ++sStats.immediateJoinedApart;
+  }
+  r.command = g_commandSerial;
+  ++sStats.immediate;
+  ++sStats.immediateJoined;
+  sStats.immediateJoinedVertices += vtxCount;
+  if (r.compact) {
+    ++sStats.immediateCompact;
+    sStats.immediateCompactVertices += vtxCount;
+  }
+  return true;
+}
 } // namespace
+
+u32 g_commandSerial = 0;
 
 bool draw_resident(const void* key, const resident::Entry& entry, u32 size) noexcept {
   ZoneScopedSparse;
@@ -3233,6 +3461,11 @@ bool draw_resident(const void* key, const resident::Entry& entry, u32 size) noex
 bool draw_immediate(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, std::span<const u8> vertices) noexcept {
   ZoneScopedSparse;
   vita_gl::fifo_clock::mark(vita_gl::fifo_clock::kDispatch);
+  // 0.46.0 test 86: right after the last immediate draw, nothing between them: added to its draw.
+  if (join_run(prim, fmt, vtxCount, vertices)) {
+    vita_gl::fifo_clock::mark(vita_gl::fifo_clock::kJoin);
+    return true;
+  }
   const Material& material = current_material();
   vita_gl::fifo_clock::mark(vita_gl::fifo_clock::kMaterial);
   if (material.unitCount < 0) {
@@ -3252,12 +3485,14 @@ bool draw_immediate(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, std::span<cons
     const u32 count = lines ? vtxCount & ~1u : indices != nullptr ? vtxCount : 0;
     vita_gl::FrameMesh mesh{.kind = vita_gl::MeshKind::Immediate,
                             .primitive = lines ? vita_gl::MeshPrimitive::Lines : vita_gl::MeshPrimitive::Triangles};
+    CompactPlan cp;
+    bool compact = false;
     if (count != 0) {
       const u8* vtx = vertices.data();
       const u8* const end = vertices.data() + vertices.size();
       sLastFail = Fail::None;
-      CompactPlan cp;
       if (compact_plan(fmt, texAttrs, material.program, material.alphaProgram, count, vtx, end, cp)) {
+        compact = true;
         // 0.46.0 test 58: compact vertices (vita_gl::CompactVertex), 24 bytes where a whole one is 56.
         auto* out = reinterpret_cast<vita_gl::CompactVertex*>(
             frame_vertices_safe(vita_gl::frame_slots(count, sizeof(vita_gl::CompactVertex)), mesh.vertexAt));
@@ -3289,6 +3524,10 @@ bool draw_immediate(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, std::span<cons
     }
     ++(lines ? sStats.immediateLines : sStats.immediate);
     record_draw(nullptr, material, mesh, lines ? line_width() : 1);
+    if (!lines) {
+      // The start of a run the next draws may join (join_run).
+      start_run(fmt, texAttrs, material, mesh, compact ? &cp : nullptr, count, vertices.size());
+    }
     return true;
   }
   // The vertices in the FIFO thread's room for them (no allocation a draw); the mesh's own copy is
@@ -3783,9 +4022,10 @@ void log_stats() noexcept {
            s.indirectWithoutCopy, tev_indirect_program_count(), tev_program_count(), s.layoutUnsupported);
   Log.info("immediate draws: {} drawn, {} lines ({} of them GX's wider than a pixel, drawn a pixel wide), {} "
            "points, {} not decodable; list calls with positions made each frame: {} decoded and drawn, {} not "
-           "decodable",
+           "decodable; {} of the draws added to the draw before them as they came, nothing between them in "
+           "the FIFO ({} vertices; {} of them a draw of their own for their indices in another chunk)",
            s.immediate, s.immediateLines, s.immediateLinesNarrowed, s.immediatePoints, s.immediateFailed, s.perCall,
-           s.perCallFailed);
+           s.perCallFailed, s.immediateJoined, s.immediateJoinedVertices, s.immediateJoinedApart);
   Log.info("lists: {} calls, {} recorded; decoded {}, not drawable {} "
            "(matrix index {}, array {}, command {}, empty {}); decoded again for changed textures {}, vertex layout "
            "{}, array {}; {} cached",
