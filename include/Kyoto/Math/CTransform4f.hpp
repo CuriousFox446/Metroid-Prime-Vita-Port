@@ -153,6 +153,14 @@ public:
   }
   CTransform4f operator*(const CTransform4f& vec) const;
   CVector3f operator*(const CVector3f& vec) const;
+#ifdef TARGET_PC
+  // 0.46.0 test 87: operator*'s y alone, worked out as it works it out (the same sum in the same
+  // order: the Vita's VFPv3 has no fused multiply-add, so no contraction changes it). The map's sort
+  // depth of each surface and object, where the call worked out all three (CMapWorld::DrawAreas).
+  float PortTransformY(const CVector3f& vec) const {
+    return m10 * vec.GetX() + m11 * vec.GetY() + m12 * vec.GetZ() + m13;
+  }
+#endif
 
   static CTransform4f FromRows(const CVector3f&, const CVector3f&, const CVector3f&,
                                const CVector3f&);

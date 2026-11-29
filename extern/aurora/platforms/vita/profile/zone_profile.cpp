@@ -28,6 +28,12 @@ uintptr_t g_mainStackHigh = 0;
 std::thread::id g_mainThread{};
 #endif
 std::atomic<bool> g_mainSet{false};
+// 0.46.0 test 87: a span of report windows (BeginSpan): on, the windows still to leave out first, and
+// the frames and windows added. The thread that reports.
+bool g_spanOn = false;
+uint32_t g_spanSkip = 0;
+uint64_t g_spanFrames = 0;
+uint32_t g_spanWindows = 0;
 
 bool ReadEnabled() {
   const char* value = std::getenv("MP_PROFILE");
@@ -113,17 +119,32 @@ void Report(uint32_t frames, void (*write)(const char* line)) {
     uint32_t calls;
   };
   std::vector<Row> main, other;
+  const bool spanCounts = g_spanOn && g_spanSkip == 0;
   for (Site* site = g_sites.load(std::memory_order_acquire); site != nullptr; site = site->next) {
     const uint64_t mainNs = site->mainNs.exchange(0, std::memory_order_relaxed);
     const uint32_t mainCalls = site->mainCalls.exchange(0, std::memory_order_relaxed);
     const uint64_t otherNs = site->otherNs.exchange(0, std::memory_order_relaxed);
     const uint32_t otherCalls = site->otherCalls.exchange(0, std::memory_order_relaxed);
     site->sequence.store(0, std::memory_order_relaxed);
+    if (spanCounts) {
+      site->spanMainNs += mainNs;
+      site->spanMainCalls += mainCalls;
+      site->spanOtherNs += otherNs;
+      site->spanOtherCalls += otherCalls;
+    }
     if (mainCalls != 0) {
       main.push_back({site->name, mainNs, mainCalls});
     }
     if (otherCalls != 0) {
       other.push_back({site->name, otherNs, otherCalls});
+    }
+  }
+  if (g_spanOn) {
+    if (g_spanSkip != 0) {
+      --g_spanSkip;
+    } else {
+      g_spanFrames += frames;
+      ++g_spanWindows;
     }
   }
   const auto byTime = [](const Row& a, const Row& b) { return a.ns > b.ns; };
@@ -143,6 +164,68 @@ void Report(uint32_t frames, void (*write)(const char* line)) {
   for (size_t i = 0; i < other.size() && i < kOtherRows; ++i) {
     std::snprintf(line, sizeof(line), "[zones] other %6.2f ms %7.1f calls  %s\n",
                   static_cast<double>(other[i].ns) / 1e6 * perFrame, other[i].calls * perFrame, other[i].name);
+    write(line);
+  }
+}
+
+void BeginSpan(uint32_t skip) noexcept {
+  for (Site* site = g_sites.load(std::memory_order_acquire); site != nullptr; site = site->next) {
+    site->spanMainNs = site->spanOtherNs = 0;
+    site->spanMainCalls = site->spanOtherCalls = 0;
+  }
+  g_spanOn = true;
+  g_spanSkip = skip;
+  g_spanFrames = 0;
+  g_spanWindows = 0;
+}
+
+void EndSpan(const char* label, void (*write)(const char* line)) noexcept {
+  if (!g_spanOn) {
+    return;
+  }
+  g_spanOn = false;
+  if (!Enabled() || write == nullptr || g_spanFrames == 0) {
+    return;
+  }
+  struct Row {
+    const char* name;
+    uint64_t ns;
+    uint64_t calls;
+  };
+  std::vector<Row> main, other;
+  for (Site* site = g_sites.load(std::memory_order_acquire); site != nullptr; site = site->next) {
+    if (site->spanMainCalls != 0) {
+      main.push_back({site->name, site->spanMainNs, site->spanMainCalls});
+    }
+    if (site->spanOtherCalls != 0) {
+      other.push_back({site->name, site->spanOtherNs, site->spanOtherCalls});
+    }
+  }
+  const auto byTime = [](const Row& a, const Row& b) { return a.ns > b.ns; };
+  std::sort(main.begin(), main.end(), byTime);
+  std::sort(other.begin(), other.end(), byTime);
+  const double perFrame = 1.0 / static_cast<double>(g_spanFrames);
+  char line[512];
+  std::snprintf(line, sizeof(line),
+                "[szone] %s: %llu frames (%u report windows, the first after it began left out): the game "
+                "thread's zones over 0.01 ms a frame, then the other threads' busiest\n",
+                label, static_cast<unsigned long long>(g_spanFrames), g_spanWindows);
+  write(line);
+  constexpr size_t kMainRows = 400;
+  for (size_t i = 0; i < main.size() && i < kMainRows; ++i) {
+    const double ms = static_cast<double>(main[i].ns) / 1e6 * perFrame;
+    if (ms < 0.01) {
+      break;
+    }
+    std::snprintf(line, sizeof(line), "[szone]   %8.3f ms %8.2f calls  %s\n", ms,
+                  static_cast<double>(main[i].calls) * perFrame, main[i].name);
+    write(line);
+  }
+  constexpr size_t kOtherRows = 24;
+  for (size_t i = 0; i < other.size() && i < kOtherRows; ++i) {
+    std::snprintf(line, sizeof(line), "[szone] other %8.3f ms %8.2f calls  %s\n",
+                  static_cast<double>(other[i].ns) / 1e6 * perFrame, static_cast<double>(other[i].calls) * perFrame,
+                  other[i].name);
     write(line);
   }
 }

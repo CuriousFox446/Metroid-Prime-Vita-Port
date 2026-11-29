@@ -6290,3 +6290,50 @@ fifocat.py); the log's "immediate draws: ... added to the draw before them as th
 the lava and the particles looking as they did. The probe's "a frame N draws" counts the render
 worker's draws, which fall where compact runs now join: tell the scenes apart by its "immediate"
 count (each joined draw still counts there) instead.
+
+## 0.46.0 test 87: the profiler's own cost, the minimap's sort list, every zone per section
+
+Test 86's probe (the water round) gained more than it was counted on: the Shorelines 18.4 to 23.4 FPS
+(+27%; without the minimap +28%, without the snow +30%), the Reflecting Pool 30.8 to 35.2 (+14%), the
+scan visor +11%, the Landing Site +7%, Monitor Station and Lava Lake +5.6%, Main Plaza +2.4%, the
+rooms without water within a percent. The FIFO thread's net time a frame fell from 51.9 to 39.5 ms
+in the Shorelines (its "immediate" 17.4 to 5.3) and from 31.9 to 25.8 in the Reflecting Pool; some
+595 strips a frame were joined in the Shorelines, none needing a draw of its own. The "no HUD"
+Shorelines section does not compare: the pause screen's map was up for about 16 of its 30 seconds
+([gxsrc]: the map's ~2,000 draws a frame and the pause screen's blur).
+
+The game thread now sets the frame rate everywhere but the map screen. Its parts the log showed:
+- **The HUD**, some 7 to 11 ms a frame in all: its update 1.5 to 3.4, its draw 1.4 to 2.5, the
+  minimap 0.7 to 3.4, the helmet 1 to 3.7. Its smaller parts fall below the 48 zones a second the log
+  lists.
+- **The minimap's sort list**: in the Phazon Mines `DrawAreas` took 2.9 to 3.3 ms a frame, its draws
+  1.0 and its sort under half a millisecond; the rest is the list itself, each surface's depth an
+  out-of-line `CTransform4f * CVector3f` (all three components for the one used), each object's post
+  translation a virtual call.
+- **The profiler itself**: the Vita build turns it on for every run (`MP_PROFILE=1`), and the
+  per-class [think] scopes time each class's first 32 calls a window and then one in 8, two readings
+  of the clock (0.73 us apiece) a timed call; most calls are the scripts' cheap ones (waypoints,
+  sounds, timers, debris, under a microsecond each, thousands a frame).
+
+The user: "Yes, the profiler". This test:
+- **The [think] scopes sample the cheap classes less** (vita_think_profile.cpp): a class's pass whose
+  calls averaged under 2 us the window before has its first 4 calls timed, then one in 32; the
+  others as before (the first 32, then one in 8). The estimate is now the samples' mean times the
+  calls they stand for, where the weighting by 8 counted a window's last calls for a whole block.
+  Offline (~/scratch/profiler): the dear classes' error as it was (CPlayer's and CMagdolite's a little
+  less), the cheap ones' a few percent of their small totals, a quarter of their calls timed: some
+  300 timed calls a frame fewer in Main Quarry, 470 in Lava Lake (about 0.4 and 0.7 ms a frame).
+- **The minimap's sort list** (CMapWorld::DrawAreas): each surface's and object's depth worked out
+  alone (`CTransform4f::PortTransformY`: operator*'s own sum, in its order, so the same float: the
+  Vita's VFPv3 has no fused multiply-add), and the area's post translation and its world's and its own
+  visibility asked once an area instead of once an object.
+- **Every zone per section** (the probe): from each section's sixth report on (the rooms around
+  streaming in after the warp are in the first five), the zone profiler's and the [think] scopes'
+  reports are added up, and the section's end writes them whole: [szone] lines, every game-thread
+  zone over 0.01 ms a frame and the other threads' busiest; [sthink] lines, the classes' passes over
+  0.01 ms a frame. Nothing more is timed for it.
+
+What to look for in test 87: FPS (a percent or two broadly, more in the Mines); the zones of the
+entities' passes ("SM: PreThinkObjects", "SM: Think", "SM: CrossTouchActors", "SM: MovePlatforms +
+MoveDoors") a little lower; "map: all of it (DrawAreas)" against "map: the draws" in the Mines; and
+the sections' [szone] and [sthink] lists, the HUD's parts among them, for the next round.

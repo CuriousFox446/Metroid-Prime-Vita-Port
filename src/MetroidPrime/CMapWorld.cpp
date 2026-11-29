@@ -439,6 +439,51 @@ void CMapWorld::DrawAreas(const CMapWorldDrawParms& parms, int selArea,
         cameraXf.GetQuickInverse() * area->GetAreaPostTransform(parms.GetWorld(), areaIdx);
     int j;
     int count = area->GetNumSurfaces();
+#ifdef TARGET_PC
+    // 0.46.0 test 87: each surface's and object's sort depth alone (CTransform4f::PortTransformY, the
+    // same float as the call's y), and what is the area's for all of its objects asked once: its post
+    // translation (a virtual call each) and whether the world and the area are visible. In the
+    // Phazon Mines this part of the minimap's frame was 1.2 to 2.1 ms (test 86), the draws 1.0.
+    for (j = 0; j < count; ++j) {
+      const CMapArea::CMapAreaSurface& surface = area->GetSurface(j);
+      const CVector3f center = surface.GetCenterPosition();
+      sortInfos.push_back(CMapObjectSortInfo(modelView.PortTransformY(center), areaIdx,
+                                             CMapObjectSortInfo::kOC_Surface, j, finalSurface, finalOutline));
+    }
+    const CVector3f& postTranslate = CMapArea::GetAreaPostTranslate(parms.GetWorld(), areaIdx);
+    const bool worldVisible = mwInfo.IsWorldVisible(areaIdx);
+    const bool areaVisible = mwInfo.IsAreaVisible(areaIdx);
+    int surfaceBase = 0;
+    for (j = 0; j < area->GetNumMappableObjects(); surfaceBase += 6, ++j) {
+      const CMappableObject& object = area->GetMappableObject(j);
+      if (!object.GetIsVisibleToAutoMapper(worldVisible, mwInfo)) {
+        continue;
+      }
+      bool door = CMappableObject::IsDoorType(object.GetType());
+      if (door) {
+        if (!areaVisible) {
+          continue;
+        }
+        if (parms.GetIsSortDoorSurfaces()) {
+          int objectFace, face;
+          for (face = 0, objectFace = surfaceBase; face < 6; ++face, ++objectFace) {
+            const CVector3f& center = object.BuildSurfaceCenterPoint(face);
+            const CVector3f translated = postTranslate + center;
+            sortInfos.push_back(CMapObjectSortInfo(modelView.PortTransformY(translated), areaIdx,
+                                                   CMapObjectSortInfo::kOC_DoorSurface, objectFace,
+                                                   CColor(), CColor()));
+          }
+          continue;
+        }
+      }
+      const CVector3f origin = object.GetTransform().GetTranslation();
+      const CVector3f translated = postTranslate + origin;
+      CMapObjectSortInfo::EObjectCode code =
+          door ? CMapObjectSortInfo::kOC_Door : CMapObjectSortInfo::kOC_Object;
+      sortInfos.push_back(CMapObjectSortInfo(modelView.PortTransformY(translated), areaIdx, code, j, CColor(),
+                                             CColor()));
+    }
+#else
     for (j = 0; j < count; ++j) {
       const CMapArea::CMapAreaSurface& surface = area->GetSurface(j);
       const CVector3f center = surface.GetCenterPosition();
@@ -479,6 +524,7 @@ void CMapWorld::DrawAreas(const CMapWorldDrawParms& parms, int selArea,
           door ? CMapObjectSortInfo::kOC_Door : CMapObjectSortInfo::kOC_Object;
       sortInfos.push_back(CMapObjectSortInfo(pos.GetY(), areaIdx, code, j, CColor(), CColor()));
     }
+#endif
   }
 
   const CTransform4f& modelXf = parms.GetPlaneProjectionTransform();

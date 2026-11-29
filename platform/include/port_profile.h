@@ -23,8 +23,9 @@ namespace PortThinkProfile {
 // (0.42.0 test 22: a fight's physics moves took 5 ms a tick in test 21).
 enum Pass : uint8_t { kPreThink, kThink, kMove, kTouch, kPassCount };
 
-// Times what its scope runs under the entity class `type`, sampled as the zone profiler's sites
-// are (a class's first calls in a report window, then one in eight, weighted). Game thread only.
+// Times what its scope runs under the entity class `type`: a class's first calls in a report window,
+// then one in eight, the rest estimated from those; a class whose calls averaged under 2 us the window
+// before (the scripts' thousands), its first four, then one in 32 (0.46.0 test 87). Game thread only.
 class Scope {
 public:
   Scope(const std::type_info& type, Pass pass) noexcept;
@@ -35,13 +36,19 @@ public:
 private:
   struct Type* m_type = nullptr;
   uint64_t m_start = 0;
-  uint32_t m_weight = 0;
+  uint32_t m_weight = 0; // untimed, timed exactly, or a sample (vita_think_profile.cpp)
   Pass m_pass = kThink;
 };
 
 // Writes, through `write`, the classes whose Think or PreThink took the most time per frame over
 // `frames` frames ([think] lines: ms and calls a frame, the pass, the class). Resets the counts.
 void Report(uint32_t frames, void (*write)(const char* line));
+// 0.46.0 test 87: the report windows from the next Report's on added up, `skip` of them left out
+// first (BeginSpan); then every class's pass of the span over 0.01 ms a frame written through
+// `write` ([sthink] lines, after a heading naming `label`), and the span closed (EndSpan). For the
+// probe's sections; the thread that calls Report.
+void BeginSpan(uint32_t skip) noexcept;
+void EndSpan(const char* label, void (*write)(const char* line)) noexcept;
 } // namespace PortThinkProfile
 
 namespace PortGxSource {
@@ -81,6 +88,18 @@ void Report(uint32_t frames, void (*write)(const char* line));
     ::PortGxSource::Report(frames, write);                                                                             \
     ::PortThinkProfile::Report(frames, write);                                                                         \
   } while (0)
+// 0.46.0 test 87: a span of report windows (the probe's sections), its zones and classes listed whole
+// at its end ([szone], [sthink]).
+#define PORT_PROFILE_SPAN_BEGIN(skip)                                                                                  \
+  do {                                                                                                                 \
+    ::vita_profile::BeginSpan(skip);                                                                                   \
+    ::PortThinkProfile::BeginSpan(skip);                                                                               \
+  } while (0)
+#define PORT_PROFILE_SPAN_END(label, write)                                                                            \
+  do {                                                                                                                 \
+    ::vita_profile::EndSpan(label, write);                                                                             \
+    ::PortThinkProfile::EndSpan(label, write);                                                                         \
+  } while (0)
 #else
 #define PORT_ZONE(name)
 #define PORT_ZONE_TIMED(name)
@@ -88,4 +107,6 @@ void Report(uint32_t frames, void (*write)(const char* line));
 #define PORT_THINK_SCOPE(entity, pass)
 #define PORT_PROFILE_SET_MAIN_THREAD()
 #define PORT_PROFILE_REPORT(frames, write)
+#define PORT_PROFILE_SPAN_BEGIN(skip)
+#define PORT_PROFILE_SPAN_END(label, write)
 #endif

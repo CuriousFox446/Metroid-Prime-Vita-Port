@@ -30,6 +30,7 @@
 
 #include "port_console.h"
 #include "port_log.h"
+#include "port_profile.h"
 
 #include "MetroidPrime/CGameArea.hpp"
 #include "MetroidPrime/CStateManager.hpp"
@@ -208,6 +209,10 @@ uint32_t sMrea = 0;
 
 constexpr unsigned kSettleUpdates = 120;
 constexpr unsigned kSettleLimit = 3600;
+// 0.46.0 test 87: a section's zones and classes listed whole at its end ([szone], [sthink]), from the
+// zone profiler's once-a-second reports but its first five: the rooms around streaming in after the
+// warp (test 85: TravelToArea's "streaming in", some 4 ms a frame then, gone after).
+constexpr uint32_t kSpanSkipWindows = 5;
 constexpr uint64_t kStallNs = 20000000000ull;
 constexpr uint64_t kLongFrameNs = 250000000ull;
 constexpr uint32_t kMaxThreads = 24;
@@ -296,6 +301,7 @@ void BeginSection(const std::string& label, uint64_t nowNs) {
   sSectionOpen = true;
   Log(Fmt("section \"%s\" begins at tick %llu: world %08X area %d (MREA %08X)", label.c_str(),
           static_cast< unsigned long long >(sTicks - sStartTick), sWorld, sArea, sMrea));
+  PORT_PROFILE_SPAN_BEGIN(kSpanSkipWindows);
 }
 
 void EndSection(uint64_t nowNs) {
@@ -389,6 +395,7 @@ void EndSection(uint64_t nowNs) {
   add(t.callsUndecodable - b.callsUndecodable, "list calls with their positions made each frame, not decodable");
   add(t.alphaRejected - b.alphaRejected, "draws whose alpha test rejects every pixel (drawn for nothing)");
   Log(std::string(label) + ": left out or drawn otherwise: " + (lost.empty() ? std::string("nothing") : lost));
+  PORT_PROFILE_SPAN_END(label, [](const char* line) { PortLog::Write("%s", line); });
   Summary summary;
   summary.label = s.label;
   summary.fps = static_cast< double >(s.frames) / seconds;

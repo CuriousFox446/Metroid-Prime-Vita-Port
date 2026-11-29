@@ -29,6 +29,12 @@ struct Site {
   std::atomic<uint32_t> sequence{0}; // calls this report window, for sampling
   std::atomic<bool> linked{false};
   Site* next = nullptr;
+  // 0.46.0 test 87: a span of report windows (BeginSpan, EndSpan), added up as Report takes each
+  // window's, by the thread that reports.
+  uint64_t spanMainNs = 0;
+  uint64_t spanOtherNs = 0;
+  uint64_t spanMainCalls = 0;
+  uint64_t spanOtherCalls = 0;
 
   explicit Site(const char* siteName) noexcept : name(siteName) {}
 };
@@ -44,6 +50,13 @@ void SetMainThread() noexcept;
 // per frame over `frames` frames, through `write` (one call per line), then the busiest
 // zones on other threads ("[zones] other"). Resets the counts.
 void Report(uint32_t frames, void (*write)(const char* line));
+// 0.46.0 test 87: the report windows from the next Report's on added up, `skip` of them left out first
+// (BeginSpan); then the span's every main-thread zone over 0.01 ms a frame and the other threads'
+// busiest written through `write` ([szone] lines, after a heading naming `label` and its frames), and
+// the span closed (EndSpan). For the probe's sections, whose zones below the top 48 a window lists
+// were out of sight; the thread that calls Report.
+void BeginSpan(uint32_t skip) noexcept;
+void EndSpan(const char* label, void (*write)(const char* line)) noexcept;
 
 class Zone {
 public:
