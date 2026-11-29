@@ -6149,3 +6149,26 @@ Ice Ruins West, Research Lab Hydra, Main Quarry, Phazon Processing Center, Friga
 Main Plaza; the probe's game thread line (drawing) and the zones "surface: all of it", "its display
 list" and "the material"; nothing should look or play differently (a hitch or a stall would point at
 the batching).
+
+## 0.46.0 test 83: a texture load in one command
+
+The user, on test 82's probe: "Yes, texture loads". Test 82's log has a surface's material costing
+the game thread about 3.3 µs, three quarters of it its textures' loads (Main Plaza: 4.2 ms a frame),
+and the FIFO processor's BP writes, some 17,000 a frame in Main Plaza, mostly texture loads:
+`GXLoadTexObj` wrote seven BP registers (mode 0 and 1, image 0 to 3, the TLUT region) and then
+Aurora's `LOAD_TEXOBJ`, eight commands the processor read and dispatched one by one, made in some
+27 write calls on the game thread.
+- On the PS Vita `GXLoadTexObj` now sends one command, `GX_AURORA_LOAD_TEXOBJ_REGS` (0x0079,
+  GXTexture.cpp's `emit_texobj_with_regs`): the four register writes the processor reads (mode 0,
+  mode 1, image 0, image 3), which it applies as those BP writes (`handle_bp`, in their order, so the
+  register cache, the dirty bits and the texture slot come out as they did), then `LOAD_TEXOBJ`'s
+  payload. Written in one call: 61 bytes where the eight commands took 80.
+- Image 1 and 2 (TMEM regions) and the TLUT region register are left out: Aurora handles none of
+  them (regs.cpp's `kBpRegs`: no handler, no dirty bit, and nothing reads their cached values).
+- Checked offline (`~/scratch/texregs/check.cpp`): the command's bytes against the old writes', field
+  for field, over 100,000 random loads.
+- The PC keeps the old writes.
+
+What to look for in test 83: FPS; the `[ops]` line's registers (BP about 17,000 a frame in Main
+Plaza in test 82) and its TEXOBJ_REGS count; the zones "surface: the material's textures" and "the
+material"; textures as they were (wrapping, filtering, mip levels; the HUD and the visors').

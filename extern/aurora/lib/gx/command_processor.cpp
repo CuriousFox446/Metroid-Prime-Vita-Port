@@ -1250,6 +1250,41 @@ static void handle_draw(u8 cmd, ByteReader& reader) noexcept {
 // last slot). Only the FIFO thread writes them; the reader takes the difference between reads.
 static std::array<std::atomic<u32>, AURORA_GX_OPCODES> sAuroraOpCounts{};
 
+// GX_AURORA_LOAD_TEXOBJ's payload into its slot (and GX_AURORA_LOAD_TEXOBJ_REGS' after its registers).
+static void load_texobj(ByteReader& reader) noexcept {
+  const auto texMapId = reader.read<u8>();
+  CHECK(texMapId < MaxTextures, "invalid texture map id {}", texMapId);
+  auto& slot = g_gxState.loadedTextures[texMapId];
+  const auto newData = reinterpret_cast<const void*>(reader.read<u64>());
+  const auto newUserData = reinterpret_cast<const void*>(reader.read<u64>());
+  const u32 newWidth = reader.read<u32>();
+  const u32 newHeight = reader.read<u32>();
+  const auto newFormat = static_cast<GXTexFmt>(reader.read<u32>());
+  const auto newTlut = static_cast<GXTlut>(reader.read<u32>());
+  u8 newFlags = slot.flags & ~0x80u; // Reset no-cache flag
+  if (reader.read<u8>() != 0) {
+    newFlags |= 1u;
+  } else {
+    newFlags &= ~1u;
+  }
+  const u32 newTexObjId = reader.read<u32>();
+  const u32 newTexDataVersion = reader.read<u32>();
+  if (slot.data != newData || slot.userData != newUserData || slot.mWidth != newWidth || slot.mHeight != newHeight ||
+      slot.mFormat != static_cast<u32>(newFormat) || slot.tlut != newTlut || slot.flags != newFlags ||
+      slot.texObjId != newTexObjId || slot.texDataVersion != newTexDataVersion) {
+    slot.data = newData;
+    slot.userData = newUserData;
+    slot.mWidth = newWidth;
+    slot.mHeight = newHeight;
+    slot.mFormat = newFormat;
+    slot.tlut = newTlut;
+    slot.flags = newFlags;
+    slot.texObjId = newTexObjId;
+    slot.texDataVersion = newTexDataVersion;
+    g_gxState.dirty |= DirtyTextures;
+  }
+}
+
 void handle_aurora(ByteReader& reader) noexcept {
   const u16 subCmd = reader.read<u16>();
   {
@@ -1264,6 +1299,14 @@ void handle_aurora(ByteReader& reader) noexcept {
     const u32 size = reader.read<u32>();
     call_resident_dl(key, size);
     vita_gl::fifo_clock::mark(vita_gl::fifo_clock::kOtherDraws);
+  } else if (subCmd == GX_AURORA_LOAD_TEXOBJ_REGS) {
+    // 0.46.0 test 83 (GXTexture.cpp's emit_texobj_with_regs, the Vita's GXLoadTexObj): the load's
+    // mode 0, mode 1, image 0 and image 3 writes as the BP writes they were, in their order (the
+    // first takes a BP mask left pending, as it did), then its texture as LOAD_TEXOBJ.
+    for (int i = 0; i < 4; ++i) {
+      handle_bp(reader.read<u32>());
+    }
+    load_texobj(reader);
   } else if (subCmd == GX_AURORA_LOAD_VIEWPORT_RENDER) {
     const f32 left = reader.read<f32>();
     const f32 top = reader.read<f32>();
@@ -1332,37 +1375,7 @@ void handle_aurora(ByteReader& reader) noexcept {
       g_gxState.dirty |= DirtyImmediates;
     }
   } else if (subCmd == GX_AURORA_LOAD_TEXOBJ) {
-    const auto texMapId = reader.read<u8>();
-    CHECK(texMapId < MaxTextures, "invalid texture map id {}", texMapId);
-    auto& slot = g_gxState.loadedTextures[texMapId];
-    const auto newData = reinterpret_cast<const void*>(reader.read<u64>());
-    const auto newUserData = reinterpret_cast<const void*>(reader.read<u64>());
-    const u32 newWidth = reader.read<u32>();
-    const u32 newHeight = reader.read<u32>();
-    const auto newFormat = static_cast<GXTexFmt>(reader.read<u32>());
-    const auto newTlut = static_cast<GXTlut>(reader.read<u32>());
-    u8 newFlags = slot.flags & ~0x80u; // Reset no-cache flag
-    if (reader.read<u8>() != 0) {
-      newFlags |= 1u;
-    } else {
-      newFlags &= ~1u;
-    }
-    const u32 newTexObjId = reader.read<u32>();
-    const u32 newTexDataVersion = reader.read<u32>();
-    if (slot.data != newData || slot.userData != newUserData || slot.mWidth != newWidth || slot.mHeight != newHeight ||
-        slot.mFormat != static_cast<u32>(newFormat) || slot.tlut != newTlut || slot.flags != newFlags ||
-        slot.texObjId != newTexObjId || slot.texDataVersion != newTexDataVersion) {
-      slot.data = newData;
-      slot.userData = newUserData;
-      slot.mWidth = newWidth;
-      slot.mHeight = newHeight;
-      slot.mFormat = newFormat;
-      slot.tlut = newTlut;
-      slot.flags = newFlags;
-      slot.texObjId = newTexObjId;
-      slot.texDataVersion = newTexDataVersion;
-      g_gxState.dirty |= DirtyTextures;
-    }
+    load_texobj(reader);
   } else if (subCmd == GX_AURORA_LOAD_TLUT) {
     const auto idx = reader.read<u8>();
     CHECK(idx < MaxTluts, "invalid tlut slot {}", idx);

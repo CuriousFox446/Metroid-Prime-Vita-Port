@@ -370,6 +370,12 @@ extern "C" {
 // follows (GXPortSideJobFence: a skinned model's vertices, made on the PS Vita's fourth core).
 // Payload: u32 the job's number.
 #define GX_AURORA_PORT_SIDE_JOB_FENCE 0x0077
+// Port extension (0.46.0 test 83, the PS Vita's GXLoadTexObj): a texture load as one command. Payload:
+// u32 each of the texture's mode 0, mode 1, image 0 and image 3 BP register writes, as GX_WRITE_RAS_REG
+// would send them (the processor applies them as such, handle_bp, in that order), then the payload of
+// GX_AURORA_LOAD_TEXOBJ. The load's image 1, image 2 and TLUT region writes are left out: the
+// processor reads none of them (regs.cpp's kBpRegs). (0x0078 was 0.42.0 test 25's map batch, reverted.)
+#define GX_AURORA_LOAD_TEXOBJ_REGS 0x0079
 
 #define GX2_SET_POLYGON_OFFSET 0x1000
 

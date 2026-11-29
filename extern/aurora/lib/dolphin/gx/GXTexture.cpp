@@ -84,7 +84,7 @@ void init_texobj_common(GXTexObj_& obj, const void* data, u16 width, u16 height,
   obj.data = data;
 }
 
-void emit_loaded_texobj_metadata(const GXTexObj_& obj, GXTexMapID id) {
+[[maybe_unused]] void emit_loaded_texobj_metadata(const GXTexObj_& obj, GXTexMapID id) {
 #if defined(__linux__) && !defined(__ANDROID__)
   static const bool logInvalid = aurora::env_flag("MP_LOG_TEX_INVALID");
   if (logInvalid &&
@@ -108,6 +108,54 @@ void emit_loaded_texobj_metadata(const GXTexObj_& obj, GXTexMapID id) {
   GX_WRITE_U32(obj.texObjId);
   GX_WRITE_U32(obj.texDataVersion);
 }
+
+#ifdef AURORA_VITA_GL
+// 0.46.0 test 83: the PS Vita's GXLoadTexObj in one command, GX_AURORA_LOAD_TEXOBJ_REGS (GXAurora.h):
+// the mode 0, mode 1, image 0 and image 3 register writes as GX_WRITE_RAS_REG sent them, then
+// LOAD_TEXOBJ's payload, in one write. A load was eight commands (seven BP writes and LOAD_TEXOBJ),
+// each read and dispatched on its own by the FIFO processor and written in some 27 calls here: about
+// 11,000 of Chozo Ruins' Main Plaza's 17,000 BP writes a frame. Its image 1, image 2 and TLUT region
+// writes went to registers nothing reads (regs.cpp's kBpRegs: no handler, no dirty bit, no reader of
+// their cached values), so they are left out.
+void emit_texobj_with_regs(const GXTexObj_& obj, GXTexMapID id) {
+  u8 bytes[3 + 4 * 4 + 1 + 8 + 8 + 4 * 4 + 1 + 4 + 4];
+  u8* p = bytes;
+  const auto put8 = [&p](u32 v) { *p++ = static_cast<u8>(v); };
+  const auto put16 = [&put8](u32 v) {
+    put8(v >> 8);
+    put8(v);
+  };
+  const auto put32 = [&put8](u32 v) {
+    put8(v >> 24);
+    put8(v >> 16);
+    put8(v >> 8);
+    put8(v);
+  };
+  const auto put64 = [&put32](u64 v) {
+    put32(static_cast<u32>(v >> 32));
+    put32(static_cast<u32>(v));
+  };
+  // As GX_WRITE_AURORA, GX_WRITE_U32 and the rest write them: big-endian.
+  put8(GX_AURORA);
+  put16(GX_AURORA_LOAD_TEXOBJ_REGS);
+  put32(obj.mode0);
+  put32(obj.mode1);
+  put32(obj.image0);
+  put32(obj.image3);
+  // emit_loaded_texobj_metadata's payload, field for field.
+  put8(static_cast<u8>(id));
+  put64(reinterpret_cast<u64>(obj.data));
+  put64(reinterpret_cast<u64>(obj.userData));
+  put32(obj.width());
+  put32(obj.height());
+  put32(obj.format());
+  put32(static_cast<u32>(obj.tlut));
+  put8(static_cast<u8>(obj.has_mips()));
+  put32(obj.texObjId);
+  put32(obj.texDataVersion);
+  GX_WRITE_DATA(bytes, static_cast<u32>(p - bytes));
+}
+#endif
 
 void emit_loaded_tlut_metadata(const GXTlutObj_& obj, u32 idx) {
   GX_WRITE_AURORA(GX_AURORA_LOAD_TLUT);
@@ -232,12 +280,13 @@ void GXLoadTexObj(GXTexObj* obj_, GXTexMapID id) {
   SET_REG_FIELD(0, obj->mode0, 8, 24, GXTexMode0Ids[id]);
   SET_REG_FIELD(0, obj->mode1, 8, 24, GXTexMode1Ids[id]);
   SET_REG_FIELD(0, obj->image0, 8, 24, GXTexImage0Ids[id]);
+  SET_REG_FIELD(0, obj->image3, 8, 24, GXTexImage3Ids[id]);
 
+#ifndef AURORA_VITA_GL
   u32 image1 = 0;
   u32 image2 = 0;
   SET_REG_FIELD(0, image1, 8, 24, GXTexImage1Ids[id]);
   SET_REG_FIELD(0, image2, 8, 24, GXTexImage2Ids[id]);
-  SET_REG_FIELD(0, obj->image3, 8, 24, GXTexImage3Ids[id]);
 
   GX_WRITE_RAS_REG(obj->mode0);
   GX_WRITE_RAS_REG(obj->mode1);
@@ -252,6 +301,7 @@ void GXLoadTexObj(GXTexObj* obj_, GXTexMapID id) {
     SET_REG_FIELD(0, tlut, 8, 24, GXTexTlutIds[id]);
     GX_WRITE_RAS_REG(tlut);
   }
+#endif
 
   __gx->tImage0[id] = obj->image0;
   __gx->tSizeM1[id][0] = static_cast<u16>(obj->width() - 1);
@@ -260,7 +310,11 @@ void GXLoadTexObj(GXTexObj* obj_, GXTexMapID id) {
   __gx->dirtyState |= 1;
   __gx->bpSent = 1;
 
+#ifdef AURORA_VITA_GL
+  emit_texobj_with_regs(*obj, id); // 0.46.0 test 83: the writes above and the texture, one command
+#else
   emit_loaded_texobj_metadata(*obj, id);
+#endif
 }
 
 u32 GXGetTexBufferSize(u16 width, u16 height, u32 fmt, GXBool mips, u8 maxLod) {
