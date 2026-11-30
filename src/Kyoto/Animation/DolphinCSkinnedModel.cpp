@@ -97,11 +97,60 @@ static const int kPortSparsePoints = 128;
 
 struct SSkinnedAllocation {
   SSkinnedAllocation(void* ptr, int w1, ushort w2) : x0_ptr(ptr), x4_unk1(w1), x8_unk2(w2) {}
+#ifdef TARGET_PC
+  SSkinnedAllocation() : x0_ptr(nullptr), x4_unk1(0), x8_unk2(0) {} // PortAllocationFifo's slots
+#endif
 
   void* x0_ptr;
   int x4_unk1;
   ushort x8_unk2;
 };
+
+#ifdef TARGET_PC
+// 0.46.0 test 90: the ring's allocations, oldest first, as retail's rstl::list kept them, in a circle
+// of slots instead of a heap node each. Test 89's probe had the HUD's eased warp stall in
+// PortScratch some 12 ms at a time, a few times a second, in the rooms with the most skinned models
+// (Hydra, the Mines' Main Quarry, the Phazon Processing Center: 0.6 to 1.3 ms a frame), where nothing
+// waits but the heap: a node allocated for each allocation, freed for each one let go. The frame
+// reaper frees each finished frame's data on core 0 just below the render worker, which can take the
+// core from it while it holds the heap's lock; a heap call of the game thread's then waits out the
+// render worker. The same records in the same order; only growing (to twice the slots, if ever more
+// are pending than it has, the first 1,024 on the first allocation) takes the heap.
+class PortAllocationFifo {
+public:
+  int size() const { return static_cast< int >(mCount); }
+  SSkinnedAllocation& front() { return mSlots[mHead]; }
+  void pop_front() {
+    mHead = (mHead + 1) & (static_cast< uint >(mSlots.size()) - 1);
+    --mCount;
+  }
+  void push_back(const SSkinnedAllocation& allocation) {
+    if (mCount == mSlots.size()) {
+      Grow();
+    }
+    mSlots[(mHead + mCount) & (static_cast< uint >(mSlots.size()) - 1)] = allocation;
+    ++mCount;
+  }
+  void clear() {
+    mHead = 0;
+    mCount = 0;
+  }
+
+private:
+  void Grow() {
+    std::vector< SSkinnedAllocation > slots(mSlots.empty() ? 1024 : mSlots.size() * 2);
+    for (uint i = 0; i < mCount; ++i) {
+      slots[i] = mSlots[(mHead + i) & (static_cast< uint >(mSlots.size()) - 1)];
+    }
+    mSlots.swap(slots);
+    mHead = 0;
+  }
+
+  std::vector< SSkinnedAllocation > mSlots; // a power of two of them
+  uint mHead = 0;
+  uint mCount = 0;
+};
+#endif
 
 namespace Skinning {
 #if VERSION >= VERSION_GM8P_00 && VERSION != VERSION_GM8E_02
@@ -122,7 +171,11 @@ static char sStaticSkinningData[0x80000] ATTRIBUTE_ALIGN(32);
 #endif
 #endif
 static rstl::optional_object< CCircularBuffer > sSkinningBuffer;
+#ifdef TARGET_PC
+static PortAllocationFifo sAllocations;
+#else
 static rstl::list< SSkinnedAllocation > sAllocations;
+#endif
 static bool sbDumpedSpinLockMessage = false;
 
 void AddSkinnedRef();
@@ -528,18 +581,24 @@ void* CSkinnedModel::EnsureAllocation(int size) {
     Skinning::sbDumpedSpinLockMessage = true;
   }
   s32 startTick = OSGetTick();
-  while (ptr == nullptr) {
-    TickAllocations();
-    ptr = Skinning::sSkinningBuffer->Alloc(size);
-    if (ptr == nullptr) {
-      s32 currentTick = OSGetTick();
-      if (OSTicksToMilliseconds(static_cast< uint >(currentTick - startTick)) > 60) {
-        GXReadDrawSync();
-        for (AUTO(it, Skinning::sAllocations.begin()); it != Skinning::sAllocations.end(); ++it) {
+  if (ptr == nullptr) {
+    // 0.46.0 test 90: the ring out of room, the wait timed (a call each time it happens).
+    PORT_ZONE_EXACT("skinning ring: out of room, waiting (EnsureAllocation)");
+    while (ptr == nullptr) {
+      TickAllocations();
+      ptr = Skinning::sSkinningBuffer->Alloc(size);
+      if (ptr == nullptr) {
+        s32 currentTick = OSGetTick();
+        if (OSTicksToMilliseconds(static_cast< uint >(currentTick - startTick)) > 60) {
+          GXReadDrawSync();
+#ifndef TARGET_PC
+          for (AUTO(it, Skinning::sAllocations.begin()); it != Skinning::sAllocations.end(); ++it) {
+          }
+#endif
+          startTick = currentTick;
+          GXSetDrawSync(Skinning::skCurrentToken);
+          ++Skinning::skCurrentToken;
         }
-        startTick = currentTick;
-        GXSetDrawSync(Skinning::skCurrentToken);
-        ++Skinning::skCurrentToken;
       }
     }
   }
@@ -551,11 +610,20 @@ void CSkinnedModel::AllocateStorage() {
   if (x38_owned && (x28_vertWorkspace.null() || x30_normalWorkspace.null())) {
     int vertexCount = x10_skinRules->GetNumPoints();
     int normalCount = x10_skinRules->GetNumNormals();
-    TickAllocations();
+    {
+      // 0.46.0 test 90: the ring's steps timed for the world's skinned models too (beside the HUD
+      // warp's, PortScratch), every call.
+      PORT_ZONE_EXACT("skinning ring (a model's storage): TickAllocations");
+      TickAllocations();
+    }
     int normSize = (normalCount * NormalStride(**x4_model) + 31) & ~31;
     int vertSize = (vertexCount * 12 + 31) & ~31;
     int totalSize = vertSize + normSize + 32;
-    void* ptr = EnsureAllocation(totalSize);
+    void* ptr;
+    {
+      PORT_ZONE_EXACT("skinning ring (a model's storage): EnsureAllocation");
+      ptr = EnsureAllocation(totalSize);
+    }
     if (ptr == Skinning::sStaticSkinningData) {
       GXInvalidateVtxCache();
     }
@@ -581,7 +649,12 @@ void* CSkinnedModel::PortScratch(int size) {
   if (Skinning::sNumSkinnedObjects == 0) {
     return nullptr;
   }
-  TickAllocations();
+  // 0.46.0 test 90: its two steps timed apart, every call (test 89: the HUD warp's stalls were here).
+  {
+    PORT_ZONE_EXACT("skinning ring (the HUD warp): TickAllocations");
+    TickAllocations();
+  }
+  PORT_ZONE_EXACT("skinning ring (the HUD warp): EnsureAllocation");
   return EnsureAllocation(size);
 }
 

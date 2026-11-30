@@ -6438,3 +6438,44 @@ What to look for in test 89:
 - The numbers of zones called a few to a few hundred times a frame (the GUI frames, drawWarped, the
   model widgets, the surfaces) and of the [sthink] classes move with the sampling's fix, not with the
   game: compare those within test 89, not against test 88.
+
+## 0.46.0 test 90: the skinning ring's records off the heap, its steps timed
+
+Test 89's probe: FPS up in 16 of 19 sections against test 88 (Research Lab Hydra 21.8 to 23.4, +7.3%;
+the Mines' Main Quarry +6.2%; the Frigate Crash Site +4.5%; the Ice Ruins and the Phazon Processing
+Center +3.9%; the Landing Site back to its usual scene, 26.8 against test 87's 26.3); the scan visor
+and the map screen as they were. "SDL parameter checks: 1" at the start; "input: the Port actions'
+devices" 0.77 to 0.07 ms a frame, the frame's input path (UpdateControllerNav) 1.0 to 1.35 down to
+0.22 to 0.36.
+
+The helmet's warp in parts: its models are small (8, 21, 45, 64, 280 and 301 vertices); the
+positions' warp 0.29 ms a frame, the normals 0.08, the draws 0.31, the sync 0.015, the same in every
+room. All of the helmet's excess in Hydra, Main Quarry (and its visors) and the Phazon Processing
+Center is the ring's scratch (PortScratch): 0.58 to 1.28 ms a frame there, 0.03 to 0.06 elsewhere,
+and by the second in steps of some 12 ms a window (0.56, 1.05, 1.65, 2.05, 3.0 ms a frame): a few
+waits of about 12 ms a second, not a steady cost; in those seconds the game thread waited the less
+at the frame's start (begin_frame, finish_frame_end). The world's skinned models take from the same
+ring (CSkinnedModel::Calculate, AllocateStorage) and showed no such waits. The ring cannot be out
+of room (32 MB with VERSION 0; CCircularBuffer fails only with nearly all of it live), and its
+bookkeeping waits on nothing but the heap: an rstl::list node allocated for each allocation and
+freed for each one let go. The frame reaper (vita_gl.cpp) frees each finished frame's data on core
+0 just below the render worker, which can take the core from it while it holds the heap's lock: a
+heap call of the game thread's then waits out the render worker's burst.
+
+The user: "Yes, the ring". This test:
+- **The ring's records without the heap** (DolphinCSkinnedModel.cpp, PortAllocationFifo): the same
+  records in the same order, in a circle of slots (1,024 at first, doubled if ever more are
+  pending) instead of a heap node each. Checked on the host against std::deque: 2 million random
+  pushes, pops, clears and growths, the same order.
+- **The ring's steps timed at every call**: "skinning ring (the HUD warp): TickAllocations" and
+  "...: EnsureAllocation" (PortScratch's two), the same two for "(a model's storage)"
+  (AllocateStorage, the world's skinned models), and "skinning ring: out of room, waiting
+  (EnsureAllocation)", which runs only when an allocation finds no room.
+
+What to look for in test 90:
+- "GUI warp: the ring's scratch (PortScratch)" in Hydra, Main Quarry and the Phazon Processing
+  Center at the other rooms' 0.03 to 0.06 ms a frame, the helmet at some 1.05, FPS up there
+  (0.6 to 1.3 ms a frame). If the waits stay, the new zones say where; "out of room" listed at
+  all means the ring did run out.
+- If they are gone from the ring but turn up in another zone of the game thread's (another heap
+  call near the frame's end), the reaper is the cause, to be dealt with where it frees.
