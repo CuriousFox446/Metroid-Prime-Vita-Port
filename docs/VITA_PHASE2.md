@@ -6479,3 +6479,42 @@ What to look for in test 90:
   all means the ring did run out.
 - If they are gone from the ring but turn up in another zone of the game thread's (another heap
   call near the frame's end), the reaper is the cause, to be dealt with where it frees.
+
+## 0.46.0 test 91: the sorted lists' searches on copies of their values, the touches and moves timed
+
+Test 90's probe: the HUD warp's ring waits gone (PortScratch 0.58 to 1.28 ms a frame in Research Lab
+Hydra, the Mines' Main Quarry and its visors and the Phazon Processing Center down to 0.05, as
+everywhere; the helmet 1.08 ms in every room); "out of room" never ran: the waits were the heap's,
+the rstl::list nodes'. FPS up again: the X-ray visor +3.3%, the thermal visor +2.9%, the Phazon
+Processing Center +2.6%, Hydra +1.3%, the map screen +4.3%; there the game thread's drawing fell
+0.9 to 1.5 ms but "ending the scene" rose 0.2-0.3 to 0.6-1.4 (the FIFO and render worker close to
+the limit there too). The Landing Site (+9.7%) and its scan visor (+14%) had the FIFO and the GPU
+2 to 4 ms lighter as well, which nothing of test 90's touches: a lighter scene. No other zone of the
+game thread's showed waits of the kind.
+
+The simulation, with test 89's fixed sampling: in Hydra the touches (CrossTouchActors) 4.0 ms a frame
+and the moves (MovePlatforms + MoveDoors, which moves every physics actor) 3.0; the space pirates'
+collision moves 163 us each; the scan points' touch passes ~11 us each, 98 a frame. Every actor's
+touch pass and every collision move asks the sorted lists for what is near (BuildNearList,
+BuildColliderList): 12 binary searches, each step reading a node's box from the 45 KB node array,
+then a walk of the candidates.
+
+The user: "Yes, the touches". This test:
+- **The sorted lists' values beside their ids** (CSortedLists: xPort_keys, 24 KB): each list's values
+  in its order, kept so by InsertInList, RemoveFromList, MoveInList and Move; the binary searches
+  and MoveInList compare these copies, the same floats. Checked on the host: CSortedLists.cpp built
+  both ways and run through the same 3 million random inserts, moves, removes and queries (ties
+  common, some boxes room-sized), every query's ids and the final lists hashed: the same hash.
+- **Timed**: "sorted lists: a query (ConstructIntersectionArray)" and "...: a query's candidates
+  walked (CalculateIntersections)" (the 12 searches are the difference), one in 31; "touch: an
+  actor's near list (BuildNearList)" and "...: an actor's near actors (bounds, overlaps, Touch
+  calls)", one in 31; a ground mover's steps (CGroundMovement::MoveGroundCollider: "ground move: the
+  colliders near", "the room's triangles near", "the ray along the move", "the move's collisions",
+  "the step down").
+
+What to look for in test 91:
+- "SM: CrossTouchActors", "SM: MovePlatforms + MoveDoors" and the [sthink] Touch and Move classes
+  lower in Hydra, Main Quarry, Lava Lake, the Frigate Crash Site and the Ice Ruins (the binary
+  searches' share of a query was the guess: some 60%); FPS up there.
+- The new zones: how a touch pass splits between its query and its near actors, a query between
+  its searches and its walk, a ground move between its steps; the next cuts from those.

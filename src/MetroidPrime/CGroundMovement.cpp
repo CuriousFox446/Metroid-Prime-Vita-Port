@@ -19,6 +19,9 @@
 
 #ifdef TARGET_PC
 #include "port_debug.h"
+#include "port_profile.h"
+#else
+#define PORT_ZONE_TIMED(name)
 #endif
 
 #include <float.h>
@@ -62,14 +65,20 @@ void CGroundMovement::MoveGroundCollider(CStateManager& mgr, CPhysicsActor& acto
   if (colliderList != nullptr) {
     nearList = *colliderList;
   } else {
+    // 0.46.0 test 91: a ground mover's steps timed (Hydra's space pirates, 163 us a move in test 89).
+    PORT_ZONE_TIMED("ground move: the colliders near (BuildColliderList)");
     mgr.BuildColliderList(nearList, actor, motionVolume);
   }
   CAreaCollisionCache cache(motionVolume);
   float collideDt = dt;
   if (actor.GetCollisionPrimitive()->GetPrimType() != 'OBTG') {
-    CGameCollision::BuildAreaCollisionCache(mgr, cache);
+    {
+      PORT_ZONE_TIMED("ground move: the room's triangles near (BuildAreaCollisionCache)");
+      CGameCollision::BuildAreaCollisionCache(mgr, cache);
+    }
     if (deltaMag >
         0.5f * CGameCollision::GetMinExtentForCollisionPrimitive(*actor.GetCollisionPrimitive())) {
+      PORT_ZONE_TIMED("ground move: the ray along the move (RayWorldIntersection)");
       CAABox bounds = actor.GetCollisionPrimitive()->CalculateAABox(actor.GetPrimitiveTransform());
       CVector3f point = bounds.GetCenterPoint();
       CVector3f direction = newState.GetTranslation() / deltaMag;
@@ -83,26 +92,34 @@ void CGroundMovement::MoveGroundCollider(CStateManager& mgr, CPhysicsActor& acto
       }
     }
   }
-  actor.MoveCollisionPrimitive(newState.GetTranslation());
-  if (CGameCollision::DetectCollision_Cached(mgr, cache, *actor.GetCollisionPrimitive(),
-                                             actor.GetPrimitiveTransform(), filter, nearList,
-                                             idDetect, collisionList)) {
-    float stepUp = actor.GetStepUpHeight();
-    float resolved = 0.f;
-    actor.AddMotionState(newState);
-    if (ResolveUpDown(cache, mgr, actor, filter, nearList, stepUp, 0.f, resolved, collisionList)) {
-      actor.SetMotionState(oldState);
-      MoveGroundColliderXY(cache, mgr, actor, filter, nearList, collideDt);
+  {
+    PORT_ZONE_TIMED("ground move: the move's collisions (DetectCollision, step up, XY)");
+    actor.MoveCollisionPrimitive(newState.GetTranslation());
+    if (CGameCollision::DetectCollision_Cached(mgr, cache, *actor.GetCollisionPrimitive(),
+                                               actor.GetPrimitiveTransform(), filter, nearList,
+                                               idDetect, collisionList)) {
+      float stepUp = actor.GetStepUpHeight();
+      float resolved = 0.f;
+      actor.AddMotionState(newState);
+      if (ResolveUpDown(cache, mgr, actor, filter, nearList, stepUp, 0.f, resolved, collisionList)) {
+        actor.SetMotionState(oldState);
+        MoveGroundColliderXY(cache, mgr, actor, filter, nearList, collideDt);
+      }
+    } else {
+      actor.AddMotionState(newState);
     }
-  } else {
-    actor.AddMotionState(newState);
   }
   float resolved = 0.f;
   float stepDown = actor.GetStepDownHeight();
   collisionList.Clear();
   TUniqueId stepZId = kInvalidUniqueId;
-  if (stepDown >= 0.f && MoveGroundColliderZ(cache, mgr, actor, filter, nearList, -stepDown,
-                                             resolved, collisionList, stepZId)) {
+  bool steppedDown;
+  {
+    PORT_ZONE_TIMED("ground move: the step down (MoveGroundColliderZ)");
+    steppedDown = stepDown >= 0.f && MoveGroundColliderZ(cache, mgr, actor, filter, nearList,
+                                                         -stepDown, resolved, collisionList, stepZId);
+  }
+  if (steppedDown) {
     if (collisionList.GetCount() > 0) {
       CCollisionInfoList filteredList;
       CollisionUtil::FilterByClosestNormal(CVector3f(0.f, 0.f, 1.f), collisionList, filteredList);

@@ -3,6 +3,12 @@
 #include "MetroidPrime/CActor.hpp"
 #include "rstl/algorithm.hpp"
 
+#ifdef TARGET_PC
+#include "port_profile.h"
+#else
+#define PORT_ZONE_SPARSE(name)
+#endif
+
 namespace SL {
 static inline float GetPointForSL(ESortedLists list, const CAABox& box) {
   // Sorted-list axes follow the six consecutive minimum/maximum box coordinates.
@@ -51,7 +57,11 @@ short CSortedListManager::FindInListLower(ESortedLists list, f32 value) const {
   while (count > 0) {
     half = count / 2;
     const int middle = first + half;
+#ifdef TARGET_PC
+    if (xPort_keys[list][middle] < value) {
+#else
     if (GetPointForSL(list, x0_nodes[sorted.x0_ids[middle]].x4_box) < value) {
+#endif
       first = middle + 1;
       count = count - half - 1;
     } else {
@@ -69,7 +79,11 @@ short CSortedListManager::FindInListUpper(ESortedLists list, f32 value) const {
   while (count > 0) {
     half = count / 2;
     const int middle = first + half;
+#ifdef TARGET_PC
+    if (value < xPort_keys[list][middle]) {
+#else
     if (value < GetPointForSL(list, x0_nodes[sorted.x0_ids[middle]].x4_box)) {
+#endif
       count = half;
     } else {
       first = middle + 1;
@@ -88,7 +102,11 @@ void CSortedListManager::InsertInList(ESortedLists list, SNode& node) {
   while (count > 0) {
     half = count / 2;
     const int middle = first + half;
+#ifdef TARGET_PC
+    if (xPort_keys[list][middle] < value) {
+#else
     if (GetPointForSL(list, x0_nodes[sorted.x0_ids[middle]].x4_box) < value) {
+#endif
       first = middle + 1;
       count = count - half - 1;
     } else {
@@ -99,8 +117,14 @@ void CSortedListManager::InsertInList(ESortedLists list, SNode& node) {
   for (int i = sorted.x800_size; i > first; --i) {
     x0_nodes[sorted.x0_ids[i - 1]].x1c_selfIdxs[list] = i;
     sorted.x0_ids[i] = sorted.x0_ids[i - 1];
+#ifdef TARGET_PC
+    xPort_keys[list][i] = xPort_keys[list][i - 1];
+#endif
   }
   sorted.x0_ids[first] = node.x0_actor->GetUniqueId().Value();
+#ifdef TARGET_PC
+  xPort_keys[list][first] = value;
+#endif
   ++sorted.x800_size;
   node.x1c_selfIdxs[list] = first;
 }
@@ -110,6 +134,9 @@ void CSortedListManager::RemoveFromList(ESortedLists list, short idx) {
   for (int i = idx; i < static_cast< int >(sorted.x800_size) - 1; ++i) {
     x0_nodes[sorted.x0_ids[i + 1]].x1c_selfIdxs[list] = i;
     sorted.x0_ids[i] = sorted.x0_ids[i + 1];
+#ifdef TARGET_PC
+    xPort_keys[list][i] = xPort_keys[list][i + 1];
+#endif
   }
   --sorted.x800_size;
 }
@@ -117,24 +144,41 @@ void CSortedListManager::RemoveFromList(ESortedLists list, short idx) {
 void CSortedListManager::MoveInList(ESortedLists list, const short index) {
   SSortedList& sorted = xb000_sortedLists[list];
   short idx = index;
+#ifdef TARGET_PC
+  float* const keys = xPort_keys[list];
+#endif
   while (true) {
+#ifdef TARGET_PC
+    if (idx > 0 && keys[idx - 1] > keys[idx]) {
+#else
     if (idx > 0 && GetPointForSL(list, x0_nodes[sorted.x0_ids[idx - 1]].x4_box) >
                        GetPointForSL(list, x0_nodes[sorted.x0_ids[idx]].x4_box)) {
+#endif
       x0_nodes[sorted.x0_ids[idx - 1]].x1c_selfIdxs[list] = idx;
       x0_nodes[sorted.x0_ids[idx]].x1c_selfIdxs[list] = idx - 1;
       rstl::swap(sorted.x0_ids[idx - 1], sorted.x0_ids[idx]);
+#ifdef TARGET_PC
+      rstl::swap(keys[idx - 1], keys[idx]);
+#endif
       --idx;
     } else {
       if (idx >= static_cast< int >(sorted.x800_size) - 1) {
         return;
       }
+#ifdef TARGET_PC
+      if (!(keys[idx + 1] < keys[idx])) {
+#else
       if (!(GetPointForSL(list, x0_nodes[sorted.x0_ids[idx + 1]].x4_box) <
             GetPointForSL(list, x0_nodes[sorted.x0_ids[idx]].x4_box))) {
+#endif
         return;
       }
       x0_nodes[sorted.x0_ids[idx + 1]].x1c_selfIdxs[list] = idx;
       x0_nodes[sorted.x0_ids[idx]].x1c_selfIdxs[list] = idx + 1;
       rstl::swap(sorted.x0_ids[idx + 1], sorted.x0_ids[idx]);
+#ifdef TARGET_PC
+      rstl::swap(keys[idx + 1], keys[idx]);
+#endif
       ++idx;
     }
   }
@@ -176,6 +220,15 @@ void CSortedListManager::Remove(const CActor* actor) {
 void CSortedListManager::Move(const CActor* actor, const CAABox& box) {
   SNode& node = x0_nodes[actor->GetUniqueId().Value()];
   node.x4_box = box;
+#ifdef TARGET_PC
+  // The node's values where it stands in each list, before MoveInList compares them.
+  for (int list = 0; list < 6; ++list) {
+    const int at = node.x1c_selfIdxs[list];
+    if (at >= 0 && at < static_cast< int >(xb000_sortedLists[list].x800_size)) {
+      xPort_keys[list][at] = GetPointForSL(static_cast< ESortedLists >(list), box);
+    }
+  }
+#endif
   MoveInList(kSL_MinX, node.x1c_selfIdxs[kSL_MinX]);
   MoveInList(kSL_MaxX, node.x1c_selfIdxs[kSL_MaxX]);
   MoveInList(kSL_MinY, node.x1c_selfIdxs[kSL_MinY]);
@@ -206,6 +259,8 @@ short CSortedListManager::CalculateIntersections(const ESortedLists la, const ES
                                                  const short d, const ESortedLists slA,
                                                  const ESortedLists slB, const ESortedLists slC,
                                                  const ESortedLists slD, const CAABox& aabb) const {
+  // 0.46.0 test 91: the walk of a query's candidates, beside its whole (ConstructIntersectionArray).
+  PORT_ZONE_SPARSE("sorted lists: a query's candidates walked (CalculateIntersections)");
   short headId = -1;
   short tailId = -1;
   for (short i = a; i < b; ++i) {
@@ -247,6 +302,8 @@ short CSortedListManager::CalculateIntersections(const ESortedLists la, const ES
 }
 
 short CSortedListManager::ConstructIntersectionArray(const CAABox& aabb) const {
+  // 0.46.0 test 91: a query whole: its 12 binary searches are this less the candidates' walk.
+  PORT_ZONE_SPARSE("sorted lists: a query (ConstructIntersectionArray)");
   const short minXa = FindInListLower(kSL_MinX, aabb.GetMinPoint().GetX());
   const short maxXa = FindInListUpper(kSL_MinX, aabb.GetMaxPoint().GetX());
   const short minXb = FindInListLower(kSL_MaxX, aabb.GetMinPoint().GetX());

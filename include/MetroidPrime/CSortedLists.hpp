@@ -74,6 +74,14 @@ public:
 private:
   SNode x0_nodes[kMaxObjects];
   SSortedList xb000_sortedLists[6];
+#ifdef TARGET_PC
+  // 0.46.0 test 91: each list's values in its order beside its ids: xPort_keys[list][i] is always
+  // the value of the node at xb000_sortedLists[list].x0_ids[i] (GetPointForSL of its box), kept so
+  // by InsertInList, RemoveFromList, MoveInList and Move. The binary searches (12 a near list) and
+  // MoveInList compare these copies, the same floats, where each step read a node's box from the
+  // 45 KB node array: on the Vita a miss of the first-level cache a step.
+  float xPort_keys[6][kMaxObjects];
+#endif
 };
 CHECK_SIZEOF(CSortedListManager, 0xe018);
 } // namespace SL

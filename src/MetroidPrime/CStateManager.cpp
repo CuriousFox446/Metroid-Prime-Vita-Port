@@ -1420,8 +1420,14 @@ void CStateManager::CrossTouchActors() {
       const CMaterialFilter filter = actor->GetMaterialList().HasMaterial(kMT_Trigger)
                                          ? CMaterialFilter::MakeExclude(CMaterialList(kMT_Trigger))
                                          : CMaterialFilter::skPassEverything;
-      BuildNearList(nearList, *touchBounds, filter, actor);
+      {
+        // 0.46.0 test 91: an actor's touch pass in two: its near list, then the near actors'
+        // bounds, overlaps and Touch calls (one call in 31 timed each).
+        PORT_ZONE_SPARSE("touch: an actor's near list (BuildNearList)");
+        BuildNearList(nearList, *touchBounds, filter, actor);
+      }
 
+      PORT_ZONE_SPARSE("touch: an actor's near actors (bounds, overlaps, Touch calls)");
       for (const TUniqueId* uid = nearList.begin(); uid != nearList.end(); ++uid) {
         CActor* actor2 = static_cast< CActor* >(ObjectById(*uid));
         if (actor2 != nullptr) {
