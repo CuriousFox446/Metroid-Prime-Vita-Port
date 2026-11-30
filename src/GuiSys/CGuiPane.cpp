@@ -1,4 +1,10 @@
 #include "GuiSys/CGuiPane.hpp"
+#ifdef TARGET_PC
+#include "port_profile.h"
+#else
+#define PORT_ZONE_SPARSE(name)
+#define PORT_ZONE_TIMED(name)
+#endif
 #include "GuiSys/CGuiWidget.hpp"
 #include "GuiSys/CGuiWidgetDrawParms.hpp"
 
@@ -45,6 +51,7 @@ CGuiPane::~CGuiPane() {
 }
 
 void CGuiPane::Draw(const CGuiWidgetDrawParms& parms) const {
+  PORT_ZONE_SPARSE("GUI: a pane's draw (CGuiPane::Draw)"); // 0.46.0 test 88
   CGraphics::SetModelMatrix(GetWorldTransform() * CTransform4f::Translate(xc8_scaleCenter));
   if (GetIsVisible()) {
 #ifdef TARGET_PC

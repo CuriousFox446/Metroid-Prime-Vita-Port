@@ -1,4 +1,10 @@
 #include "GuiSys/CAuiImagePane.hpp"
+#ifdef TARGET_PC
+#include "port_profile.h"
+#else
+#define PORT_ZONE_SPARSE(name)
+#define PORT_ZONE_TIMED(name)
+#endif
 #include "GuiSys/CGuiWidgetDrawParms.hpp"
 #include "Kyoto/Graphics/CGX.hpp"
 #include "Kyoto/Graphics/CGraphics.hpp"
@@ -71,6 +77,7 @@ void CAuiImagePane::Update(float dt) {
 }
 
 void CAuiImagePane::Draw(const CGuiWidgetDrawParms& parms) const {
+  PORT_ZONE_SPARSE("GUI: an image pane's draw (CAuiImagePane::Draw)"); // 0.46.0 test 88
   CGraphics::SetModelMatrix(GetWorldTransform());
   if (!GetIsVisible() || !xb8_tex0Tok) {
     return;

@@ -1457,7 +1457,12 @@ void CSamusHud::Update(float dt, const CStateManager& mgr, uint helmetVis, bool 
   }
   {
     PORT_ZONE_TIMED("HUD update: lag and dynamic lights");
-    UpdateHudLag(dt, mgr);
+    {
+      // 0.46.0 test 88: its two parts apart (0.37 ms a frame in Main Quarry, test 87's [szone]).
+      PORT_ZONE_TIMED("HUD update: the lag (UpdateHudLag)");
+      UpdateHudLag(dt, mgr);
+    }
+    PORT_ZONE_TIMED("HUD update: the dynamic lights (UpdateHudDynamicLights)");
     UpdateHudDynamicLights(dt, mgr);
   }
   if (targetingManager) {
@@ -1601,22 +1606,29 @@ void CSamusHud::Update(float dt, const CStateManager& mgr, uint helmetVis, bool 
     }
   }
   PORT_ZONE_TIMED("HUD update: the interfaces and menus");
+  // 0.46.0 test 88: its parts apart (0.54 ms a frame in Main Quarry, test 87's [szone]).
   if (!x2b4_bossEnergyIntf.null()) {
+    PORT_ZONE_TIMED("HUD update: the boss's energy interface");
     x2b4_bossEnergyIntf->Update(dt);
   }
   if (!x28c_energyIntf.null()) {
+    PORT_ZONE_TIMED("HUD update: the energy interface");
     x28c_energyIntf->Update(dt, x580_energyLowPulse);
   }
   if (!x290_threatIntf.null()) {
+    PORT_ZONE_TIMED("HUD update: the threat interface");
     x290_threatIntf->Update(dt);
   }
   if (!x294_missileIntf.null()) {
+    PORT_ZONE_TIMED("HUD update: the missile interface");
     x294_missileIntf->Update(dt, mgr);
   }
   if (!x298_freeLookIntf.null()) {
+    PORT_ZONE_TIMED("HUD update: the free look interface");
     x298_freeLookIntf->Update(dt);
   }
   if (!x2a0_helmetIntf.null()) {
+    PORT_ZONE_TIMED("HUD update: the helmet interface");
     x2a0_helmetIntf->Update(dt);
   }
   const CPlayerState& state = *mgr.GetPlayerState();
@@ -1636,6 +1648,7 @@ void CSamusHud::Update(float dt, const CStateManager& mgr, uint helmetVis, bool 
     }
   }
 #ifdef TARGET_PC
+  PORT_ZONE_TIMED("HUD update: the visor and beam menus, radial menus, decorations");
   // Issue #144: the X-Ray, Thermal and Scan HUDs can have their own Visor Opacity, read every
   // frame so a change in the port's settings shows at once.
   if (!x29c_decoIntf.null()) {
@@ -1698,6 +1711,7 @@ void CSamusHud::Update(float dt, const CStateManager& mgr, uint helmetVis, bool 
 #endif
   UpdateCameraDebugSettings();
   if (!x29c_decoIntf.null()) {
+    PORT_ZONE_TIMED("HUD update: the decorations (CHudDecoInterface::Update)");
     x29c_decoIntf->Update(dt, mgr);
   }
 }
@@ -1848,6 +1862,8 @@ void CSamusHud::Draw(const CStateManager& mgr, float alpha, uint helmetVis, bool
   x3a8_camFilter.Draw();
 #endif
   if (ballState == CPlayer::kMS_Unmorphed) {
+    // 0.46.0 test 88: CSamusHud::Draw's parts, each timed (2.2 ms a frame in every room, test 87).
+    PORT_ZONE_TIMED("HUD draw: the drain effect, camera filter, reticles");
     DrawAttachedEnemyEffect(mgr);
     x51c_camFilter2.Draw();
     if (targetingManager) {
@@ -1886,6 +1902,7 @@ void CSamusHud::Draw(const CStateManager& mgr, float alpha, uint helmetVis, bool
                                       CColor::White(), nullptr, 1.f - alpha);
       }
       if (x288_loadedSelectedHud != nullptr) {
+        PORT_ZONE_TIMED("HUD draw: the visor's HUD frame (the selected HUD)");
         if (mgr.GetPlayer()->GetDeathTime() > 0.f) {
           if (mgr.GetPlayer()->GetMorphballTransitionState() != CPlayer::kMS_Unmorphed) {
             const CGuiWidgetDrawParms parms(
@@ -1906,6 +1923,7 @@ void CSamusHud::Draw(const CStateManager& mgr, float alpha, uint helmetVis, bool
         x7ac_profileInfo[5].x8_drawUsec = currentTime - previousTime;
       }
       if (x274_loadedFrmeBaseHud != nullptr) {
+        PORT_ZONE_TIMED("HUD draw: the base HUD frame");
         x274_loadedFrmeBaseHud->Draw(CGuiWidgetDrawParms::sDefaultDrawParms);
         const u64 previousTime = currentTime;
         currentTime = timer.GetElapsedMicros();
@@ -1914,6 +1932,7 @@ void CSamusHud::Draw(const CStateManager& mgr, float alpha, uint helmetVis, bool
     }
   }
   if (!x29c_decoIntf.null() && x2cc_preLoadCountdown == 0) {
+    PORT_ZONE_TIMED("HUD draw: the decorations (CHudDecoInterface::Draw)");
     x29c_decoIntf->Draw();
     const u64 previousTime = currentTime;
     currentTime = timer.GetElapsedMicros();
@@ -1925,6 +1944,7 @@ void CSamusHud::Draw(const CStateManager& mgr, float alpha, uint helmetVis, bool
       float t = mgr.GetPlayerState()->GetCurrentVisor() == CPlayerState::kPV_Combat
                     ? mgr.GetPlayerState()->GetVisorTransitionFactor()
                     : 0.f;
+      PORT_ZONE_TIMED("HUD draw: the radar");
       x2ac_radarIntf->Draw(mgr, alpha * t);
       const u64 previousTime = currentTime;
       currentTime = timer.GetElapsedMicros();

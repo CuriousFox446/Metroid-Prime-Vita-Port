@@ -1,4 +1,10 @@
 #include "GuiSys/CGuiTextPane.hpp"
+#ifdef TARGET_PC
+#include "port_profile.h"
+#else
+#define PORT_ZONE_SPARSE(name)
+#define PORT_ZONE_TIMED(name)
+#endif
 
 #include "GuiSys/CGuiWidgetDrawParms.hpp"
 #include "Kyoto/Basics/CCast.hpp"
@@ -125,6 +131,7 @@ CTransform4f CGuiTextPane::PortTextModel() const {
 #endif
 
 void CGuiTextPane::Draw(const CGuiWidgetDrawParms& parms) const {
+  PORT_ZONE_SPARSE("GUI: a text pane's draw (CGuiTextPane::Draw)"); // 0.46.0 test 88
 #if VERSION >= VERSION_GM8P_00 && VERSION != VERSION_GM8E_02
   if (sDrawPaneRects) {
     CGuiPane::Draw(CGuiWidgetDrawParms(0.2f * parms.GetAlpha(), parms.GetCameraOffset()));

@@ -1,4 +1,10 @@
 #include "GuiSys/CGuiFrame.hpp"
+#ifdef TARGET_PC
+#include "port_profile.h"
+#else
+#define PORT_ZONE_SPARSE(name)
+#define PORT_ZONE_TIMED(name)
+#endif
 #include "port_env.h"
 
 #include "GuiSys/CAuiEnergyBarT01.hpp"
@@ -134,6 +140,9 @@ static bool ModelEyeCenter(const CGuiWidget* widget, const CTransform4f& invView
 #endif
 
 void CGuiFrame::Draw(const CGuiWidgetDrawParms& parms) const {
+  // 0.46.0 test 88: a frame's draw (the HUD's frames, the helmet's: 4 to 6 ms a frame in test 87),
+  // its widgets and its widescreen spread's warps and slices apart; the rest is its setup.
+  PORT_ZONE_TIMED("GUI frame: all of it (CGuiFrame::Draw)");
   CGraphics::SetCullMode(kCM_None);
   CGraphics::ResetGfxStates();
   CGraphics::SetAmbientColor(CColor::White());
@@ -242,6 +251,7 @@ void CGuiFrame::Draw(const CGuiWidgetDrawParms& parms) const {
   // it lags. Each piece is the linear map through its lagged end points.
   const auto drawSliced = [&](CGuiWidget* widget, const CTransform4f& world, bool curved,
                               float depth) {
+    PORT_ZONE_TIMED("GUI frame: a widget in slices (drawSliced)");
     int vpLeft, vpTop, vpWidth, vpHeight;
     CGraphics::GetViewport(vpLeft, vpTop, vpWidth, vpHeight);
     u32 old[4];
@@ -304,6 +314,7 @@ void CGuiFrame::Draw(const CGuiWidgetDrawParms& parms) const {
   // the scissors), NBT normals, no ring.
   const auto drawWarped = [&](CGuiWidget* widget, const CModel& model, const CTransform4f& world,
                               bool curved) {
+    PORT_ZONE_TIMED("GUI frame: a model under the eased warp (drawWarped)");
     float inner, outer, shift;
     bool eased;
     if (!x14_camera->PortGetSliceWarp(curved, inner, outer, shift, eased) || !eased ||
@@ -413,11 +424,14 @@ void CGuiFrame::Draw(const CGuiWidgetDrawParms& parms) const {
     return true;
   };
 #endif
+  {
+  PORT_ZONE_TIMED("GUI frame: the widgets (their spread and draws)");
   for (AUTO(it, x2c_widgets.begin()); it != x2c_widgets.end(); ++it) {
     CGuiWidget* widget = *it;
     if (!widget->GetIsVisible()) {
       continue;
     }
+    PORT_ZONE_SPARSE("GUI frame: a visible widget (its spread and draw)");
     if (spread == 1.f && spreadY == 1.f && hudScale == 1.f) {
       widget->Draw(parms);
       continue;
@@ -560,6 +574,7 @@ void CGuiFrame::Draw(const CGuiWidgetDrawParms& parms) const {
       }
     }
     widget->DrawWithWorldTransform(parms, hudXf * world);
+  }
   }
   if (clipped) {
     GXSetScissor(oldScissor[0], oldScissor[1], oldScissor[2], oldScissor[3]);

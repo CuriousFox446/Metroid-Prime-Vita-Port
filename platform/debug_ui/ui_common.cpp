@@ -109,6 +109,9 @@ enum UiThemeId { kThemeAuto = 0, kThemePrime = 1, kThemeRemastered = 2, kThemePl
 // The scale UpdateUiScale has applied to the style so far. Border sizes and rounding are set
 // here in unscaled units times this, so they stay consistent with the sizes ScaleAllSizes made.
 float sUiAppliedScale = 1.f;
+#if defined(__vita__)
+float sVitaKnownUiScale = 0.f; // UpdateUiScale's, once SDL has given it (0: not yet)
+#endif
 int sThemeApplied = -1;        // the resolved theme the style holds, -1 = none yet
 float sThemeAppliedScale = 0.f;
 int sThemeResolved = kThemePrime; // what Auto resolves to now; read by the colour helpers
@@ -406,11 +409,28 @@ void UpdateUiScale() {
   if (window == nullptr) {
     return;
   }
-  // The overlay works in window coordinates, which on iOS and macOS are points already scaled up by
-  // the pixel density (ImGui's framebuffer scale), so take only the remaining content scale.
-  const float pixelDensity = SDL_GetWindowPixelDensity(window);
-  const float displayScale = SDL_GetWindowDisplayScale(window) / (pixelDensity > 0.f ? pixelDensity : 1.f);
-  const float uiScale = std::clamp(displayScale, 1.f, 4.f);
+  float uiScale;
+#if defined(__vita__)
+  // 0.46.0 test 88: the Vita's one screen never changes its density or its scale, and each is an SDL
+  // call behind SDL's locks (this step was 0.16 to 0.43 ms a frame in test 87's sections): once SDL has
+  // given both, the scale they make is kept, the same every frame after as it would have been.
+  if (sVitaKnownUiScale > 0.f) {
+    uiScale = sVitaKnownUiScale;
+  } else
+#endif
+  {
+    // The overlay works in window coordinates, which on iOS and macOS are points already scaled up by
+    // the pixel density (ImGui's framebuffer scale), so take only the remaining content scale.
+    const float pixelDensity = SDL_GetWindowPixelDensity(window);
+    const float windowScale = SDL_GetWindowDisplayScale(window);
+    const float displayScale = windowScale / (pixelDensity > 0.f ? pixelDensity : 1.f);
+    uiScale = std::clamp(displayScale, 1.f, 4.f);
+#if defined(__vita__)
+    if (pixelDensity > 0.f && windowScale > 0.f) {
+      sVitaKnownUiScale = uiScale;
+    }
+#endif
+  }
   if (uiScale == sUiAppliedScale) {
     return;
   }

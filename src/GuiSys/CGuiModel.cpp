@@ -1,4 +1,10 @@
 #include "GuiSys/CGuiModel.hpp"
+#ifdef TARGET_PC
+#include "port_profile.h"
+#else
+#define PORT_ZONE_SPARSE(name)
+#define PORT_ZONE_TIMED(name)
+#endif
 #include "port_env.h"
 
 #include "GuiSys/CGuiFrame.hpp"
@@ -56,6 +62,7 @@ void CGuiModel::PortSetVertices(const CGuiModel* model, const float* positions,
 #endif
 
 void CGuiModel::Draw(const CGuiWidgetDrawParms& parms) const {
+  PORT_ZONE_SPARSE("GUI: a model widget's draw (CGuiModel::Draw)"); // 0.46.0 test 88
   CGraphics::SetModelMatrix(GetWorldTransform());
   if (!xb8_model) {
     return;

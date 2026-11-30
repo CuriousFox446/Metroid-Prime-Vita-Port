@@ -1,4 +1,10 @@
 #include "GuiSys/CAuiEnergyBarT01.hpp"
+#ifdef TARGET_PC
+#include "port_profile.h"
+#else
+#define PORT_ZONE_SPARSE(name)
+#define PORT_ZONE_TIMED(name)
+#endif
 #include "port_env.h"
 #include "GuiSys/CGuiFrame.hpp"
 #include "GuiSys/CGuiSys.hpp"
@@ -197,6 +203,7 @@ void CAuiEnergyBarT01::PortDrawBar(const PortHudBars::Bar& bar, const float from
 }
 
 void CAuiEnergyBarT01::Draw(const CGuiWidgetDrawParms& parms) const {
+  PORT_ZONE_SPARSE("GUI: an energy bar's draw (CAuiEnergyBarT01::Draw)"); // 0.46.0 test 88
   static bool sMissing = false;
   const auto logMissing = [](const char* reason) {
     if (HudLogEnabled() && !sMissing) {

@@ -6337,3 +6337,44 @@ What to look for in test 87: FPS (a percent or two broadly, more in the Mines); 
 entities' passes ("SM: PreThinkObjects", "SM: Think", "SM: CrossTouchActors", "SM: MovePlatforms +
 MoveDoors") a little lower; "map: all of it (DrawAreas)" against "map: the draws" in the Mines; and
 the sections' [szone] and [sthink] lists, the HUD's parts among them, for the next round.
+
+## 0.46.0 test 88: the HUD's parts timed, the UI scale read once
+
+Test 87's probe: the game thread 0.4 to 1.3 ms a frame lower in most rooms (the entities' PreThink
+pass 0.2 to 0.36 lower, Lava Lake's Think 0.5; the minimap's sort list 0.8 lower in Main Quarry and
+1.6 in the Phazon Processing Center); FPS up in the Mines (+2 to 3%), Lava Lake (+2.9%), Hydra
+(+1.8%), the Ice Ruins (+1.3%). Where the FIFO thread is at or near the limit (Main Plaza, the
+Landing Site, the Shorelines) FPS fell 1 to 3%: the FIFO thread ran 0.7 to 1.9 ms a frame slower,
+spread over all its parts, though nothing in test 87 runs there (a run's variance). The "no HUD"
+section compares again.
+
+Its new lists ([szone]) broke the HUD down, ms a frame: its update 1.2 to 2.6 (in Main Quarry: the
+interfaces and menus 0.54, the reticles 0.40, the lag and dynamic lights 0.37, damage and static
+0.20, the frames' widgets 0.20), its draw (CSamusHud::Draw) 2.2 in every room, the helmet 1.0 in
+most rooms but 2.2 to 3.2 in Hydra, the Mines and the Phazon Processing Center (the same 23 display
+list calls everywhere: the game thread's work around them), the minimap 0.7 to 2.2. And some 2 ms a
+frame in every room outside the game: the Port actions and menu navigation 1.25 (the pad's SDL reads
+0.8 of it), ImGui's new frame 0.47, and "UI scale and theme" 0.16 to 0.43, two SDL calls a frame
+(SDL_GetWindowPixelDensity, SDL_GetWindowDisplayScale) for what never changes on the Vita.
+
+The user: "Yes, the HUD". This test:
+- **The UI scale read once** (ui_common.cpp, UpdateUiScale, Vita only): once SDL has given both the
+  pixel density and the display scale, the scale they make is kept; the same every frame after.
+- **The HUD's parts timed**, for the next round's cuts (each a zone of its own, read in the sections'
+  [szone] lists):
+  - CGuiFrame::Draw (every frame of the GUI: the HUD's, the helmet's, the menus'): "GUI frame: all of
+    it", "the widgets (their spread and draws)" (the setup is the rest), "a visible widget" (one in
+    32), and the widescreen spread's "a model under the eased warp (drawWarped)" and "a widget in
+    slices (drawSliced)".
+  - The widgets' own draws, one in 32 each: a model, a text pane, an image pane, an energy bar, a
+    pane.
+  - CSamusHud::Draw: the drain effect, camera filter and reticles; the visor's HUD frame; the base
+    HUD frame; the decorations; the radar.
+  - CSamusHud::Update: the lag and the dynamic lights apart; each interface's update (the boss's
+    energy, energy, threat, missiles, free look, the helmet); the visor and beam menus, the radial
+    menus and the decorations.
+
+What to look for in test 88: the sections' [szone] lists for the HUD's new zones (the helmet's warp
+against its widgets, which frame and widget kind costs what), "frame: UI scale and theme" down to
+nearly nothing, FPS as in test 87 (the new zones are a few dozen timed calls a frame, the per-widget
+ones one in 32).
