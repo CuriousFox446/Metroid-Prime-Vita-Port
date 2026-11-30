@@ -6518,3 +6518,35 @@ What to look for in test 91:
   searches' share of a query was the guess: some 60%); FPS up there.
 - The new zones: how a touch pass splits between its query and its near actors, a query between
   its searches and its walk, a ground move between its steps; the next cuts from those.
+
+## 0.46.0 test 92: the sorted lists' searches without branches, their candidates' scan on copies
+
+Test 91's probe: the sorted lists' values beside their ids (xPort_keys) changed nothing measurable in
+the touches (SM: CrossTouchActors Hydra 3.93 to 4.06 ms a frame, Lava Lake 3.00 to 2.97, Main Quarry
+2.60 to 2.61): a query was still some 12 us, its 12 binary searches some 6 to 7 of them on the
+copies already, so not the node array's cache misses but the searches' own steps, each a branch
+that goes either way as often (a wrong guess every other step). 361 queries a frame in Hydra (323
+of them touch passes: a pass 9.6 us of query, 1.75 of its near actors), 273 in Lava Lake, 141 in
+the Shorelines; a space pirate's ground move some 180 us (the colliders near 16, the room's
+triangles 37, the collisions 44, the step down 82). FPS fell 3 to 9% in most sections against test
+90, but not from the code: on the map screen, the same work (2,383 draws, the game thread 25.9 ms
+both), the FIFO thread took 1.8 ms more and the render worker 2.4; several scenes differed (the
+Landing Site 1,233 draws against 906, the visor sections fewer, ~30 more in Phendrana and the Mines).
+
+The user: "Yes, the queries". This test:
+- **The binary searches without branches** (FindInListLower, FindInListUpper): retail's steps (the
+  same middles, first and count after each), the step's outcome selected: the Vita compiler makes it
+  two predicated instructions (ite), the loop's own branch the only one left. A NaN takes retail's
+  way too.
+- **The candidates' outside scan on copies** (CalculateIntersections): beside each list's values, the
+  same nodes' values on the axis's other end (xPort_pairKeys, kept with xPort_keys); the scan of a
+  list's outside part compares those where it read each node's box from the node array.
+- Checked on the host as test 91's: CSortedLists.cpp built both ways through the same 3 million
+  random inserts, moves, removes and queries: the same hash.
+
+What to look for in test 92:
+- "sorted lists: a query" and "...: a query's candidates walked" a call lower than test 91's (the
+  searches some 3 us of a query's 12 was the estimate), "touch: an actor's near list" with them;
+  SM: CrossTouchActors down in Hydra, Lava Lake, Main Plaza, the Phazon Processing Center and Main
+  Quarry (some 1 to 1.5 ms a frame in the first two).
+- Compare against tests 90 and 91 both: test 91's run was slower on the FIFO and render threads.

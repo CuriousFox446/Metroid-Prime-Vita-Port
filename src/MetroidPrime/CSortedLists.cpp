@@ -50,6 +50,23 @@ bool CSortedListManager::ActorInLists(const CActor* actor) const {
 }
 
 short CSortedListManager::FindInListLower(ESortedLists list, f32 value) const {
+#ifdef TARGET_PC
+  // 0.46.0 test 92: the same steps as retail's below (the same middles, the same first and count
+  // after each), the step's outcome selected instead of branched on. Half these comparisons go
+  // each way, so the branch was guessed wrong every other step: test 91's probe had a query's 12
+  // searches at some 6 us of its 12, on the copies of the values already (xPort_keys).
+  const float* const keys = xPort_keys[list];
+  int count = xb000_sortedLists[list].x800_size;
+  int first = 0;
+  while (count > 0) {
+    const int half = count / 2;
+    const int middle = first + half;
+    const bool below = keys[middle] < value;
+    first = below ? middle + 1 : first;
+    count = below ? count - half - 1 : half;
+  }
+  return first;
+#else
   const SSortedList& sorted = xb000_sortedLists[list];
   int count = sorted.x800_size;
   int half;
@@ -57,11 +74,7 @@ short CSortedListManager::FindInListLower(ESortedLists list, f32 value) const {
   while (count > 0) {
     half = count / 2;
     const int middle = first + half;
-#ifdef TARGET_PC
-    if (xPort_keys[list][middle] < value) {
-#else
     if (GetPointForSL(list, x0_nodes[sorted.x0_ids[middle]].x4_box) < value) {
-#endif
       first = middle + 1;
       count = count - half - 1;
     } else {
@@ -69,9 +82,24 @@ short CSortedListManager::FindInListLower(ESortedLists list, f32 value) const {
     }
   }
   return first;
+#endif
 }
 
 short CSortedListManager::FindInListUpper(ESortedLists list, f32 value) const {
+#ifdef TARGET_PC
+  // 0.46.0 test 92: as FindInListLower, retail's steps with their outcome selected.
+  const float* const keys = xPort_keys[list];
+  int count = xb000_sortedLists[list].x800_size;
+  int first = 0;
+  while (count > 0) {
+    const int half = count / 2;
+    const int middle = first + half;
+    const bool above = value < keys[middle];
+    first = above ? first : middle + 1;
+    count = above ? half : count - half - 1;
+  }
+  return first;
+#else
   const SSortedList& sorted = xb000_sortedLists[list];
   int count = sorted.x800_size;
   int half;
@@ -79,11 +107,7 @@ short CSortedListManager::FindInListUpper(ESortedLists list, f32 value) const {
   while (count > 0) {
     half = count / 2;
     const int middle = first + half;
-#ifdef TARGET_PC
-    if (value < xPort_keys[list][middle]) {
-#else
     if (value < GetPointForSL(list, x0_nodes[sorted.x0_ids[middle]].x4_box)) {
-#endif
       count = half;
     } else {
       first = middle + 1;
@@ -91,6 +115,7 @@ short CSortedListManager::FindInListUpper(ESortedLists list, f32 value) const {
     }
   }
   return first;
+#endif
 }
 
 void CSortedListManager::InsertInList(ESortedLists list, SNode& node) {
@@ -119,11 +144,13 @@ void CSortedListManager::InsertInList(ESortedLists list, SNode& node) {
     sorted.x0_ids[i] = sorted.x0_ids[i - 1];
 #ifdef TARGET_PC
     xPort_keys[list][i] = xPort_keys[list][i - 1];
+    xPort_pairKeys[list][i] = xPort_pairKeys[list][i - 1];
 #endif
   }
   sorted.x0_ids[first] = node.x0_actor->GetUniqueId().Value();
 #ifdef TARGET_PC
   xPort_keys[list][first] = value;
+  xPort_pairKeys[list][first] = GetPointForSL(static_cast< ESortedLists >((list + 3) % 6), node.x4_box);
 #endif
   ++sorted.x800_size;
   node.x1c_selfIdxs[list] = first;
@@ -136,6 +163,7 @@ void CSortedListManager::RemoveFromList(ESortedLists list, short idx) {
     sorted.x0_ids[i] = sorted.x0_ids[i + 1];
 #ifdef TARGET_PC
     xPort_keys[list][i] = xPort_keys[list][i + 1];
+    xPort_pairKeys[list][i] = xPort_pairKeys[list][i + 1];
 #endif
   }
   --sorted.x800_size;
@@ -146,6 +174,7 @@ void CSortedListManager::MoveInList(ESortedLists list, const short index) {
   short idx = index;
 #ifdef TARGET_PC
   float* const keys = xPort_keys[list];
+  float* const pairKeys = xPort_pairKeys[list];
 #endif
   while (true) {
 #ifdef TARGET_PC
@@ -159,6 +188,7 @@ void CSortedListManager::MoveInList(ESortedLists list, const short index) {
       rstl::swap(sorted.x0_ids[idx - 1], sorted.x0_ids[idx]);
 #ifdef TARGET_PC
       rstl::swap(keys[idx - 1], keys[idx]);
+      rstl::swap(pairKeys[idx - 1], pairKeys[idx]);
 #endif
       --idx;
     } else {
@@ -178,6 +208,7 @@ void CSortedListManager::MoveInList(ESortedLists list, const short index) {
       rstl::swap(sorted.x0_ids[idx + 1], sorted.x0_ids[idx]);
 #ifdef TARGET_PC
       rstl::swap(keys[idx + 1], keys[idx]);
+      rstl::swap(pairKeys[idx + 1], pairKeys[idx]);
 #endif
       ++idx;
     }
@@ -221,11 +252,13 @@ void CSortedListManager::Move(const CActor* actor, const CAABox& box) {
   SNode& node = x0_nodes[actor->GetUniqueId().Value()];
   node.x4_box = box;
 #ifdef TARGET_PC
-  // The node's values where it stands in each list, before MoveInList compares them.
+  // The node's values where it stands in each list, before MoveInList compares them, and those of
+  // its axis's other end beside them (xPort_pairKeys).
   for (int list = 0; list < 6; ++list) {
     const int at = node.x1c_selfIdxs[list];
     if (at >= 0 && at < static_cast< int >(xb000_sortedLists[list].x800_size)) {
       xPort_keys[list][at] = GetPointForSL(static_cast< ESortedLists >(list), box);
+      xPort_pairKeys[list][at] = GetPointForSL(static_cast< ESortedLists >((list + 3) % 6), box);
     }
   }
 #endif
@@ -270,7 +303,25 @@ short CSortedListManager::CalculateIntersections(const ESortedLists la, const ES
     AddToLinkedList(xb000_sortedLists[lb].x0_ids[i], headId, tailId);
   }
 
+#ifdef TARGET_PC
+  // 0.46.0 test 92: the outside part's scan compares the nodes' other-end values from the copies
+  // beside the scanned list (xPort_pairKeys: la's are the nodes' lb values, lb's their la values),
+  // where it read each node's box from the node array. la and lb are always an axis's minimum and
+  // maximum lists (ConstructIntersectionArray); otherwise the boxes, as retail.
+  const bool paired = lb == (la + 3) % 6;
+#endif
   if (a < static_cast< int >(xb000_sortedLists[lb].x800_size) - d) {
+#ifdef TARGET_PC
+    if (paired) {
+      const float bound = GetPointForSL(lb, aabb);
+      const float* const others = xPort_pairKeys[la];
+      for (short i = 0; i < a; ++i) {
+        if (others[i] > bound) {
+          AddToLinkedList(xb000_sortedLists[la].x0_ids[i], headId, tailId);
+        }
+      }
+    } else
+#endif
     for (short i = 0; i < a; ++i) {
       const short id = xb000_sortedLists[la].x0_ids[i];
       if (GetPointForSL(lb, x0_nodes[id].x4_box) > GetPointForSL(lb, aabb)) {
@@ -278,6 +329,18 @@ short CSortedListManager::CalculateIntersections(const ESortedLists la, const ES
       }
     }
   } else {
+#ifdef TARGET_PC
+    if (paired) {
+      const float bound = GetPointForSL(la, aabb);
+      const float* const others = xPort_pairKeys[lb];
+      const int size = static_cast< int >(xb000_sortedLists[lb].x800_size);
+      for (short i = d; i < size; ++i) {
+        if (others[i] < bound) {
+          AddToLinkedList(xb000_sortedLists[lb].x0_ids[i], headId, tailId);
+        }
+      }
+    } else
+#endif
     for (short i = d; i < static_cast< int >(xb000_sortedLists[lb].x800_size); ++i) {
       const short id = xb000_sortedLists[lb].x0_ids[i];
       if (GetPointForSL(la, x0_nodes[id].x4_box) < GetPointForSL(la, aabb)) {

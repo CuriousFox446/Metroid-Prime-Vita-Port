@@ -81,6 +81,11 @@ private:
   // MoveInList compare these copies, the same floats, where each step read a node's box from the
   // 45 KB node array: on the Vita a miss of the first-level cache a step.
   float xPort_keys[6][kMaxObjects];
+  // 0.46.0 test 92: beside each list's values, the same nodes' values on the axis's other end: for a
+  // minimum list the node's maximum, for a maximum list its minimum (xPort_pairKeys[list][i] is
+  // GetPointForSL((list + 3) % 6) of the box of the node at x0_ids[i]), kept with xPort_keys. The
+  // candidates' walk (CalculateIntersections) scans one list's outside part comparing those.
+  float xPort_pairKeys[6][kMaxObjects];
 #endif
 };
 CHECK_SIZEOF(CSortedListManager, 0xe018);
