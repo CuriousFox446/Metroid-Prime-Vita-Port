@@ -120,12 +120,41 @@ void Report(uint32_t frames, void (*write)(const char* line)) {
   };
   std::vector<Row> main, other;
   const bool spanCounts = g_spanOn && g_spanSkip == 0;
+  // 0.46.0 test 89: the window's time is the exactly timed calls' plus the sampled calls' scaled to
+  // the calls after the exact ones; a sparse zone's are weighted already (no exact count, no
+  // samples), and a thread with calls after the exact ones but none of the samples (a site the two
+  // kinds of thread share) takes the exact calls' mean for them.
+  const auto estimate = [](uint64_t exactNs, uint32_t exact, uint64_t sampleNs, uint32_t samples,
+                           uint32_t calls) {
+    uint64_t ns = exactNs;
+    if (calls > exact) {
+      const uint64_t rest = calls - exact;
+      if (samples != 0) {
+        ns += sampleNs * rest / samples;
+      } else if (exact != 0) {
+        ns += exactNs * rest / exact;
+      }
+    }
+    return ns;
+  };
   for (Site* site = g_sites.load(std::memory_order_acquire); site != nullptr; site = site->next) {
-    const uint64_t mainNs = site->mainNs.exchange(0, std::memory_order_relaxed);
     const uint32_t mainCalls = site->mainCalls.exchange(0, std::memory_order_relaxed);
-    const uint64_t otherNs = site->otherNs.exchange(0, std::memory_order_relaxed);
+    const uint64_t mainExactNs = site->mainNs.exchange(0, std::memory_order_relaxed);
+    const uint32_t mainExact = site->mainExact.exchange(0, std::memory_order_relaxed);
+    const uint64_t mainSampleNs = site->mainSampleNs.exchange(0, std::memory_order_relaxed);
+    const uint32_t mainSamples = site->mainSamples.exchange(0, std::memory_order_relaxed);
     const uint32_t otherCalls = site->otherCalls.exchange(0, std::memory_order_relaxed);
-    site->sequence.store(0, std::memory_order_relaxed);
+    const uint64_t otherExactNs = site->otherNs.exchange(0, std::memory_order_relaxed);
+    const uint32_t otherExact = site->otherExact.exchange(0, std::memory_order_relaxed);
+    const uint64_t otherSampleNs = site->otherSampleNs.exchange(0, std::memory_order_relaxed);
+    const uint32_t otherSamples = site->otherSamples.exchange(0, std::memory_order_relaxed);
+    const uint32_t sequence = site->sequence.exchange(0, std::memory_order_relaxed);
+    if (sequence > kExactCalls) {
+      site->phase.store((site->phase.load(std::memory_order_relaxed) + (sequence - kExactCalls)) % kSampleEvery,
+                        std::memory_order_relaxed);
+    }
+    const uint64_t mainNs = estimate(mainExactNs, mainExact, mainSampleNs, mainSamples, mainCalls);
+    const uint64_t otherNs = estimate(otherExactNs, otherExact, otherSampleNs, otherSamples, otherCalls);
     if (spanCounts) {
       site->spanMainNs += mainNs;
       site->spanMainCalls += mainCalls;

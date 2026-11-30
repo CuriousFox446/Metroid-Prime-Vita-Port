@@ -1,9 +1,11 @@
 #include "GuiSys/CGuiFrame.hpp"
 #ifdef TARGET_PC
+#include "port_log.h"
 #include "port_profile.h"
 #else
 #define PORT_ZONE_SPARSE(name)
 #define PORT_ZONE_TIMED(name)
+#define PORT_ZONE_EXACT(name)
 #endif
 #include "port_env.h"
 
@@ -136,6 +138,24 @@ static bool ModelEyeCenter(const CGuiWidget* widget, const CTransform4f& invView
   }
   out = invView * (widget->GetWorldTransform() * model->GetBoundingBox().GetCenterPoint());
   return true;
+}
+
+// 0.46.0 test 89: each model the eased warp draws, once: its vertex and normal counts, for the warp's
+// cost a vertex (the helmet's, 1 to 4.7 ms a frame in test 88's probe).
+static const CCubeModel* sPortWarpLogged[16] = {};
+
+static void PortLogWarpedModel(const CCubeModel* cube, uint vertices, uint normals, bool shortNormals) {
+  for (const CCubeModel*& slot : sPortWarpLogged) {
+    if (slot == cube) {
+      return;
+    }
+    if (slot == nullptr) {
+      slot = cube;
+      PortLog::Write("port: the HUD's eased warp: a model of %u vertices, %u normals (%s)\n", vertices,
+                     normals, shortNormals ? "shorts" : "floats");
+      return;
+    }
+  }
 }
 #endif
 
@@ -314,7 +334,7 @@ void CGuiFrame::Draw(const CGuiWidgetDrawParms& parms) const {
   // the scissors), NBT normals, no ring.
   const auto drawWarped = [&](CGuiWidget* widget, const CModel& model, const CTransform4f& world,
                               bool curved) {
-    PORT_ZONE_TIMED("GUI frame: a model under the eased warp (drawWarped)");
+    PORT_ZONE_EXACT("GUI frame: a model under the eased warp (drawWarped)");
     float inner, outer, shift;
     bool eased;
     if (!x14_camera->PortGetSliceWarp(curved, inner, outer, shift, eased) || !eased ||
@@ -346,11 +366,19 @@ void CGuiFrame::Draw(const CGuiWidgetDrawParms& parms) const {
     }
     const uint positionBytes = (vertices * 12 + 31) & ~31u;
     const uint normalBytes = (normalCount * normalStride + 31) & ~31u;
-    auto* scratch =
-        static_cast< uchar* >(CSkinnedModel::PortScratch(static_cast< int >(positionBytes + normalBytes)));
+    // 0.46.0 test 89: the parts timed apart, for the helmet's spikes in test 88's probe (1.5 to 4.7 ms
+    // a frame by the second in Hydra, the Mines' Main Quarry and the Phazon Processing Center, all of
+    // it in here but not in its surfaces' draws; 1.0 elsewhere): the ring, the positions, the
+    // normals, the draw, the sync. The transforms between are the rest of the warp's own zone.
+    uchar* scratch = nullptr;
+    {
+      PORT_ZONE_EXACT("GUI warp: the ring's scratch (PortScratch)");
+      scratch = static_cast< uchar* >(CSkinnedModel::PortScratch(static_cast< int >(positionBytes + normalBytes)));
+    }
     if (scratch == nullptr) {
       return false;
     }
+    PortLogWarpedModel(cube, vertices, normalCount, shortNormals);
     // Model space to the unlagged view, and from there (warped) back to model space through the
     // drawn view, the HUD scale and the model's own transform.
     const CTransform4f toIdle = x14_camera->GetSpreadLagInverse() * invView * world;
@@ -372,55 +400,67 @@ void CGuiFrame::Draw(const CGuiWidgetDrawParms& parms) const {
       return value;
     };
     float* out = reinterpret_cast< float* >(scratch);
-    for (uint i = 0; i < vertices; ++i, positions += 12, out += 3) {
-      const float x = bigFloat(positions);
-      const float y = bigFloat(positions + 4);
-      const float z = bigFloat(positions + 8);
-      float ix = a00 * x + a01 * y + a02 * z + a03;
-      const float iy = a10 * x + a11 * y + a12 * z + a13;
-      const float iz = a20 * x + a21 * y + a22 * z + a23;
-      if (iy > 0.f) {
-        const float tangent = ix / iy;
-        const float a = std::fabs(tangent);
-        if (a > inner) {
-          float along = a >= outer ? 1.f : (a - inner) * perBand;
-          if (eased) {
-            along = along * along * (3.f - 2.f * along);
+    {
+      PORT_ZONE_EXACT("GUI warp: the positions (each vertex warped)");
+      for (uint i = 0; i < vertices; ++i, positions += 12, out += 3) {
+        const float x = bigFloat(positions);
+        const float y = bigFloat(positions + 4);
+        const float z = bigFloat(positions + 8);
+        float ix = a00 * x + a01 * y + a02 * z + a03;
+        const float iy = a10 * x + a11 * y + a12 * z + a13;
+        const float iz = a20 * x + a21 * y + a22 * z + a23;
+        if (iy > 0.f) {
+          const float tangent = ix / iy;
+          const float a = std::fabs(tangent);
+          if (a > inner) {
+            float along = a >= outer ? 1.f : (a - inner) * perBand;
+            if (eased) {
+              along = along * along * (3.f - 2.f * along);
+            }
+            const float moved = shift * along;
+            ix += (tangent < 0.f ? -moved : moved) * iy;
           }
-          const float moved = shift * along;
-          ix += (tangent < 0.f ? -moved : moved) * iy;
         }
+        out[0] = b00 * ix + b01 * iy + b02 * iz + b03;
+        out[1] = b10 * ix + b11 * iy + b12 * iz + b13;
+        out[2] = b20 * ix + b21 * iy + b22 * iz + b23;
       }
-      out[0] = b00 * ix + b01 * iy + b02 * iz + b03;
-      out[1] = b10 * ix + b11 * iy + b12 * iz + b13;
-      out[2] = b20 * ix + b21 * iy + b22 * iz + b23;
     }
     // The normals as they are, in host order: the model keeps its own transform.
     uchar* normalsOut = scratch + positionBytes;
-    if (shortNormals) {
-      auto* dst = reinterpret_cast< uint16_t* >(normalsOut);
-      for (uint i = 0; i < normalCount * 3; ++i) {
-        uint16_t half;
-        std::memcpy(&half, normals + i * 2, sizeof(half));
-        dst[i] = __builtin_bswap16(half);
-      }
-    } else {
-      auto* dst = reinterpret_cast< uint32_t* >(normalsOut);
-      for (uint i = 0; i < normalCount * 3; ++i) {
-        uint32_t word;
-        std::memcpy(&word, normals + i * 4, sizeof(word));
-        dst[i] = __builtin_bswap32(word);
+    {
+      PORT_ZONE_EXACT("GUI warp: the normals (their byte order)");
+      if (shortNormals) {
+        auto* dst = reinterpret_cast< uint16_t* >(normalsOut);
+        for (uint i = 0; i < normalCount * 3; ++i) {
+          uint16_t half;
+          std::memcpy(&half, normals + i * 2, sizeof(half));
+          dst[i] = __builtin_bswap16(half);
+        }
+      } else {
+        auto* dst = reinterpret_cast< uint32_t* >(normalsOut);
+        for (uint i = 0; i < normalCount * 3; ++i) {
+          uint32_t word;
+          std::memcpy(&word, normals + i * 4, sizeof(word));
+          dst[i] = __builtin_bswap32(word);
+        }
       }
     }
-    CGraphics::sRenderState.SetSkinnedArraySizes(vertices * 12, normalCount * normalStride,
-                                                 normalStride);
-    CGuiModel::PortSetVertices(static_cast< const CGuiModel* >(widget),
-                               reinterpret_cast< const float* >(scratch),
-                               normalCount != 0 ? reinterpret_cast< const float* >(normalsOut)
-                                                : nullptr);
-    widget->DrawWithWorldTransform(parms, world);
-    CGuiModel::PortSetVertices(nullptr, nullptr, nullptr);
-    CSkinnedModel::PortScratchDrawn();
+    {
+      PORT_ZONE_EXACT("GUI warp: the model's draw");
+      CGraphics::sRenderState.SetSkinnedArraySizes(vertices * 12, normalCount * normalStride,
+                                                   normalStride);
+      CGuiModel::PortSetVertices(static_cast< const CGuiModel* >(widget),
+                                 reinterpret_cast< const float* >(scratch),
+                                 normalCount != 0 ? reinterpret_cast< const float* >(normalsOut)
+                                                  : nullptr);
+      widget->DrawWithWorldTransform(parms, world);
+      CGuiModel::PortSetVertices(nullptr, nullptr, nullptr);
+    }
+    {
+      PORT_ZONE_EXACT("GUI warp: the draw sync (PortScratchDrawn)");
+      CSkinnedModel::PortScratchDrawn();
+    }
     return true;
   };
 #endif

@@ -301,6 +301,15 @@ __attribute__((constructor(101))) void vitaSetup() {
     // draws it): SDL's, opened when a field takes text, was never drawn under vitaGL and left the
     // field waiting.
     setenv("SDL_ENABLE_SCREEN_KEYBOARD", "0", 1);
+    // 0.46.0 test 89: SDL's parameter checks to their fast level (SDL_HINT_INVALID_PARAM_CHECKS, SDL 3.4):
+    // NULL checks only, no look-up of each object passed in SDL's table of live objects. On the Vita
+    // each look-up is a generic read-write lock (three mutex pairs), three of them in every
+    // SDL_GetGamepadButton or SDL_GetGamepadAxis: the frame's first pad read (Aurora's snapshot, some
+    // 18 of those calls) was 0.77 ms a frame in test 88's probe. A live object answers the same either
+    // way; only a closed one passed in would no longer be refused, and none is kept past its close
+    // (Aurora's pads are fetched from its live list at each use and erased as they are closed, its
+    // sensors nulled as closed, the port's phone sensors never closed).
+    setenv("SDL_INVALID_PARAM_CHECKS", "1", 0);
     // Nothing can show or answer a box here: no disc dialog or message boxes, and
     // Aurora keeps running on its Null backend instead of exiting (which a missing
     // GPU means on a desktop, and is the point of this build).

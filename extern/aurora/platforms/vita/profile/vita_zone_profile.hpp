@@ -10,7 +10,8 @@
 // Times are inclusive (a zone counts the zones inside it). Reading the Vita's clock is a
 // kernel call, which per-draw zones (thousands a frame) made dominate what they measured;
 // so each site times its first kExactCalls calls in a report window, then one call in
-// kSampleEvery, weighted by kSampleEvery. Calls are always counted exactly.
+// kSampleEvery, and Report scales the sampled calls' time to the calls they stand for.
+// Calls are always counted exactly.
 
 #include <atomic>
 #include <cstdint>
@@ -18,15 +19,35 @@
 namespace vita_profile {
 
 constexpr uint32_t kExactCalls = 64;
-constexpr uint32_t kSampleEvery = 16;
+// 0.46.0 test 89: was 16, each sampled call weighted by it. A site called a multiple of 2, 4 or 8
+// times a frame sampled the same few calls of each frame only (CGuiFrame's drawWarped, 8 a frame:
+// always the first), and a window ending a call or two past a sample still counted it 16 times
+// (the GUI frames, 3 a frame and some 66 a window: one call counted as 16). A prime stride turns
+// the sampled call round the frame, and Report scales the samples' time to the calls after the
+// exact ones (exact time + sampled time * (calls - exact) / samples), as the [think] scopes have
+// since test 87.
+constexpr uint32_t kSampleEvery = 17;
 
 struct Site {
   const char* name;
+  // Apart for the main thread and the others: the exactly timed calls' time and number, the sampled
+  // calls' time (as measured) and number, and every call. A sparse zone's samples (below), weighted
+  // by kSparseEvery, go in as exact time and calls, with no exact count.
   std::atomic<uint64_t> mainNs{0};
   std::atomic<uint64_t> otherNs{0};
   std::atomic<uint32_t> mainCalls{0};
   std::atomic<uint32_t> otherCalls{0};
+  std::atomic<uint32_t> mainExact{0};
+  std::atomic<uint32_t> otherExact{0};
+  std::atomic<uint64_t> mainSampleNs{0};
+  std::atomic<uint64_t> otherSampleNs{0};
+  std::atomic<uint32_t> mainSamples{0};
+  std::atomic<uint32_t> otherSamples{0};
   std::atomic<uint32_t> sequence{0}; // calls this report window, for sampling
+  // 0.46.0 test 89: where the sampling stride stands as a window begins, carried on from the last
+  // (Report): restarted with each window, the first sample after the exact calls fell on the same
+  // call of the frame every window (drawWarped's first, a cheap one, twice in 9 samples).
+  std::atomic<uint32_t> phase{0};
   std::atomic<bool> linked{false};
   Site* next = nullptr;
   // 0.46.0 test 87: a span of report windows (BeginSpan, EndSpan), added up as Report takes each
@@ -66,8 +87,11 @@ public:
         Link(site);
       }
       const uint32_t n = site.sequence.fetch_add(1, std::memory_order_relaxed);
-      m_weight = n < kExactCalls ? 1 : (n % kSampleEvery == 0 ? kSampleEvery : 0);
-      if (m_weight != 0) {
+      m_kind = n < kExactCalls ? kExact
+                               : ((n - kExactCalls + site.phase.load(std::memory_order_relaxed)) % kSampleEvery == 0
+                                      ? kSampled
+                                      : kCounted);
+      if (m_kind != kCounted) {
         m_start = NowNs();
       }
     }
@@ -76,34 +100,45 @@ public:
     if (m_site == nullptr) {
       return;
     }
-    const uint64_t elapsed = m_weight != 0 ? (NowNs() - m_start) * m_weight : 0;
-    if (IsMainThread()) {
-      m_site->mainNs.fetch_add(elapsed, std::memory_order_relaxed);
-      m_site->mainCalls.fetch_add(1, std::memory_order_relaxed);
-    } else {
-      m_site->otherNs.fetch_add(elapsed, std::memory_order_relaxed);
-      m_site->otherCalls.fetch_add(1, std::memory_order_relaxed);
+    const uint64_t elapsed = m_kind != kCounted ? NowNs() - m_start : 0;
+    const bool main = IsMainThread();
+    (main ? m_site->mainCalls : m_site->otherCalls).fetch_add(1, std::memory_order_relaxed);
+    if (m_kind == kExact) {
+      (main ? m_site->mainNs : m_site->otherNs).fetch_add(elapsed, std::memory_order_relaxed);
+      (main ? m_site->mainExact : m_site->otherExact).fetch_add(1, std::memory_order_relaxed);
+    } else if (m_kind == kSampled) {
+      (main ? m_site->mainSampleNs : m_site->otherSampleNs).fetch_add(elapsed, std::memory_order_relaxed);
+      (main ? m_site->mainSamples : m_site->otherSamples).fetch_add(1, std::memory_order_relaxed);
     }
   }
   Zone(const Zone&) = delete;
   Zone& operator=(const Zone&) = delete;
 
 private:
+  enum Kind : uint8_t { kCounted, kExact, kSampled };
   Site* m_site;
   uint64_t m_start = 0;
-  uint32_t m_weight = 0;
+  Kind m_kind = kCounted;
 };
 
 // 0.46.0 test 79: a zone for code run thousands of times a frame (each surface's draw): one call in
 // kSparseEvery is timed and counted, weighted by it; the others pay an increment of a plain counter
 // and a test, where a Zone's two atomics a call were too dear there. For the main thread's per-draw
 // code (the counter is no atomic: calls from two threads at once miscount the sampling, no more).
-constexpr uint32_t kSparseEvery = 32;
+// 0.46.0 test 89: was 32 (a mask). A site called an even number of times a frame sampled half its
+// calls only, the same half every frame (the HUD's 38 model widgets), and an odd number sampled
+// each call on frames of one parity only, blind to costs that come every other frame. A prime,
+// counted up to: a count two threads leave past it samples at once and starts again.
+constexpr uint32_t kSparseEvery = 31;
 
 class SparseZone {
 public:
   SparseZone(Site& site, uint32_t& counter) noexcept {
-    if ((++counter & (kSparseEvery - 1)) != 0 || !Enabled()) {
+    if (++counter < kSparseEvery) {
+      return;
+    }
+    counter = 0;
+    if (!Enabled()) {
       return;
     }
     m_site = &site;
@@ -133,6 +168,36 @@ private:
   uint64_t m_start = 0;
 };
 
+// 0.46.0 test 89: a zone timed at every call, for a few calls a frame whose rare dear ones a sample
+// would miss (the HUD's eased warp and its parts, 8 calls a frame, for the helmet's spikes).
+class ExactZone {
+public:
+  explicit ExactZone(Site& site) noexcept : m_site(Enabled() ? &site : nullptr) {
+    if (m_site != nullptr) {
+      if (!site.linked.load(std::memory_order_acquire)) {
+        Link(site);
+      }
+      m_start = NowNs();
+    }
+  }
+  ~ExactZone() {
+    if (m_site == nullptr) {
+      return;
+    }
+    const uint64_t elapsed = NowNs() - m_start;
+    const bool main = IsMainThread();
+    (main ? m_site->mainCalls : m_site->otherCalls).fetch_add(1, std::memory_order_relaxed);
+    (main ? m_site->mainNs : m_site->otherNs).fetch_add(elapsed, std::memory_order_relaxed);
+    (main ? m_site->mainExact : m_site->otherExact).fetch_add(1, std::memory_order_relaxed);
+  }
+  ExactZone(const ExactZone&) = delete;
+  ExactZone& operator=(const ExactZone&) = delete;
+
+private:
+  Site* m_site;
+  uint64_t m_start = 0;
+};
+
 } // namespace vita_profile
 
 #define VITA_ZONE_CAT2(a, b) a##b
@@ -140,6 +205,9 @@ private:
 #define VITA_ZONE(name)                                                                                                \
   static ::vita_profile::Site VITA_ZONE_CAT(vitaZoneSite_, __LINE__){name};                                            \
   ::vita_profile::Zone VITA_ZONE_CAT(vitaZone_, __LINE__) { VITA_ZONE_CAT(vitaZoneSite_, __LINE__) }
+#define VITA_ZONE_EXACT(name)                                                                                          \
+  static ::vita_profile::Site VITA_ZONE_CAT(vitaZoneSite_, __LINE__){name};                                            \
+  ::vita_profile::ExactZone VITA_ZONE_CAT(vitaZone_, __LINE__) { VITA_ZONE_CAT(vitaZoneSite_, __LINE__) }
 #define VITA_ZONE_SPARSE(name)                                                                                         \
   static ::vita_profile::Site VITA_ZONE_CAT(vitaZoneSite_, __LINE__){name};                                            \
   static uint32_t VITA_ZONE_CAT(vitaZoneCount_, __LINE__) = 0;                                                         \

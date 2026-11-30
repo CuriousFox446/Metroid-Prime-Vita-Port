@@ -33,10 +33,13 @@ namespace {
 // window before its first kCheapExact calls, then one in kCheapEvery; the others as before, the first
 // kExactCalls, then one in kSampleEvery (offline, ~/scratch/profiler: their error as it was, the cheap
 // ones' a few percent of their small totals). Calls are still counted one by one.
+// 0.46.0 test 89: the strides were 8 and 32. A class with a multiple of 8 entities a tick (Hydra's
+// space pirates, in list order every tick) had the same entity sampled every time, its cost standing
+// for all of them. Primes turn the sampled entity round the list.
 constexpr uint32_t kExactCalls = 32;
-constexpr uint32_t kSampleEvery = 8;
+constexpr uint32_t kSampleEvery = 7;
 constexpr uint32_t kCheapExact = 4;
-constexpr uint32_t kCheapEvery = 32;
+constexpr uint32_t kCheapEvery = 31;
 constexpr uint64_t kCheapNs = 2000;
 constexpr uint32_t kUntimed = 0, kExact = 1, kSampled = 2; // Scope::m_weight
 

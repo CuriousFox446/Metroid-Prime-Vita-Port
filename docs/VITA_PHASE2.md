@@ -6378,3 +6378,63 @@ What to look for in test 88: the sections' [szone] lists for the HUD's new zones
 against its widgets, which frame and widget kind costs what), "frame: UI scale and theme" down to
 nearly nothing, FPS as in test 87 (the new zones are a few dozen timed calls a frame, the per-widget
 ones one in 32).
+
+## 0.46.0 test 89: the pad read's SDL checks, the helmet's warp in parts, the profiler's sampling
+
+Test 88's probe: FPS as in test 87, within 2% (the Landing Site saw another scene, 618 draws against
+902). "frame: UI scale and theme" is gone from the lists (under 0.01 ms a frame). The HUD in ms a
+frame, the Phendrana Shorelines against Research Lab Hydra: the GUI frames' widgets 2.6 / 4.9,
+CSamusHud::Draw 2.25 / 2.67 (the visor's frame 1.0, the base frame 0.6 to 0.9, the drain effect,
+camera filter and reticles 0.5, the radar 0.1 to 0.2), the helmet 1.0 / 2.87, the HUD's update some
+0.8 a tick, the minimap 2.2 / 1.4; some 38 to 44 model widgets a frame at about 35 us each. The
+helmet holds at 1.0 in most rooms but runs 1.5 to 4.7 ms a frame by the second in Hydra, the Mines'
+Main Quarry and the Phazon Processing Center: the excess is in the eased warp's draws of its models
+(drawWarped), not in their surfaces' draws, and not in the HUD frames' own warped models. Not the
+skinning ring (32 MB on the PC builds: EnsureAllocation never spins), the draw sync token (an atomic
+load), the FIFO buffer's growth (it never shrinks), the main thread's core (its own), nor anything
+the per-second lines count (light loads, the audio lock, particle steps, ticks a frame).
+
+Two more findings:
+- The Port actions' device read ("input: the Port actions' devices") was 0.77 ms a frame in every
+  room: the frame's first read of the pad, Aurora's snapshot of it (pad.cpp, once a pump), some 18
+  SDL_GetGamepadButton and SDL_GetGamepadAxis calls at about 40 us each. Each of those looks the
+  gamepad and its joystick up three times in SDL's table of live objects, behind SDL's generic
+  read-write lock (the Vita has no native one: three mutex pairs a look-up).
+- The zone profiler's sampling was biased for sites called a few to a few dozen times a frame. After
+  a window's first 64 calls it took one in 16, weighted 16: a call count a frame sharing a factor
+  with 16 sampled the same call of each frame (drawWarped's first of 8, a cheap one), and a window
+  ending a call or two past a sample still counted it 16 times (the GUI frames, 3 a frame). The
+  sparse zones' one in 32 sampled half the calls only of a site called an even number of times a
+  frame (the 38 model widgets), and for an odd number each call on frames of one parity only. The
+  [think] scopes' one in 8 sampled the same entity of a class with 8 a tick (Hydra's space pirates).
+  Simulated on test 88's patterns: drawWarped -57 to -67%, the model draws +71%, the surfaces -25%,
+  a class of 8 with one dear +312% (or -45%).
+
+The user: "Yes, the pad". This test:
+- **SDL's parameter checks at their fast level** (vita_platform.cpp: SDL_INVALID_PARAM_CHECKS=1, SDL
+  3.4's hint; Aurora's window.cpp logs the level SDL took): NULL checks only, no look-up. A live
+  object answers the same either way; only a closed one passed in would no longer be refused, and
+  none is kept past its close (Aurora's pads are fetched from its live list at each use and erased as
+  they are closed, its sensors nulled as closed, the port's phone gyro sensors never closed; no cast
+  between SDL object kinds anywhere).
+- **The helmet's warp in parts** (CGuiFrame.cpp, drawWarped, every call timed: PORT_ZONE_EXACT):
+  "GUI warp: the ring's scratch (PortScratch)", "... the positions (each vertex warped)", "... the
+  normals (their byte order)", "... the model's draw", "... the draw sync (PortScratchDrawn)"; the
+  warp's own zone timed at every call too. And once a model, a line: "port: the HUD's eased warp: a
+  model of N vertices, M normals (shorts or floats)".
+- **The profiler's sampling**: a zone's first 64 calls a window exact, then one in 17, the stride
+  carried on from window to window, the samples' time scaled to the calls after the exact ones (as
+  the [think] scopes since test 87); the sparse zones one in 31, counted up to; the [think] scopes one
+  in 7 and one in 31. Checked on the host with the profiler's own code (~/scratch/profiler89): exact,
+  sparse, 3 a frame and 8 a frame all within 0.25% of the time spent.
+
+What to look for in test 89:
+- "SDL parameter checks: 1" near the log's start; "input: the Port actions' devices" from 0.77 to some
+  0.15 ms a frame (the pump's and the pad poll's SDL calls lower too); FPS up a little everywhere
+  (some 0.6 ms a frame).
+- The warp's parts in Hydra, Main Quarry and the Phazon Processing Center against the Shorelines, in
+  the sections' [szone] lists and the per-second [zones] rows: which part carries the spikes; the
+  warped models' vertex counts in the "eased warp" lines.
+- The numbers of zones called a few to a few hundred times a frame (the GUI frames, drawWarped, the
+  model widgets, the surfaces) and of the [sthink] classes move with the sampling's fix, not with the
+  game: compare those within test 89, not against test 88.

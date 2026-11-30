@@ -24,8 +24,9 @@ namespace PortThinkProfile {
 enum Pass : uint8_t { kPreThink, kThink, kMove, kTouch, kPassCount };
 
 // Times what its scope runs under the entity class `type`: a class's first calls in a report window,
-// then one in eight, the rest estimated from those; a class whose calls averaged under 2 us the window
-// before (the scripts' thousands), its first four, then one in 32 (0.46.0 test 87). Game thread only.
+// then one in seven, the rest estimated from those; a class whose calls averaged under 2 us the window
+// before (the scripts' thousands), its first four, then one in 31 (0.46.0 test 87; the strides primes
+// since test 89). Game thread only.
 class Scope {
 public:
   Scope(const std::type_info& type, Pass pass) noexcept;
@@ -77,8 +78,11 @@ void Report(uint32_t frames, void (*write)(const char* line));
   ::PortGxSource::Scope VITA_ZONE_CAT(portGxScope_, __LINE__) { VITA_ZONE_CAT(portGxSource_, __LINE__) }
 #define PORT_ZONE_TIMED(name) VITA_ZONE(name)
 // 0.46.0 test 79: as PORT_ZONE_TIMED for code run thousands of times a frame on the game thread
-// (each surface's draw): one call in 32 is timed, weighted (vita_profile::SparseZone).
+// (each surface's draw): one call in 31 is timed, weighted (vita_profile::SparseZone).
 #define PORT_ZONE_SPARSE(name) VITA_ZONE_SPARSE(name)
+// 0.46.0 test 89: as PORT_ZONE_TIMED with every call timed, for a few calls a frame whose rare dear
+// ones a sample would miss (vita_profile::ExactZone).
+#define PORT_ZONE_EXACT(name) VITA_ZONE_EXACT(name)
 #define PORT_THINK_SCOPE(entity, pass)                                                                                 \
   ::PortThinkProfile::Scope VITA_ZONE_CAT(portThink_, __LINE__) { typeid(entity), ::PortThinkProfile::pass }
 #define PORT_PROFILE_SET_MAIN_THREAD() ::vita_profile::SetMainThread()
@@ -104,6 +108,7 @@ void Report(uint32_t frames, void (*write)(const char* line));
 #define PORT_ZONE(name)
 #define PORT_ZONE_TIMED(name)
 #define PORT_ZONE_SPARSE(name)
+#define PORT_ZONE_EXACT(name)
 #define PORT_THINK_SCOPE(entity, pass)
 #define PORT_PROFILE_SET_MAIN_THREAD()
 #define PORT_PROFILE_REPORT(frames, write)

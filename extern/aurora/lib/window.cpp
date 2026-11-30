@@ -469,6 +469,13 @@ bool initialize() {
   TRY(SDL_InitSubSystem(SDL_INIT_EVENTS | SDL_INIT_VIDEO), "Error initializing SDL: {}", SDL_GetError());
   time::internal::set_pause_reason(time::internal::PauseReason::Surface,
                                    !g_surfaceReady.load(std::memory_order_acquire));
+#if defined(__vita__)
+  {
+    // 0.46.0 test 89: the parameter-check level SDL took (the Vita platform sets it to 1, fast).
+    const char* checks = SDL_GetHint(SDL_HINT_INVALID_PARAM_CHECKS);
+    Log.info("SDL parameter checks: {}", checks != nullptr ? checks : "2 (full, the default)");
+  }
+#endif
 
 #if !defined(_WIN32) && !defined(__APPLE__)
   TRY(SDL_SetHint(SDL_HINT_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR, "0"), "Error setting {}: {}",
