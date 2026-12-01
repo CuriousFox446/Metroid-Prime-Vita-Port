@@ -74,12 +74,7 @@ void CGroundMovement::MoveGroundCollider(CStateManager& mgr, CPhysicsActor& acto
   if (actor.GetCollisionPrimitive()->GetPrimType() != 'OBTG') {
     {
       PORT_ZONE_TIMED("ground move: the room's triangles near (BuildAreaCollisionCache)");
-#ifdef TARGET_PC
-      // 0.46.0 test 97: once, over the step up and down too (the step down's check rebuilt it).
-      CGameCollision::PortBuildGroundMoverCache(mgr, actor, cache);
-#else
       CGameCollision::BuildAreaCollisionCache(mgr, cache);
-#endif
     }
     if (deltaMag >
         0.5f * CGameCollision::GetMinExtentForCollisionPrimitive(*actor.GetCollisionPrimitive())) {
@@ -217,9 +212,14 @@ bool CGroundMovement::MoveGroundColliderZ(CAreaCollisionCache& cache, CStateMana
   actor.MoveCollisionPrimitive(CVector3f(0.f, 0.f, amount));
   idOut = kInvalidUniqueId;
   CAABox bounds = CAABox::MakeMaxInvertedBox();
-  bool collided = CGameCollision::DetectCollision_Cached(mgr, cache, *actor.GetCollisionPrimitive(),
-                                                         actor.GetPrimitiveTransform(), filter,
-                                                         nearList, idOut, list);
+  bool collided;
+  {
+    // 0.46.0 test 98: the step's box moved by `amount` checked (the room's triangles, the actors near).
+    PORT_ZONE_TIMED("step down: the moved box's collisions (DetectCollision_Cached)");
+    collided = CGameCollision::DetectCollision_Cached(mgr, cache, *actor.GetCollisionPrimitive(),
+                                                      actor.GetPrimitiveTransform(), filter, nearList,
+                                                      idOut, list);
+  }
   if (collided) {
     for (int i = 0; i < list.GetCount(); ++i) {
       bounds.AccumulateBounds(list[i].GetPoint());

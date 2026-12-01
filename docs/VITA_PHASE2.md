@@ -6734,3 +6734,38 @@ What to look for in test 97 (at 222 MHz, against tests 95 and 96):
 - "ground move: the step down (MoveGroundColliderZ)" well down (Hydra 4.2 ms a frame in test 95),
   "the room's triangles near" a little up (a larger walk, but quicker leaves), "Move CSpacePirate" and
   "SM: MovePlatforms + MoveDoors" down; Hydra's and the Mines' FPS up.
+
+## 0.46.0 test 98: the larger triangle caches taken out, the floor checks timed, the material looked at first
+
+Test 97's probe ran at 222 MHz in its sections (its startup clock line read the usual clock: the
+underclock came after the start). Its self-check compared 1923 collision queries with the game's own
+caches, and none differed; but the game never rebuilt a ground mover's cache ([collision] "built in
+all" 0 in every section): CPhysicsActor::GetMotionVolume already grows the motion volume by the step up
+and 1 above, the step down and 1.5 below, and 0.5 aside, so the step down's box never left it. The
+larger caches saved nothing and made each check walk more leaves (Hydra's step down 4.42 ms a frame
+where it was 4.18, "Move CSpacePirate" 9.8 as before). The leaf bounds read where they are did help:
+the caches built 12 to 25% sooner (Hydra 1.61 ms a frame where 1.82, Ice Ruins West 0.73 where 0.98,
+Frigate Crash Site 1.59 where 2.04). Test 96's part held too: the drain at the Think window's end lower
+(Main Quarry 2.47 ms a frame where 3.33, Phazon Processing Center 1.53 where 1.87), the game thread
+running fewer of the side workers' steps (Phazon Processing Center 21 a second where 63). Against test
+95: Main Plaza 9.2 FPS where 8.9, Phazon Processing Center 9.6 where 9.3, Landing Site 13.6 where 13.2;
+Hydra and the Shorelines as they were. Lava Lake was another scene (a cutscene: 45 ticks a second).
+
+The user: "Yes, the floor checks". This test:
+- **The larger caches taken out** (test 96's collision files back); the leaf bounds read where they are
+  stay.
+- **The room's part and the actors' part of each check timed apart** ("collision: the room's triangles
+  (DetectStaticCollision_Cached)", "collision: the actors near (DetectDynamicCollision)", and their yes
+  or no forms), each actor near timed by its shape ("an actor near tested, a mesh (an OBB tree group)"
+  or "not a mesh"), and the step down's first check ("step down: the moved box's collisions").
+- **The [collision] line**: the room triangles the cached checks looked at a frame, those the filter
+  passed, those that met the query's shape, those clipped (collisions); the actors near tested, meshes
+  and others.
+- **The triangle's material looked at first** in the cached box and sphere checks (the moving ones did
+  so already): GetMasterListTriangle's flags are that material, so the triangle is built only for one
+  the filter passes. The same triangles pass, in the same order.
+
+What to look for in test 98 (at 222 MHz): Hydra's and the Mines' ground moves split into the room's
+triangles and the actors near, meshes against the rest; how many triangles a frame, and how many the
+filter turns away (what the material-first cut saves); the step down back to test 95's (Hydra 4.2 ms a
+frame) or under.

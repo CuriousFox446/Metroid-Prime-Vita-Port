@@ -116,13 +116,9 @@ public:
                                      const TEntityList*);
   // Scales the whole velocity down when its rise exceeds the player's maximum (0xf94480).
   static void PortCapRise(CStateManager& mgr, CPlayer& player);
-  // 0.46.0 test 97: a ground mover's triangle cache built once over its step up and down, the game's
-  // bounds (the motion volume, the cache's own when called) kept beside it
-  // (CAreaCollisionCache::PortBeginSuperset); and the counts for the log's [collision] line.
-  static void PortBuildGroundMoverCache(const CStateManager& mgr, const CPhysicsActor& actor,
-                                        CAreaCollisionCache& cache);
-  static void PortTakeSupersetStats(uint& supersets, uint& tooBig, uint& held, uint& left, uint& rebuilds,
-                                    uint& compared, uint& differed);
+  // 0.46.0 test 98: the actors near tested by the dynamic checks since the last call, meshes (OBB
+  // tree groups) and the rest (the log's [collision] line).
+  static void PortTakeActorTestStats(uint& meshes, uint& others);
 #endif
 
   static void MakeCollisionCallbacks(CStateManager&, CPhysicsActor&, const TUniqueId&,

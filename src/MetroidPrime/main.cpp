@@ -81,6 +81,7 @@ extern bool PortSmokeFrame(unsigned frame);
 #include "MetroidPrime/CExplosion.hpp"
 #include "MetroidPrime/CParticleDatabase.hpp"
 #include "MetroidPrime/CGameCollision.hpp"
+#include "WorldFormat/CMetroidAreaCollider.hpp"
 #include "MetroidPrime/ScriptObjects/CScriptEffect.hpp"
 #include "Weapons/CProjectileWeapon.hpp"
 #include <musyx/port_voices.h>
@@ -1447,16 +1448,16 @@ int CMain::RsMain(int argc, const char* const* argv) {
                              blastWaitUs / 1000.0 / frames);
             }
             {
-              // 0.46.0 test 97: the ground movers' triangle caches built once over their step up and
-              // down, the game's rebuilds they held, and the probe's self-check of them.
-              uint supersets, tooBig, held, left, rebuilds, compared, differed;
-              CGameCollision::PortTakeSupersetStats(supersets, tooBig, held, left, rebuilds, compared, differed);
-              PortLog::Write("[collision] per frame: %.1f ground movers' triangle caches built over their step "
-                             "up and down (%.1f too big: built as the game's); of the game's rebuilds, %.1f held "
-                             "by those caches, %.1f built from them, %.1f built in all; self-check: %u queries "
-                             "compared with the game's caches, %u differed\n",
-                             supersets / frames, tooBig / frames, held / frames, left / frames, rebuilds / frames,
-                             compared, differed);
+              // 0.46.0 test 98: what the collision checks looked at: the room's triangles in the
+              // cached checks, and the actors near tested by the dynamic ones.
+              uint seen, passed, met, clipped, meshes, others;
+              CMetroidAreaCollider::PortTakeTriangleStats(seen, passed, met, clipped);
+              CGameCollision::PortTakeActorTestStats(meshes, others);
+              PortLog::Write("[collision] per frame: the cached checks looked at %.1f room triangles (%.1f passed "
+                             "the filter, %.1f met the query's shape, %.1f clipped: collisions); the dynamic "
+                             "checks tested %.1f actors near that are meshes (OBB tree groups), %.1f others\n",
+                             seen / frames, passed / frames, met / frames, clipped / frames, meshes / frames,
+                             others / frames);
             }
             {
               // 0.42.0 test 22: MusyX's lock, which the mixer held through its whole mix and every

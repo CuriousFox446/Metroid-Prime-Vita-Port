@@ -34,10 +34,18 @@
 #ifdef TARGET_PC
 #include "port_debug.h"
 #include "port_motion_watch.h"
-#include "port_probe.h"
 #include "port_profile.h"
 #include "port_remastered_ground_policy.h"
-#include <string.h>
+
+// 0.46.0 test 98: the actors near the dynamic checks tested, meshes (OBB tree groups) and the rest.
+static uint sPortActorMeshTests = 0;
+static uint sPortActorOtherTests = 0;
+
+void CGameCollision::PortTakeActorTestStats(uint& meshes, uint& others) {
+  meshes = sPortActorMeshTests;
+  others = sPortActorOtherTests;
+  sPortActorMeshTests = sPortActorOtherTests = 0;
+}
 #endif
 
 static int gDebugPrintCount;
@@ -99,179 +107,6 @@ void CGameCollision::BuildAreaCollisionCache(const CStateManager& mgr, CAreaColl
   IsUser(0);
 }
 
-#ifdef TARGET_PC
-#if defined(_MSC_VER)
-#define PORT_SC_NOINLINE __declspec(noinline)
-#else
-#define PORT_SC_NOINLINE __attribute__((noinline))
-#endif
-
-namespace {
-// 0.46.0 test 97: the ground movers' supersets (CGameCollision::PortBuildGroundMoverCache) and the
-// game's rebuilds they held, for the log's [collision] line; and the probe's self-check of them.
-uint sPortSupersets = 0;
-uint sPortSupersetsTooBig = 0;
-uint sPortRebuildsHeld = 0;
-uint sPortRebuildsLeft = 0;
-uint sPortRebuildsAll = 0;
-uint sPortChecksCompared = 0;
-uint sPortChecksDiffered = 0;
-uint sPortSelfCheckTick = 0;
-bool sPortInSelfCheck = false;
-
-// One query in 64 on a superset cache, on a probe run (and none inside one being checked).
-bool PortSelfCheckDue(const CAreaCollisionCache& cache) {
-  return cache.PortIsSuperset() && !sPortInSelfCheck && PortProbe::Active() &&
-         (++sPortSelfCheckTick & 63) == 0;
-}
-
-void PortCountSelfCheck(bool same) {
-  ++sPortChecksCompared;
-  if (!same) {
-    ++sPortChecksDiffered;
-  }
-}
-
-bool PortSameLists(const CCollisionInfoList& a, const CCollisionInfoList& b) {
-  if (a.GetCount() != b.GetCount()) {
-    return false;
-  }
-  for (int i = 0; i < a.GetCount(); ++i) {
-    if (!a.GetList()[i].PortSameAs(b.GetList()[i])) {
-      return false;
-    }
-  }
-  return true;
-}
-
-// The _Cached checks' rebuild of a cache whose bounds do not hold the query's box, as the game's code
-// does it, by the bounds the game keeps (CAreaCollisionCache::PortKeptBounds: the cache's own but for
-// a superset). A superset holding every leaf that rebuild would find skips it, the kept bounds grown
-// as the game's would; one that does not is rebuilt as the game's, and is the game's from then on.
-void PortEnsureCacheHolds(const CStateManager& mgr, CAreaCollisionCache& cache, const CAABox& box) {
-  const CAABox& kept = cache.PortKeptBounds();
-  if (box.Inside(kept)) {
-    return;
-  }
-  CAABox newAABB(box.GetMinPoint() - CVector3f(0.2f, 0.2f, 0.2f),
-                 box.GetMaxPoint() + CVector3f(0.2f, 0.2f, 0.2f));
-  newAABB.AccumulateBounds(kept.GetMinPoint());
-  newAABB.AccumulateBounds(kept.GetMaxPoint());
-  if (cache.PortIsSuperset()) {
-    if (newAABB.Inside(cache.GetCacheBounds())) {
-      cache.PortSetKeptBounds(newAABB);
-      ++sPortRebuildsHeld;
-      return;
-    }
-    ++sPortRebuildsLeft;
-  }
-  ++sPortRebuildsAll;
-  PORT_ZONE_TIMED("collision: the room's triangles near, rebuilt (a query out of the cache's bounds)");
-  cache.SetCacheBounds(newAABB);
-  CGameCollision::BuildAreaCollisionCache(mgr, cache);
-  IsUser(0);
-}
-
-// The probe's self-checks: the query on the superset (its result the one kept) and on the game's own
-// cache (built by the kept bounds, which then hold the query), from the same inputs, compared.
-PORT_SC_NOINLINE bool PortSelfCheckedStatic(const CStateManager& mgr, CAreaCollisionCache& cache,
-                                            const CCollisionPrimitive& prim, const CTransform4f& xf,
-                                            const CMaterialFilter& filter, CCollisionInfoList& infoList) {
-  CCollisionInfoList exactList = infoList;
-  sPortInSelfCheck = true;
-  const bool ret = CGameCollision::DetectStaticCollision_Cached(mgr, cache, prim, xf, filter, infoList);
-  if (cache.PortIsSuperset()) {
-    CAreaCollisionCache exact(cache.PortKeptBounds());
-    CGameCollision::BuildAreaCollisionCache(mgr, exact);
-    const bool exactRet =
-        CGameCollision::DetectStaticCollision_Cached(mgr, exact, prim, xf, filter, exactList);
-    PortCountSelfCheck(ret == exactRet && PortSameLists(infoList, exactList));
-  }
-  sPortInSelfCheck = false;
-  return ret;
-}
-
-PORT_SC_NOINLINE bool PortSelfCheckedStaticBoolean(const CStateManager& mgr, CAreaCollisionCache& cache,
-                                                   const CCollisionPrimitive& prim, const CTransform4f& xf,
-                                                   const CMaterialFilter& filter) {
-  sPortInSelfCheck = true;
-  const bool ret = CGameCollision::DetectStaticCollisionBoolean_Cached(mgr, cache, prim, xf, filter);
-  if (cache.PortIsSuperset()) {
-    CAreaCollisionCache exact(cache.PortKeptBounds());
-    CGameCollision::BuildAreaCollisionCache(mgr, exact);
-    PortCountSelfCheck(ret == CGameCollision::DetectStaticCollisionBoolean_Cached(mgr, exact, prim, xf, filter));
-  }
-  sPortInSelfCheck = false;
-  return ret;
-}
-
-PORT_SC_NOINLINE bool PortSelfCheckedStaticMoving(const CStateManager& mgr, CAreaCollisionCache& cache,
-                                                  const CCollisionPrimitive& prim, const CTransform4f& xf,
-                                                  const CMaterialFilter& filter, const CVector3f& dir,
-                                                  CCollisionInfo& infoOut, double& dOut) {
-  CCollisionInfo exactInfo = infoOut;
-  double exactD = dOut;
-  sPortInSelfCheck = true;
-  const bool ret =
-      CGameCollision::DetectStaticCollision_Cached_Moving(mgr, cache, prim, xf, filter, dir, infoOut, dOut);
-  if (cache.PortIsSuperset()) {
-    CAreaCollisionCache exact(cache.PortKeptBounds());
-    CGameCollision::BuildAreaCollisionCache(mgr, exact);
-    const bool exactRet = CGameCollision::DetectStaticCollision_Cached_Moving(mgr, exact, prim, xf, filter, dir,
-                                                                              exactInfo, exactD);
-    PortCountSelfCheck(ret == exactRet && infoOut.PortSameAs(exactInfo) &&
-                       memcmp(&dOut, &exactD, sizeof(double)) == 0);
-  }
-  sPortInSelfCheck = false;
-  return ret;
-}
-} // namespace
-
-// A ground mover's cache (CGroundMovement::MoveGroundCollider), built once over the motion volume
-// grown by the step up and the step down and by a little more than the 0.2 the rebuilds add, where
-// the game builds it over the motion volume and its step down's check rebuilds it (its box below the
-// motion volume: Hydra's space pirates, some 70 us a rebuild at 222 MHz). The motion volume is kept
-// as the game's bounds; a superset that overflowed is built again as the game's. Not the player's
-// (its failsafe sets the cache's bounds itself).
-void CGameCollision::PortBuildGroundMoverCache(const CStateManager& mgr, const CPhysicsActor& actor,
-                                               CAreaCollisionCache& cache) {
-  if (actor.GetMaterialList().HasMaterial(kMT_Player)) {
-    BuildAreaCollisionCache(mgr, cache);
-    return;
-  }
-  const CAABox motionVolume = cache.GetCacheBounds();
-  const float up = actor.GetStepUpHeight();
-  const float down = actor.GetStepDownHeight();
-  const float margin = 0.25f;
-  const CAABox superset(
-      motionVolume.GetMinPoint() - CVector3f(margin, margin, margin + (down > 0.f ? down : 0.f)),
-      motionVolume.GetMaxPoint() + CVector3f(margin, margin, margin + (up > 0.f ? up : 0.f)));
-  cache.SetCacheBounds(superset);
-  BuildAreaCollisionCache(mgr, cache);
-  if (cache.HasCacheOverflowed()) {
-    ++sPortSupersetsTooBig;
-    cache.SetCacheBounds(motionVolume);
-    BuildAreaCollisionCache(mgr, cache);
-    return;
-  }
-  cache.PortBeginSuperset(motionVolume);
-  ++sPortSupersets;
-}
-
-void CGameCollision::PortTakeSupersetStats(uint& supersets, uint& tooBig, uint& held, uint& left,
-                                           uint& rebuilds, uint& compared, uint& differed) {
-  supersets = sPortSupersets;
-  tooBig = sPortSupersetsTooBig;
-  held = sPortRebuildsHeld;
-  left = sPortRebuildsLeft;
-  rebuilds = sPortRebuildsAll;
-  compared = sPortChecksCompared;
-  differed = sPortChecksDiffered;
-  sPortSupersets = sPortSupersetsTooBig = sPortRebuildsHeld = sPortRebuildsLeft = sPortRebuildsAll = 0;
-  sPortChecksCompared = sPortChecksDiffered = 0;
-}
-#endif
-
 bool CGameCollision::DetectCollisionBoolean(const CStateManager& mgr,
                                             const CCollisionPrimitive& prim, const CTransform4f& xf,
                                             const CMaterialFilter& filter,
@@ -291,6 +126,27 @@ bool CGameCollision::DetectCollisionBoolean(const CStateManager& mgr,
 bool CGameCollision::DetectCollisionBoolean_Cached(
     const CStateManager& mgr, CAreaCollisionCache& cache, const CCollisionPrimitive& prim,
     const CTransform4f& xf, const CMaterialFilter& filter, const TEntityList& nearList) {
+#ifdef TARGET_PC
+  // 0.46.0 test 98: the room's part and the actors' timed apart (the same calls, in the same order).
+  bool hitStatic;
+  {
+    PORT_ZONE_TIMED("collision: the room's triangles, yes or no (DetectStaticCollisionBoolean_Cached)");
+    hitStatic = !filter.GetExcludeList().HasMaterial(kMT_NoStaticCollision) &&
+                DetectStaticCollisionBoolean_Cached(mgr, cache, prim, xf, filter);
+  }
+  if (hitStatic) {
+    return true;
+  }
+
+  bool hitDynamic;
+  {
+    PORT_ZONE_TIMED("collision: the actors near, yes or no (DetectDynamicCollisionBoolean)");
+    hitDynamic = DetectDynamicCollisionBoolean(prim, xf, nearList, mgr);
+  }
+  if (hitDynamic) {
+    return true;
+  }
+#else
   if (!filter.GetExcludeList().HasMaterial(kMT_NoStaticCollision) &&
       DetectStaticCollisionBoolean_Cached(mgr, cache, prim, xf, filter)) {
     return true;
@@ -299,6 +155,7 @@ bool CGameCollision::DetectCollisionBoolean_Cached(
   if (DetectDynamicCollisionBoolean(prim, xf, nearList, mgr)) {
     return true;
   }
+#endif
 
   return false;
 }
@@ -330,6 +187,29 @@ bool CGameCollision::DetectCollision_Cached(const CStateManager& mgr, CAreaColli
                                             CCollisionInfoList& infoList) {
   bool ret = false;
   idOut = kInvalidUniqueId;
+#ifdef TARGET_PC
+  // 0.46.0 test 98: the room's part and the actors' timed apart (the same calls, in the same order).
+  bool hitStatic;
+  {
+    PORT_ZONE_TIMED("collision: the room's triangles (DetectStaticCollision_Cached)");
+    hitStatic = !filter.GetExcludeList().HasMaterial(kMT_NoStaticCollision) &&
+                DetectStaticCollision_Cached(mgr, cache, prim, xf, filter, infoList);
+  }
+  if (hitStatic) {
+    ret = true;
+  }
+
+  TUniqueId id = kInvalidUniqueId;
+  bool hitDynamic;
+  {
+    PORT_ZONE_TIMED("collision: the actors near (DetectDynamicCollision)");
+    hitDynamic = DetectDynamicCollision(prim, xf, nearList, id, infoList, mgr);
+  }
+  if (hitDynamic) {
+    ret = true;
+    idOut = id;
+  }
+#else
   if (!filter.GetExcludeList().HasMaterial(kMT_NoStaticCollision) &&
       DetectStaticCollision_Cached(mgr, cache, prim, xf, filter, infoList)) {
     ret = true;
@@ -340,6 +220,7 @@ bool CGameCollision::DetectCollision_Cached(const CStateManager& mgr, CAreaColli
     ret = true;
     idOut = id;
   }
+#endif
 
   return ret;
 }
@@ -395,18 +276,10 @@ bool CGameCollision::DetectStaticCollisionBoolean_Cached(const CStateManager& mg
   if (prim.GetPrimType() == 'OBTG') {
     return false;
   }
-#ifdef TARGET_PC
-  if (PortSelfCheckDue(cache)) {
-    return PortSelfCheckedStaticBoolean(mgr, cache, prim, xf, filter);
-  }
-#endif
 
   bool ret = false;
   CAABox aabb = prim.CalculateAABox(xf);
   CAABox aabb2 = aabb;
-#ifdef TARGET_PC
-  PortEnsureCacheHolds(mgr, cache, aabb2);
-#else
   if (!aabb2.Inside(cache.GetCacheBounds())) {
     CAABox newAABB(aabb2.GetMinPoint() - CVector3f(0.2f, 0.2f, 0.2f),
                    aabb2.GetMaxPoint() + CVector3f(0.2f, 0.2f, 0.2f));
@@ -416,7 +289,6 @@ bool CGameCollision::DetectStaticCollisionBoolean_Cached(const CStateManager& mg
     BuildAreaCollisionCache(mgr, cache);
     IsUser(0);
   }
-#endif
 
   if (cache.HasCacheOverflowed()) {
     return DetectStaticCollisionBoolean(mgr, prim, xf, filter);
@@ -506,18 +378,10 @@ bool CGameCollision::DetectStaticCollision_Cached(
   if (prim.GetPrimType() == 'OBTG') {
     return false;
   }
-#ifdef TARGET_PC
-  if (PortSelfCheckDue(cache)) {
-    return PortSelfCheckedStatic(mgr, cache, prim, xf, filter, infoList);
-  }
-#endif
 
   bool ret = false;
   CAABox aabb = prim.CalculateAABox(xf);
   CAABox aabb2 = aabb;
-#ifdef TARGET_PC
-  PortEnsureCacheHolds(mgr, cache, aabb2);
-#else
   if (!aabb2.Inside(cache.GetCacheBounds())) {
     CAABox newAABB(aabb2.GetMinPoint() - CVector3f(0.2f, 0.2f, 0.2f),
                    aabb2.GetMaxPoint() + CVector3f(0.2f, 0.2f, 0.2f));
@@ -527,7 +391,6 @@ bool CGameCollision::DetectStaticCollision_Cached(
     BuildAreaCollisionCache(mgr, cache);
     IsUser(0);
   }
-#endif
 
   if (cache.HasCacheOverflowed()) {
     return DetectStaticCollision(mgr, prim, xf, filter, infoList);
@@ -574,11 +437,6 @@ bool CGameCollision::DetectStaticCollision_Cached_Moving(
   if (prim.GetPrimType() == 'OBTG') {
     return false;
   }
-#ifdef TARGET_PC
-  if (PortSelfCheckDue(cache)) {
-    return PortSelfCheckedStaticMoving(mgr, cache, prim, xf, filter, dir, infoOut, dOut);
-  }
-#endif
 
   CVector3f dirScale = dir * dOut;
   CAABox aabb = prim.CalculateAABox(xf);
@@ -586,9 +444,6 @@ bool CGameCollision::DetectStaticCollision_Cached_Moving(
   offsetAABB.AccumulateBounds(aabb.GetMinPoint() + dirScale);
   offsetAABB.AccumulateBounds(aabb.GetMaxPoint() + dirScale);
 
-#ifdef TARGET_PC
-  PortEnsureCacheHolds(mgr, cache, offsetAABB);
-#else
   if (!offsetAABB.Inside(cache.GetCacheBounds())) {
     CAABox newAABB(offsetAABB.GetMinPoint() - CVector3f(0.2f, 0.2f, 0.2f),
                    offsetAABB.GetMaxPoint() + CVector3f(0.2f, 0.2f, 0.2f));
@@ -598,7 +453,6 @@ bool CGameCollision::DetectStaticCollision_Cached_Moving(
     BuildAreaCollisionCache(mgr, cache);
     IsUser(0);
   }
-#endif
 
   if (prim.GetPrimType() == 'AABX') {
     for (int i = 0; i < int(cache.GetNumCaches()); ++i) {
@@ -639,12 +493,37 @@ bool CGameCollision::DetectDynamicCollision(const CCollisionPrimitive& prim, con
                                             const CStateManager& mgr) {
   for (const TUniqueId* id = nearList.begin(); id != nearList.end(); ++id) {
     if (const CPhysicsActor* actor = TCastToConstPtr< CPhysicsActor >(mgr.GetObjectById(*id))) {
+#ifdef TARGET_PC
+      // 0.46.0 test 98: each actor's test timed apart for meshes (OBB tree groups) and the rest.
+      bool hit;
+      if (actor->GetCollisionPrimitive()->GetPrimType() == 'OBTG') {
+        ++sPortActorMeshTests;
+        PORT_ZONE_TIMED("collision: an actor near tested, a mesh (an OBB tree group)");
+        hit = CCollisionPrimitive::Collide(
+              CInternalCollisionStructure::CPrimDesc(prim, CMaterialFilter::skPassEverything, xf),
+              CInternalCollisionStructure::CPrimDesc(*actor->GetCollisionPrimitive(),
+                                                     CMaterialFilter::skPassEverything,
+                                                     actor->GetPrimitiveTransform()),
+              infoList);
+      } else {
+        ++sPortActorOtherTests;
+        PORT_ZONE_TIMED("collision: an actor near tested, not a mesh");
+        hit = CCollisionPrimitive::Collide(
+              CInternalCollisionStructure::CPrimDesc(prim, CMaterialFilter::skPassEverything, xf),
+              CInternalCollisionStructure::CPrimDesc(*actor->GetCollisionPrimitive(),
+                                                     CMaterialFilter::skPassEverything,
+                                                     actor->GetPrimitiveTransform()),
+              infoList);
+      }
+      if (hit) {
+#else
       if (CCollisionPrimitive::Collide(
               CInternalCollisionStructure::CPrimDesc(prim, CMaterialFilter::skPassEverything, xf),
               CInternalCollisionStructure::CPrimDesc(*actor->GetCollisionPrimitive(),
                                                      CMaterialFilter::skPassEverything,
                                                      actor->GetPrimitiveTransform()),
               infoList)) {
+#endif
         idOut = actor->GetUniqueId();
         return true;
       }
@@ -661,11 +540,34 @@ bool CGameCollision::DetectDynamicCollisionBoolean(const CCollisionPrimitive& pr
                                                    const CStateManager& mgr) {
   for (const TUniqueId* id = nearList.begin(); id != nearList.end(); ++id) {
     if (const CPhysicsActor* actor = TCastToConstPtr< CPhysicsActor >(mgr.GetObjectById(*id))) {
+#ifdef TARGET_PC
+      // 0.46.0 test 98: each actor's test timed apart for meshes (OBB tree groups) and the rest.
+      bool hit;
+      if (actor->GetCollisionPrimitive()->GetPrimType() == 'OBTG') {
+        ++sPortActorMeshTests;
+        PORT_ZONE_TIMED("collision: an actor near tested, a mesh (an OBB tree group)");
+        hit = CCollisionPrimitive::CollideBoolean(
+              CInternalCollisionStructure::CPrimDesc(prim, CMaterialFilter::skPassEverything, xf),
+              CInternalCollisionStructure::CPrimDesc(*actor->GetCollisionPrimitive(),
+                                                     CMaterialFilter::skPassEverything,
+                                                     actor->GetPrimitiveTransform()));
+      } else {
+        ++sPortActorOtherTests;
+        PORT_ZONE_TIMED("collision: an actor near tested, not a mesh");
+        hit = CCollisionPrimitive::CollideBoolean(
+              CInternalCollisionStructure::CPrimDesc(prim, CMaterialFilter::skPassEverything, xf),
+              CInternalCollisionStructure::CPrimDesc(*actor->GetCollisionPrimitive(),
+                                                     CMaterialFilter::skPassEverything,
+                                                     actor->GetPrimitiveTransform()));
+      }
+      if (hit) {
+#else
       if (CCollisionPrimitive::CollideBoolean(
               CInternalCollisionStructure::CPrimDesc(prim, CMaterialFilter::skPassEverything, xf),
               CInternalCollisionStructure::CPrimDesc(*actor->GetCollisionPrimitive(),
                                                      CMaterialFilter::skPassEverything,
                                                      actor->GetPrimitiveTransform()))) {
+#endif
         return true;
       }
     }

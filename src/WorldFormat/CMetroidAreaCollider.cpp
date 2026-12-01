@@ -68,6 +68,24 @@ bool CMetroidAreaCollider::ConvexPolyCollision(const CPlane* planes, const CVect
   return true;
 }
 
+#ifdef TARGET_PC
+// 0.46.0 test 98: the cached triangle checks' counts for the log's [collision] line: the triangles
+// looked at (once a check, where the check skips repeats), those the filter passed, those whose shape
+// met the query's, and those clipped (a collision recorded).
+static uint sPortTrianglesSeen = 0;
+static uint sPortTrianglesPassed = 0;
+static uint sPortTrianglesMet = 0;
+static uint sPortTrianglesClipped = 0;
+
+void CMetroidAreaCollider::PortTakeTriangleStats(uint& seen, uint& passed, uint& met, uint& clipped) {
+  seen = sPortTrianglesSeen;
+  passed = sPortTrianglesPassed;
+  met = sPortTrianglesMet;
+  clipped = sPortTrianglesClipped;
+  sPortTrianglesSeen = sPortTrianglesPassed = sPortTrianglesMet = sPortTrianglesClipped = 0;
+}
+#endif
+
 void CMetroidAreaCollider::ResetInternalCounters() {
   gCalledClip = 0;
   gRejectedByClip = 0;
@@ -172,13 +190,29 @@ bool CMetroidAreaCollider::AABoxCollisionCheck_Cached(const COctreeLeafCache& le
           ++gDupTrianglesProcessed;
         } else {
           sDupTriangleList[triIdx] = sDupPrimitiveCheckCount;
+#ifdef TARGET_PC
+          // 0.46.0 test 98: the triangle's material looked at first (GetMasterListTriangle's flags
+          // are it), the triangle built only for one the filter passes; counted for the log.
+          ++sPortTrianglesSeen;
+          CMaterialList material(owner.GetTriangleMaterial(triIdx));
+          if (filter.Passes(material)) {
+            ++sPortTrianglesPassed;
+            const CCollisionSurface& surf = owner.GetMasterListTriangle(triIdx);
+#else
           const CCollisionSurface& surf = owner.GetMasterListTriangle(triIdx);
           CMaterialList material(surf.GetSurfaceFlags());
           if (filter.Passes(material)) {
+#endif
             if (CollisionUtil::TriBoxOverlap(center, halfExtent, surf.GetVert(0), surf.GetVert(1),
                                              surf.GetVert(2)) == true) {
+#ifdef TARGET_PC
+              ++sPortTrianglesMet;
+#endif
               CAABox aabb2 = CAABox::MakeMaxInvertedBox();
               if (ConvexPolyCollision(planes, &surf.GetVert(0), aabb2)) {
+#ifdef TARGET_PC
+                ++sPortTrianglesClipped;
+#endif
                 CPlane plane = surf.GetPlane();
                 list.Add(
                     CCollisionInfo(aabb2, matList, material, plane.GetNormal(), -plane.GetNormal()),
@@ -402,12 +436,27 @@ bool CMetroidAreaCollider::AABoxCollisionCheckBoolean_Cached(const COctreeLeafCa
       int size = list.GetSize();
       for (int j = 0; j < size; ++j) {
         ++gTrianglesProcessed;
+#ifdef TARGET_PC
+        // 0.46.0 test 98: the material first, the triangle built only for one the filter passes.
+        const ushort triIdx = list.GetAt(j);
+        ++sPortTrianglesSeen;
+        if (filter.Passes(CMaterialList(owner.GetTriangleMaterial(triIdx)))) {
+          ++sPortTrianglesPassed;
+          const CCollisionSurface& surf = owner.GetMasterListTriangle(triIdx);
+          if (CollisionUtil::TriBoxOverlap(center, halfExtent, surf.GetVert(0), surf.GetVert(1),
+                                           surf.GetVert(2)) == true) {
+            ++sPortTrianglesMet;
+            return true;
+          }
+        }
+#else
         const CCollisionSurface& surf = owner.GetMasterListTriangle(list.GetAt(j));
         if (filter.Passes(CMaterialList(surf.GetSurfaceFlags()))) {
           if (CollisionUtil::TriBoxOverlap(center, halfExtent, surf.GetVert(0), surf.GetVert(1),
                                            surf.GetVert(2)) == true)
             return true;
         }
+#endif
       }
     }
   }
@@ -500,11 +549,23 @@ bool CMetroidAreaCollider::SphereCollisionCheck_Cached(const COctreeLeafCache& l
           ++gDupTrianglesProcessed;
         } else {
           sDupTriangleList[triIdx] = sDupPrimitiveCheckCount;
+#ifdef TARGET_PC
+          // 0.46.0 test 98: the material first, the triangle built only for one the filter passes.
+          ++sPortTrianglesSeen;
+          CMaterialList material(owner.GetTriangleMaterial(triIdx));
+          if (filter.Passes(material)) {
+            ++sPortTrianglesPassed;
+            const CCollisionSurface& surf = owner.GetMasterListTriangle(triIdx);
+#else
           const CCollisionSurface& surf = owner.GetMasterListTriangle(triIdx);
           CMaterialList material(surf.GetSurfaceFlags());
           if (filter.Passes(material)) {
+#endif
             if (CollisionUtil::TriSphereIntersection(sphere, surf.GetVert(0), surf.GetVert(1),
                                                      surf.GetVert(2), point, normal)) {
+#ifdef TARGET_PC
+              ++sPortTrianglesMet;
+#endif
               clist.Add(CCollisionInfo(point, matList, material, normal), false);
               ret = true;
             }
@@ -570,12 +631,27 @@ bool CMetroidAreaCollider::SphereCollisionCheckBoolean_Cached(const COctreeLeafC
       int size = list.GetSize();
       for (int j = 0; j < size; ++j) {
         ++gTrianglesProcessed;
+#ifdef TARGET_PC
+        // 0.46.0 test 98: the material first, the triangle built only for one the filter passes.
+        const ushort triIdx = list.GetAt(j);
+        ++sPortTrianglesSeen;
+        if (filter.Passes(CMaterialList(owner.GetTriangleMaterial(triIdx)))) {
+          ++sPortTrianglesPassed;
+          const CCollisionSurface& surf = owner.GetMasterListTriangle(triIdx);
+          if (CollisionUtil::TriSphereOverlap(sphere, surf.GetVert(0), surf.GetVert(1),
+                                              surf.GetVert(2)) == true) {
+            ++sPortTrianglesMet;
+            return true;
+          }
+        }
+#else
         const CCollisionSurface& surf = owner.GetMasterListTriangle(list.GetAt(j));
         if (filter.Passes(CMaterialList(surf.GetSurfaceFlags()))) {
           if (CollisionUtil::TriSphereOverlap(sphere, surf.GetVert(0), surf.GetVert(1),
                                               surf.GetVert(2)) == true)
             return true;
         }
+#endif
       }
     }
   }
@@ -1037,15 +1113,7 @@ void CMetroidAreaCollider::COctreeLeafCache::AddLeaf(const CAreaOctTree::Node& n
 }
 
 CAreaCollisionCache::CAreaCollisionCache(const CAABox& aabb)
-: x0_aabb(aabb)
-, x1b40_24_leafOverflow(false)
-, x1b40_25_cacheOverflow(false)
-#ifdef TARGET_PC
-, xPort_kept(aabb)
-, xPort_superset(false)
-#endif
-{
-}
+: x0_aabb(aabb), x1b40_24_leafOverflow(false), x1b40_25_cacheOverflow(false) {}
 
 void CAreaCollisionCache::AddOctreeLeafCache(
     const CMetroidAreaCollider::COctreeLeafCache& leafCache) {
@@ -1063,12 +1131,7 @@ void CAreaCollisionCache::AddOctreeLeafCache(
   }
 }
 
-void CAreaCollisionCache::SetCacheBounds(const CAABox& aabb) {
-  x0_aabb = aabb;
-#ifdef TARGET_PC
-  xPort_superset = false; // 0.46.0 test 97: bounds set outright are the game's own
-#endif
-}
+void CAreaCollisionCache::SetCacheBounds(const CAABox& aabb) { x0_aabb = aabb; }
 
 void CAreaCollisionCache::ClearCache() {
   x18_leafCaches.clear();

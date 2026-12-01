@@ -63,22 +63,6 @@ CVector3f CCollisionInfo::GetExtreme() const {
   return x0_point + xc_extentX + x18_extentY + x24_extentZ;
 }
 
-#ifdef TARGET_PC
-#include <string.h>
-
-bool CCollisionInfo::PortSameAs(const CCollisionInfo& other) const {
-  return memcmp(&x0_point, &other.x0_point, sizeof(CVector3f)) == 0 &&
-         memcmp(&xc_extentX, &other.xc_extentX, sizeof(CVector3f)) == 0 &&
-         memcmp(&x18_extentY, &other.x18_extentY, sizeof(CVector3f)) == 0 &&
-         memcmp(&x24_extentZ, &other.x24_extentZ, sizeof(CVector3f)) == 0 &&
-         x30_valid == other.x30_valid && x31_hasExtents == other.x31_hasExtents &&
-         x38_materialLeft.GetValue() == other.x38_materialLeft.GetValue() &&
-         x40_materialRight.GetValue() == other.x40_materialRight.GetValue() &&
-         memcmp(&x48_normalLeft, &other.x48_normalLeft, sizeof(CVector3f)) == 0 &&
-         memcmp(&x54_normalRight, &other.x54_normalRight, sizeof(CVector3f)) == 0;
-}
-#endif
-
 void CCollisionInfo::Swap() {
   x48_normalLeft = -x48_normalLeft;
   x54_normalRight = -x54_normalRight;

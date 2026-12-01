@@ -139,6 +139,10 @@ public:
   static bool ConvexPolyCollision(const CPlane* planes, const CVector3f* verts, CAABox& aabb);
   static void BuildOctreeLeafCache(const CAreaOctTree::Node& node, const CAABox& aabb,
                                    COctreeLeafCache& leafCache);
+#ifdef TARGET_PC
+  // 0.46.0 test 98: the cached triangle checks' counts since the last call (the log's [collision]).
+  static void PortTakeTriangleStats(uint& seen, uint& passed, uint& met, uint& clipped);
+#endif
   static bool AABoxCollisionCheckBoolean(const CAreaOctTree& octTree, const CAABox& aabb,
                                          const CMaterialFilter& filter);
   static bool SphereCollisionCheckBoolean(const CAreaOctTree& octTree, const CAABox& aabb,
@@ -250,21 +254,6 @@ public:
   void ClearCache();
   const CAABox& GetCacheBounds() const { return x0_aabb; }
   void SetCacheBounds(const CAABox& aabb);
-#ifdef TARGET_PC
-  // 0.46.0 test 97: a cache built over bounds larger than the game's code keeps (a superset), with the
-  // game's bounds kept beside it. CGameCollision rebuilds it as the game would, by the kept bounds,
-  // except where the superset's leaves already hold all that rebuild would find: the kept bounds then
-  // grow as the game's would, and nothing is built. Every check skips the leaves its query does not
-  // overlap, and the query lies inside the kept bounds, so a check finds the same triangles in the
-  // same order either way. A superset that overflowed is never used; SetCacheBounds ends one.
-  void PortBeginSuperset(const CAABox& kept) {
-    xPort_kept = kept;
-    xPort_superset = true;
-  }
-  bool PortIsSuperset() const { return xPort_superset; }
-  const CAABox& PortKeptBounds() const { return xPort_superset ? xPort_kept : x0_aabb; }
-  void PortSetKeptBounds(const CAABox& kept) { xPort_kept = kept; }
-#endif
   void AddOctreeLeafCache(const CMetroidAreaCollider::COctreeLeafCache& leafCache);
   uint GetNumCaches() const { return x18_leafCaches.size(); }
   const CMetroidAreaCollider::COctreeLeafCache& GetOctreeLeafCache(int idx) {
@@ -286,10 +275,6 @@ private:
   rstl::reserved_vector< CMetroidAreaCollider::COctreeLeafCache, 3 > x18_leafCaches;
   bool x1b40_24_leafOverflow : 1;
   bool x1b40_25_cacheOverflow : 1;
-#ifdef TARGET_PC
-  CAABox xPort_kept;
-  bool xPort_superset;
-#endif
 };
 CHECK_SIZEOF(CAreaCollisionCache, 0x1b44)
 
