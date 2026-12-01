@@ -56,6 +56,14 @@ public:
   explicit CSamusHud(const CStateManager& mgr);
   void Update(float dt, const CStateManager& mgr, uint helmetVis, bool hudVis,
               bool targetingManager);
+#ifdef TARGET_PC
+  // 0.46.0 test 101: the HUD lag stepped by one tick while the rest of the HUD updates once a frame
+  // (CMFGame's "HUD once a frame", test 100). The lag's catch-up grows with the square of its step,
+  // so a frame's ticks taken as one step changed it (the user: "The hud lag is So bad"); stepped by
+  // each tick it is the game's again, and its two last ticks' states blend while the GUI draws. The
+  // next Update leaves the lag out (xPortLagTicked).
+  void PortUpdateLagTick(float dt, const CStateManager& mgr);
+#endif
   void Draw(const CStateManager& mgr, float alpha, uint helmetVis, bool hudVis,
             bool targetingManager) const;
   void DrawHelmet(const CStateManager& mgr, float camYOff);
@@ -263,6 +271,7 @@ private:
   // Remastered mode (its HUD frames) with a HUD drawn: the composite folds the filter in.
   bool PortCompositeRemastered() const;
   uint xPortLagGeneration = 0;     // tick of xPortLag[1]
+  bool xPortLagTicked = false;     // 0.46.0 test 101: the lag already stepped by its ticks
   uint xPortLagPrevGeneration = 0; // tick of xPortLag[0]
   bool xPortLagPresented = false;
   void PortApplyHudLag(const SPortHudLag& state);

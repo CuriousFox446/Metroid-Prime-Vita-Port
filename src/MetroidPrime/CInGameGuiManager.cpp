@@ -847,6 +847,15 @@ void CInGameGuiManager::Update(const CStateManager& mgr, float dt, CArchitecture
   x1f8_25_playerAlive = mgr.GetPlayerState()->IsAlive();
 }
 
+#ifdef TARGET_PC
+void CInGameGuiManager::PortUpdateHudLagTick(const CStateManager& mgr, float dt, bool cameraActive) {
+  // As Update steps it: within CSamusHud::Update, which runs with the camera active and Samus alive.
+  if (cameraActive && x1f8_25_playerAlive) {
+    x34_samusHud->PortUpdateLagTick(dt, mgr);
+  }
+}
+#endif
+
 void CInGameGuiManager::UpdateAutoMapper(const CStateManager& mgr, float dt) {
   x38_autoMapper->Update(dt, mgr);
   const CTransform4f xf = x148_model_automapper->Parent()->GetWorldTransform() *

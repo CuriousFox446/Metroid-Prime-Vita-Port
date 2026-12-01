@@ -6831,3 +6831,28 @@ at 222 MHz, 9.3 ms a frame at 5.4 ticks a frame. This test:
 What to look for in test 100 (at 222 MHz, against test 99): "CMFGame: the HUD's update once a frame"
 once a frame in place of "CMFGame tick: CInGameGuiManager::Update (HUD)" every tick; a tick some 1.5
 ms cheaper in the heavy rooms, the game's speed and the frames up with it; the HUD as it looked.
+
+## 0.46.0 test 101: the HUD lag stepped by every tick again
+
+Test 100's probe (at 222 MHz): the HUD's update once a frame cost 1.8 to 2.1 ms a frame where every
+tick's had cost 9.3 to 9.9 (Hydra, the Shorelines, the Main Quarry); a tick 11 to 13% cheaper (Hydra
+12.0 ms where 13.5, the Shorelines 9.5 where 10.8, the Main Quarry 10.3 where 11.6); the frames up to
+23% (the Landing Site 15.3 FPS where 12.6, the Reflecting Pool 18.8 where 16.7, the Shorelines 11.0
+where 9.2, the Main Quarry 9.9 where 9.3), the heavy rooms nearer real time (Hydra 55.3 ticks a second
+where 48.8, Ice Ruins West 55.9 where 50.0, the Phazon Processing Center 54.0 where 48.3; the Main
+Quarry and the Monitor Station at 60).
+
+The user: "The hud lag is So bad". The HUD lag (CSamusHud::ApplyClassicLag) turns the HUD toward the
+view by a slerp whose factor grows with the square of its step (an angle step of dt times the free-look
+speed, times 18 dt): a frame's six ticks taken as one step made it catch up some six times as far, and
+the port's blend of the lag's two last ticks while the GUI draws no longer applied (their ticks were
+not neighbours). This test:
+- **The lag steps by every tick again** (CSamusHud::PortUpdateLagTick, through
+  CInGameGuiManager::PortUpdateHudLagTick, from each tick whose HUD update waits for the frame's end),
+  as the game steps it, where the HUD's update would have; the frame's one update leaves it out
+  (xPortLagTicked). The rest of the HUD stays once a frame.
+- At a change out of plain gameplay (the pause screen, a message) the tick that changes steps the lag
+  too before the update that takes the frame's time.
+
+What to look for in test 101: the HUD lag as before test 100; "HUD update: the lag, a tick" a small
+part of each tick; the frames and the ticks as in test 100.

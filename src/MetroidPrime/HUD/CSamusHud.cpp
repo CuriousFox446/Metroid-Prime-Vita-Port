@@ -1460,7 +1460,16 @@ void CSamusHud::Update(float dt, const CStateManager& mgr, uint helmetVis, bool 
     {
       // 0.46.0 test 88: its two parts apart (0.37 ms a frame in Main Quarry, test 87's [szone]).
       PORT_ZONE_TIMED("HUD update: the lag (UpdateHudLag)");
+#ifdef TARGET_PC
+      // 0.46.0 test 101: not again where each of the frame's ticks stepped it (PortUpdateLagTick).
+      if (xPortLagTicked) {
+        xPortLagTicked = false;
+      } else {
+        UpdateHudLag(dt, mgr);
+      }
+#else
       UpdateHudLag(dt, mgr);
+#endif
     }
     PORT_ZONE_TIMED("HUD update: the dynamic lights (UpdateHudDynamicLights)");
     UpdateHudDynamicLights(dt, mgr);
@@ -2231,6 +2240,14 @@ void CSamusHud::PortPresentHudLag(bool present, bool mouseLookFree) const {
   }
   self.xPortLagPresented = true;
   self.PortApplyHudLag(blend);
+}
+#endif
+
+#ifdef TARGET_PC
+void CSamusHud::PortUpdateLagTick(float dt, const CStateManager& mgr) {
+  PORT_ZONE_TIMED("HUD update: the lag, a tick (UpdateHudLag)");
+  UpdateHudLag(dt, mgr);
+  xPortLagTicked = true;
 }
 #endif
 

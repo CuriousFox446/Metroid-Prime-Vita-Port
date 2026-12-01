@@ -52,6 +52,11 @@ public:
   void ShowPauseGameHudMessage(const CStateManager& mgr, CAssetId message, float time);
   void StartFadeIn();
   void Update(const CStateManager& mgr, float dt, CArchitectureQueue& queue, bool cameraActive);
+#ifdef TARGET_PC
+  // 0.46.0 test 101: the HUD lag's step for a tick whose HUD update waits for the frame's end
+  // (CMFGame's HUD once a frame), where Update would have stepped it (CSamusHud::PortUpdateLagTick).
+  void PortUpdateHudLagTick(const CStateManager& mgr, float dt, bool cameraActive);
+#endif
   void ProcessControllerInput(const CStateManager& mgr, const CFinalInput& input,
                               CArchitectureQueue& queue);
   bool CheckLoadComplete(const CStateManager& mgr);

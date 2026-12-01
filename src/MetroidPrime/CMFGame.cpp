@@ -262,10 +262,17 @@ CIOWin::EMessageReturn CMFGame::OnMessage(const CArchitectureMessage& message,
         sPortHudGame = this;
         sPortHudDt += dt;
         sPortHudCameraActive = IsCameraActiveFlow();
+        // 0.46.0 test 101: the HUD lag still steps by each tick (CSamusHud::PortUpdateLagTick).
+        mGuiManager->PortUpdateHudLagTick(mgr, dt, sPortHudCameraActive);
       } else {
         const float kept = sPortHudGame == this ? sPortHudDt : 0.f;
         sPortHudGame = nullptr;
         sPortHudDt = 0.f;
+        if (kept != 0.f) {
+          // The frame's earlier ticks stepped the lag each: this one too, before the update that
+          // takes their time with it (and leaves the lag out).
+          mGuiManager->PortUpdateHudLagTick(mgr, dt, IsCameraActiveFlow());
+        }
         mGuiManager->Update(mgr, dt + kept, queue, IsCameraActiveFlow());
       }
 #else
