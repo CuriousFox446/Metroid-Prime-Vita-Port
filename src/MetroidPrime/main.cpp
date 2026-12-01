@@ -100,6 +100,7 @@ extern bool PortSmokeFrame(unsigned frame);
 #include "MetroidPrime/CGameGlobalObjects.hpp"
 #include "MetroidPrime/CInGameTweakManager.hpp"
 #include "MetroidPrime/CMainFlow.hpp"
+#include "MetroidPrime/CMFGame.hpp"
 #include "MetroidPrime/Decode.hpp"
 #include "MetroidPrime/CMemoryCard.hpp"
 #include "MetroidPrime/CSplashScreen.hpp"
@@ -614,6 +615,8 @@ bool CGameArchitectureSupport::UpdateTicks() {
     }
     ++sTicksAdvanced;
   }
+  // 0.46.0 test 100 (the user's call: "HUD once a frame"): the HUD's update for the ticks it skipped.
+  CMFGame::PortFlushHud(x4_archQueue);
 
   PORT_ZONE_TIMED("UpdateTicks: final PumpMessages");
   x58_ioWinMgr.PumpMessages(x4_archQueue);

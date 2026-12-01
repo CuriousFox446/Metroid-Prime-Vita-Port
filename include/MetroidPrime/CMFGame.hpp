@@ -42,6 +42,12 @@ public:
   void PlayerDied();
 
   bool IsCameraActiveFlow() const;
+#ifdef TARGET_PC
+  // 0.46.0 test 100 (the user's call: "HUD once a frame"): in plain gameplay the HUD's update
+  // (CInGameGuiManager::Update) is not run each tick but once after the frame's ticks, with all their
+  // time: CGameArchitectureSupport::UpdateTicks calls this after its ticks.
+  static void PortFlushHud(CArchitectureQueue& queue);
+#endif
 
 private:
   rstl::ncrc_ptr< CStateManager > mStateManager;

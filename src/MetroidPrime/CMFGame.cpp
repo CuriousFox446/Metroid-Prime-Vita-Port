@@ -58,7 +58,37 @@ CMFGame::CMFGame(rstl::ncrc_ptr< CStateManager > stateManager,
   gpMain->SetGameFlowBuilt(true);
 }
 
+#ifdef TARGET_PC
+namespace {
+// 0.46.0 test 100 (the user's call: "HUD once a frame"): the game whose HUD update waits for the
+// frame's end, the time of the ticks it skipped, and whether its camera was active in the last one.
+// MP_HUD_EVERY_TICK=1 keeps the update in every tick, as before (sPortHudEveryTick then 1).
+CMFGame* sPortHudGame = nullptr;
+float sPortHudDt = 0.f;
+bool sPortHudCameraActive = false;
+int sPortHudEveryTick = -1;
+} // namespace
+
+void CMFGame::PortFlushHud(CArchitectureQueue& queue) {
+  CMFGame* const game = sPortHudGame;
+  if (game == nullptr) {
+    return;
+  }
+  const float dt = sPortHudDt;
+  sPortHudGame = nullptr;
+  sPortHudDt = 0.f;
+  PORT_ZONE_TIMED("CMFGame: the HUD's update once a frame (CInGameGuiManager::Update)");
+  game->mGuiManager->Update(*game->mStateManager, dt, queue, sPortHudCameraActive);
+}
+#endif
+
 CMFGame::~CMFGame() {
+#ifdef TARGET_PC
+  if (sPortHudGame == this) {
+    sPortHudGame = nullptr;
+    sPortHudDt = 0.f;
+  }
+#endif
   gpMain->SetGameFlowBuilt(false);
   gpMain->SetScreenFading(false);
   CDecalManager::Reinitialize();
@@ -217,7 +247,30 @@ CIOWin::EMessageReturn CMFGame::OnMessage(const CArchitectureMessage& message,
     PortDebug::SetMouseGameplayActive(mouseActive);
     {
       PORT_ZONE_TIMED("CMFGame tick: CInGameGuiManager::Update (HUD)");
+#ifdef TARGET_PC
+      // 0.46.0 test 100 (the user's call: "HUD once a frame"): in plain gameplay (in game, Samus
+      // alive, the HUD in its gameplay state and not changing, no change of state waiting) the
+      // tick's time is kept for one update after the frame's ticks (PortFlushHud, from
+      // UpdateTicks). Anything else (the pause and map screens, messages, the save screen, death)
+      // updates here every tick as ever, with any time kept added.
+      if (sPortHudEveryTick < 0) {
+        sPortHudEveryTick = port::EnvInt("MP_HUD_EVERY_TICK", 0) != 0 ? 1 : 0;
+      }
+      if (sPortHudEveryTick == 0 && mFlowState == kGFS_InGame && mPlayerAlive &&
+          mGuiManager->IsInGameplayStateNotTransitioning() &&
+          mStateManager->GetDeferredStateTransition() == kSMT_InGame) {
+        sPortHudGame = this;
+        sPortHudDt += dt;
+        sPortHudCameraActive = IsCameraActiveFlow();
+      } else {
+        const float kept = sPortHudGame == this ? sPortHudDt : 0.f;
+        sPortHudGame = nullptr;
+        sPortHudDt = 0.f;
+        mGuiManager->Update(mgr, dt + kept, queue, IsCameraActiveFlow());
+      }
+#else
       mGuiManager->Update(mgr, dt, queue, IsCameraActiveFlow());
+#endif
     }
     if (!wasInitialized)
       gpGameState->WorldTransitionManager()->EndTransition();

@@ -6801,3 +6801,33 @@ What to look for in test 99 (at 222 MHz, against tests 95 and 98's sections 11 t
 0; most of the triangles skipped; "collision: the room's triangles" and the step down well down
 (Hydra 4.0 and 4.5 ms a frame in test 98), "Move CSpacePirate" and "SM: MovePlatforms + MoveDoors" with
 them; Hydra's, the Mines' and Ice Ruins West's FPS up; the rooms' bounds tables' sizes.
+
+## 0.46.0 test 100: the HUD updated once a frame in plain gameplay (the user's call)
+
+Test 99's probe (at 222 MHz; the first log sent was a second run of test 98, the Vita had kept it)
+held: 85187 of the triangles skipped by their bounds put to the full test, none met the query; 84 to
+90% of the room triangles skipped in the ground movers' rooms; a tick 5 to 7% cheaper in Hydra and the
+Mines (Hydra 13.5 ms where it was 14.4, the Main Quarry 11.6 where 12.5). At 222 MHz the heavy rooms
+cannot fit 60 ticks a second into their frames and run slower than real time (Lava Lake 41 ticks a
+second, the Frigate Crash Site 45, Hydra and the Phazon Processing Center 48 to 49): there the saving
+went into the game's speed (Hydra 48.8 ticks a second where 45.6, Ice Ruins West 50.0 where 47.3, the
+Main Quarry 55.7 where 53.2) more than into frames (the Main Quarry 9.3 FPS where 8.9). Test 98's
+second run shows the noise between runs: 1 to 2% in sections 5 to 19 (1 to 4 vary with the HUD).
+
+The user: "HUD once a frame" (a change of behaviour, not exact; the user's call). The HUD's update
+(CInGameGuiManager::Update: the HUD, the visor, the minimap, the faceplate) cost 1.7 ms a tick in Hydra
+at 222 MHz, 9.3 ms a frame at 5.4 ticks a frame. This test:
+- **In plain gameplay** (in game, Samus alive, the HUD in its gameplay state and not changing, no
+  change of state waiting) a tick no longer updates the HUD: it keeps its time, and one update after
+  the frame's ticks (CMFGame::PortFlushHud, from UpdateTicks) steps the HUD by all of it. What is drawn
+  is the HUD after the frame's last tick, as before; its animations and timers step once a frame.
+- **Everything else as ever**: the pause and map screens, messages, the save screen and death update
+  every tick (with any kept time added to their first). Buttons are read apart from this update, so
+  none is lost.
+- Large steps are safe there: the HUD's sway clamps its blend, its timers clamp, and its drawing's
+  blend between two ticks takes the last tick's state when the two are not consecutive.
+- **MP_HUD_EVERY_TICK=1** (in probe.txt or the environment) keeps the update in every tick, as before.
+
+What to look for in test 100 (at 222 MHz, against test 99): "CMFGame: the HUD's update once a frame"
+once a frame in place of "CMFGame tick: CInGameGuiManager::Update (HUD)" every tick; a tick some 1.5
+ms cheaper in the heavy rooms, the game's speed and the frames up with it; the HUD as it looked.
