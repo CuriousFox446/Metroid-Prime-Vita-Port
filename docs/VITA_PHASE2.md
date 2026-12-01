@@ -6692,3 +6692,45 @@ What to look for in test 96 (at 222 MHz, against tests 94 and 95):
   each), the end of the scene back to 0.3 ms where test 95 had 1 to 3; Lava Lake above 9.2 FPS, the
   rest at least as in test 95.
 - The core 0 helper's line: how many ordered jobs waited, and how long.
+
+## 0.46.0 test 97: the ground movers' triangle caches built once, the octree's leaf bounds read where they are
+
+The user: "Yes, the pirates' moves" (the round after test 96, built on it). At 222 MHz (test 95) a
+space pirate's move costs some 320 us a tick: Hydra 9.8 ms a frame ("Move CSpacePirate", 31 a
+frame), the Main Quarry 6.5. Of a move in Hydra: the step down 162 us (MoveGroundColliderZ), the
+room's triangles near 70 (BuildAreaCollisionCache), the move's collisions 73, the colliders near 27.
+
+The step down's check moves the actor's box down by its step-down height, out of the motion volume the
+move's triangle cache was built over, and a _Cached check whose box is out of the cache's bounds
+rebuilds the cache (the bounds grown by the box and 0.2): a second walk of every loaded room's octree
+on nearly every ground move. And the walk itself read each leaf child's bounds through a stream object
+(CMemoryInStream, then CAABox(CInputStream&)) on the Vita.
+
+This test:
+- **The octree's leaf bounds read where they are** (CAreaOctTree::Node::GetChild): the six floats'
+  bytes swapped as CVector3f(CInputStream&) swaps them, without a stream object; the same bits. Every
+  walk of the octree has it: the collision caches, the rays and line tests.
+- **A ground mover's cache built once** (CGameCollision::PortBuildGroundMoverCache, from
+  CGroundMovement::MoveGroundCollider, every walker but the player): over the motion volume grown by
+  the step up and the step down and 0.25 (the rebuilds add 0.2), with the game's own bounds (the
+  motion volume) kept beside it. Each check decides on a rebuild by the kept bounds, as the game's
+  code does; where the game would rebuild, and the larger cache already holds every leaf that rebuild
+  would find, the kept bounds grow as the game's would and nothing is built; otherwise the cache is
+  rebuilt as the game's and is the game's from then on. A larger cache that overflows (64 leaves a
+  room, 3 rooms) is built again as the game's.
+- Why it finds the same: every cached check (boxes, spheres, moving or not, boolean or not) skips the
+  leaves its query does not overlap, and the query always lies inside the kept bounds; so the leaves
+  that count are the same, in the same order (each room's octree walked depth first either way).
+- **The probe's self-check**: on a probe run, one query in 64 on a larger cache is run again on the
+  game's own cache (built by the kept bounds) and the results compared bit for bit.
+- **The log's [collision] line**: the larger caches built (and those too big), the game's rebuilds
+  they held and those still built, all rebuilds of any cache; the self-check's queries compared and how
+  many differed. A zone times the rebuilds that remain ("collision: the room's triangles near,
+  rebuilt").
+
+What to look for in test 97 (at 222 MHz, against tests 95 and 96):
+- The [collision] line: "differed" 0; the rebuilds held near the ground moves' count in Hydra and the
+  Mines.
+- "ground move: the step down (MoveGroundColliderZ)" well down (Hydra 4.2 ms a frame in test 95),
+  "the room's triangles near" a little up (a larger walk, but quicker leaves), "Move CSpacePirate" and
+  "SM: MovePlatforms + MoveDoors" down; Hydra's and the Mines' FPS up.

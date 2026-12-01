@@ -80,6 +80,7 @@ extern bool PortSmokeFrame(unsigned frame);
 #include "Kyoto/Particles/CElementGen.hpp"
 #include "MetroidPrime/CExplosion.hpp"
 #include "MetroidPrime/CParticleDatabase.hpp"
+#include "MetroidPrime/CGameCollision.hpp"
 #include "MetroidPrime/ScriptObjects/CScriptEffect.hpp"
 #include "Weapons/CProjectileWeapon.hpp"
 #include <musyx/port_voices.h>
@@ -1444,6 +1445,18 @@ int CMain::RsMain(int argc, const char* const* argv) {
                              shotWaitUs / 1000.0 / frames, effects / frames, effectWaits / frames,
                              effectWaitUs / 1000.0 / frames, blasts / frames, blastWaits / frames,
                              blastWaitUs / 1000.0 / frames);
+            }
+            {
+              // 0.46.0 test 97: the ground movers' triangle caches built once over their step up and
+              // down, the game's rebuilds they held, and the probe's self-check of them.
+              uint supersets, tooBig, held, left, rebuilds, compared, differed;
+              CGameCollision::PortTakeSupersetStats(supersets, tooBig, held, left, rebuilds, compared, differed);
+              PortLog::Write("[collision] per frame: %.1f ground movers' triangle caches built over their step "
+                             "up and down (%.1f too big: built as the game's); of the game's rebuilds, %.1f held "
+                             "by those caches, %.1f built from them, %.1f built in all; self-check: %u queries "
+                             "compared with the game's caches, %u differed\n",
+                             supersets / frames, tooBig / frames, held / frames, left / frames, rebuilds / frames,
+                             compared, differed);
             }
             {
               // 0.42.0 test 22: MusyX's lock, which the mixer held through its whole mix and every

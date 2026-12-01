@@ -74,7 +74,12 @@ void CGroundMovement::MoveGroundCollider(CStateManager& mgr, CPhysicsActor& acto
   if (actor.GetCollisionPrimitive()->GetPrimType() != 'OBTG') {
     {
       PORT_ZONE_TIMED("ground move: the room's triangles near (BuildAreaCollisionCache)");
+#ifdef TARGET_PC
+      // 0.46.0 test 97: once, over the step up and down too (the step down's check rebuilt it).
+      CGameCollision::PortBuildGroundMoverCache(mgr, actor, cache);
+#else
       CGameCollision::BuildAreaCollisionCache(mgr, cache);
+#endif
     }
     if (deltaMag >
         0.5f * CGameCollision::GetMinExtentForCollisionPrimitive(*actor.GetCollisionPrimitive())) {

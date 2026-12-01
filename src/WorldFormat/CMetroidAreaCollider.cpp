@@ -1037,7 +1037,15 @@ void CMetroidAreaCollider::COctreeLeafCache::AddLeaf(const CAreaOctTree::Node& n
 }
 
 CAreaCollisionCache::CAreaCollisionCache(const CAABox& aabb)
-: x0_aabb(aabb), x1b40_24_leafOverflow(false), x1b40_25_cacheOverflow(false) {}
+: x0_aabb(aabb)
+, x1b40_24_leafOverflow(false)
+, x1b40_25_cacheOverflow(false)
+#ifdef TARGET_PC
+, xPort_kept(aabb)
+, xPort_superset(false)
+#endif
+{
+}
 
 void CAreaCollisionCache::AddOctreeLeafCache(
     const CMetroidAreaCollider::COctreeLeafCache& leafCache) {
@@ -1055,7 +1063,12 @@ void CAreaCollisionCache::AddOctreeLeafCache(
   }
 }
 
-void CAreaCollisionCache::SetCacheBounds(const CAABox& aabb) { x0_aabb = aabb; }
+void CAreaCollisionCache::SetCacheBounds(const CAABox& aabb) {
+  x0_aabb = aabb;
+#ifdef TARGET_PC
+  xPort_superset = false; // 0.46.0 test 97: bounds set outright are the game's own
+#endif
+}
 
 void CAreaCollisionCache::ClearCache() {
   x18_leafCaches.clear();

@@ -39,6 +39,10 @@ public:
 
   CCollisionInfo GetSwapped(ESwapMaterials) const;
   bool IsValid() const { return x30_valid; }
+#ifdef TARGET_PC
+  // 0.46.0 test 97: every field the same, bit for bit (the collision caches' self-check).
+  bool PortSameAs(const CCollisionInfo& other) const;
+#endif
   const CMaterialList& GetMaterialLeft() const { return x38_materialLeft; }
   const CMaterialList& GetMaterialRight() const { return x40_materialRight; }
   CVector3f GetExtreme() const;

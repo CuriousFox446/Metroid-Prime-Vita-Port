@@ -4,6 +4,7 @@
 #include "Kyoto/Streams/CMemoryInStream.hpp"
 #if TARGET_LITTLE_ENDIAN
 #include "rstl/auto_ptr.hpp"
+#include <string.h>
 #endif
 
 static CAABox BoxFromIndex(int index, const CVector3f& a, const CVector3f& b, const CVector3f& c) {
@@ -35,8 +36,15 @@ CAreaOctTree::Node CAreaOctTree::Node::GetChild(int index) const {
   const void* node = x18_ptr + 9 * sizeof(uint) + CBasics::SwapBytes(offsets[index]);
   if (type == kTT_Leaf) {
 #if TARGET_LITTLE_ENDIAN
-    CMemoryInStream in(node, sizeof(CAABox));
-    CAABox bounds(in);
+    // 0.46.0 test 97: the leaf's bounds read where they are, each float's bytes swapped as
+    // CVector3f(CInputStream&) swaps them, where a stream object was made for each leaf (a collision
+    // cache's walk reads the bounds of every leaf child of the nodes it visits: some 70 us a cache for
+    // Hydra's space pirates at 222 MHz).
+    float raw[6];
+    memcpy(raw, node, sizeof(raw));
+    CAABox bounds(
+        CVector3f(CBasics::SwapBytes(raw[0]), CBasics::SwapBytes(raw[1]), CBasics::SwapBytes(raw[2])),
+        CVector3f(CBasics::SwapBytes(raw[3]), CBasics::SwapBytes(raw[4]), CBasics::SwapBytes(raw[5])));
 #else
     CAABox bounds = *reinterpret_cast< const CAABox* >(node);
 #endif
