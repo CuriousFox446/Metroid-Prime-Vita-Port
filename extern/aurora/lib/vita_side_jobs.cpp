@@ -3,6 +3,7 @@
 #include "internal.hpp"
 #include "thread.hpp"
 
+#include <psp2/kernel/error.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
 #include <pthread.h>
@@ -71,7 +72,18 @@ constexpr uint32_t kSecondTag = 1u << 31;
 constexpr uint64_t kWaitLimitUs = 500 * 1000;
 // The worker's sleep with nothing to run is timed too: a wake-up it misses, whatever loses it,
 // costs at most this.
-constexpr auto kSleepSlice = std::chrono::milliseconds(4);
+constexpr SceUInt kSleepSliceUs = 4000;
+// 0.46.0 test 95: the Think window's (set_awake, from CStateManager's through CParticleDatabase's).
+// Test 94's Lava Lake handed the side workers 85 particle steps a frame (some 430 us each,
+// underclocked), and a hand-off cost the game thread 46 us on average (2.5 ms a frame): one that finds
+// its worker asleep wakes it, and the wake was the C++ condition variable's, which newlib's pthreads
+// (pthreads-embedded) signal through a mutex and two kernel calls on their semaphores, after our own
+// sleep mutex. Since this test a worker sleeps on a kernel semaphore of its own (one call wakes it).
+// And while the window is open, the fourth core's side worker, out of jobs, looks again every
+// kLookUs instead of sleeping, with `sleeping` false, so a hand-off to it wakes nobody. Its looks
+// sleep in the kernel between them: the worker is above MusyX's mixer on that core (128 against
+// 129), so it never spins. The second worker, on the first core beside the render worker, sleeps.
+constexpr SceUInt kLookUs = 50;
 
 struct Job {
   Fn fn = nullptr;
@@ -100,14 +112,16 @@ struct Worker {
   std::array<std::atomic<uint32_t>, kSlots> doneSeq{};
   std::atomic<uint32_t> stolen{0};
   std::atomic<uint64_t> stolenUs{0};
-  // The worker sleeps on these while it has nothing to run, and a submitter wakes it through them
-  // when it is asleep. Not std::atomic's wait on `submitted`: without a futex (newlib), libstdc++
-  // parks every atomic's waiters on one of 16 condition variables picked by address. In 0.46.0
-  // test 1 the worker woke 17 to 40 times a job there, against 1.5 in 0.42.0's tests, and slept
-  // through jobs the game thread waited for (205 past 500 ms in three minutes, none before).
-  std::mutex sleepMutex;
-  std::condition_variable sleepCv;
+  // The worker sleeps on this while it has nothing to run, and a submitter wakes it through it when
+  // it is asleep (sleep_while). Not std::atomic's wait on `submitted`: without a futex (newlib),
+  // libstdc++ parks every atomic's waiters on one of 16 condition variables picked by address. In
+  // 0.46.0 test 1 the worker woke 17 to 40 times a job there, against 1.5 in 0.42.0's tests, and slept
+  // through jobs the game thread waited for (205 past 500 ms in three minutes, none before). A mutex
+  // and a condition variable of its own until test 95; since, a kernel semaphore (one call a wake).
+  SceUID wakeSema = -1;
   std::atomic<bool> sleeping{false};
+  // The fourth core's side worker's (0.46.0 test 95): awake in the Think window (set_awake).
+  bool awakeLane = false;
   // Those waiting on `cv` (for a job, or a submitter for a free slot). The worker takes the mutex to
   // wake them only when there are some.
   std::atomic<uint32_t> waiters{0};
@@ -122,6 +136,10 @@ struct Worker {
   std::atomic<uint32_t> otherWaits{0};
   std::atomic<uint64_t> otherWaitUs{0};
   std::atomic<uint32_t> hangs{0};
+  std::atomic<uint32_t> wakes{0}; // the submits that woke it (0.46.0 test 95), and their time
+  std::atomic<uint64_t> wakeUs{0};
+  std::atomic<uint32_t> looks{0}; // its looks for a job while awake, and their time
+  std::atomic<uint64_t> lookUs{0};
   uint64_t lastLog = 0; // the render worker's (log_stats)
 };
 
@@ -129,6 +147,8 @@ std::atomic<Worker*> sWorker{nullptr};
 std::atomic<Worker*> sBackground{nullptr};
 std::atomic<Worker*> sHelper{nullptr};
 std::atomic<Worker*> sSecond{nullptr};
+// The Think window open (0.46.0 test 95: set_awake).
+std::atomic<bool> sAwake{false};
 
 uint64_t now_us() noexcept { return sceKernelGetProcessTimeWide(); }
 
@@ -196,17 +216,43 @@ void run_claimed(Worker& w, uint32_t job) noexcept {
   }
 }
 
+// The worker's sleep while `idle()` (0.46.0 test 95), on its semaphore, a slice at a time. seq_cst:
+// the worker marks itself asleep and then looks at the queue; a submitter writes `submitted` and then
+// reads `sleeping`. So one of them sees the other: either the worker finds the job, or the submitter
+// signals the semaphore, whose count keeps the signal till the wait (the count's most is 1: a signal
+// past it is dropped, and a spare one only ends a later wait early, which then looks again).
+template <typename Idle>
+void sleep_while(Worker& w, const Idle& idle) noexcept {
+  w.sleeping.store(true, std::memory_order_seq_cst);
+  while (idle()) {
+    SceUInt timeout = kSleepSliceUs;
+    const int result = sceKernelWaitSema(w.wakeSema, 1, &timeout);
+    if (result < 0 && result != static_cast<int>(SCE_KERNEL_ERROR_WAIT_TIMEOUT)) {
+      // Not a wait (the semaphore refused it): a plain sleep, never a spin above the core's others.
+      sceKernelDelayThread(kSleepSliceUs);
+    }
+  }
+  w.sleeping.store(false, std::memory_order_relaxed);
+}
+
 // The helper's loop: as run's, each job claimed first.
 void run_claiming(Worker& w) {
+  const auto idle = [&w] {
+    return w.claimed.load(std::memory_order_seq_cst) == w.submitted.load(std::memory_order_seq_cst);
+  };
   for (;;) {
     uint32_t c = w.claimed.load(std::memory_order_seq_cst);
     if (c == w.submitted.load(std::memory_order_seq_cst)) {
-      std::unique_lock lock{w.sleepMutex};
-      w.sleeping.store(true, std::memory_order_seq_cst);
-      while (w.claimed.load(std::memory_order_seq_cst) == w.submitted.load(std::memory_order_seq_cst)) {
-        w.sleepCv.wait_for(lock, kSleepSlice);
+      if (w.awakeLane && sAwake.load(std::memory_order_relaxed)) {
+        // Awake (0.46.0 test 95): a short sleep in the kernel, then another look. `sleeping` stays
+        // false, so a hand-off meanwhile wakes nobody: the next look finds it.
+        const uint64_t start = now_us();
+        sceKernelDelayThread(kLookUs);
+        w.lookUs.fetch_add(now_us() - start, std::memory_order_relaxed);
+        w.looks.fetch_add(1, std::memory_order_relaxed);
+        continue;
       }
-      w.sleeping.store(false, std::memory_order_relaxed);
+      sleep_while(w, idle);
       continue;
     }
     if (!w.claimed.compare_exchange_weak(c, c + 1, std::memory_order_seq_cst)) {
@@ -240,15 +286,7 @@ void* run(void* arg) {
   uint32_t next = 1;
   for (;;) {
     if (w.submitted.load(std::memory_order_acquire) == next - 1) {
-      // seq_cst: the worker marks itself asleep and then reads `submitted`; a submitter writes it and
-      // then reads `sleeping`. So one of them sees the other: either the worker finds the job, or the
-      // submitter wakes it, through the mutex (it cannot slip in between the check and the wait).
-      std::unique_lock lock{w.sleepMutex};
-      w.sleeping.store(true, std::memory_order_seq_cst);
-      while (w.submitted.load(std::memory_order_seq_cst) == next - 1) {
-        w.sleepCv.wait_for(lock, kSleepSlice);
-      }
-      w.sleeping.store(false, std::memory_order_relaxed);
+      sleep_while(w, [&w, next] { return w.submitted.load(std::memory_order_seq_cst) == next - 1; });
     }
     const Job job = w.ring[next % kSlots];
     const uint64_t start = now_us();
@@ -267,7 +305,7 @@ void* run(void* arg) {
 
 // A worker thread on `core`; none on the fourth core without it open.
 Worker* start_worker(const char* name, int priority, int core, bool sideStack, std::atomic<Worker*>& slot,
-                     const char* what, bool claiming = false, int stackSlot = 1) noexcept {
+                     const char* what, bool claiming = false, int stackSlot = 1, bool awakeLane = false) noexcept {
   if (core == thread::kVitaSystemCore && !thread::vita_core3_available()) {
     return nullptr;
   }
@@ -278,6 +316,14 @@ Worker* start_worker(const char* name, int priority, int core, bool sideStack, s
   w->sideStack = sideStack;
   w->stackSlot = stackSlot;
   w->claiming = claiming;
+  w->awakeLane = awakeLane;
+  w->wakeSema = sceKernelCreateSema("side jobs wake", 0, 0, 1, nullptr);
+  if (w->wakeSema < 0) {
+    Log.warn("{}: not started (its semaphore: {:#x}): the game thread keeps its work", name,
+             static_cast<uint32_t>(w->wakeSema));
+    delete w;
+    return nullptr;
+  }
   pthread_attr_t attr;
   pthread_attr_init(&attr);
   pthread_attr_setstacksize(&attr, kStack);
@@ -286,6 +332,7 @@ Worker* start_worker(const char* name, int priority, int core, bool sideStack, s
   pthread_attr_destroy(&attr);
   if (result != 0) {
     Log.warn("{}: not started ({}): the game thread keeps its work", name, result);
+    sceKernelDeleteSema(w->wakeSema);
     delete w;
     return nullptr;
   }
@@ -301,8 +348,8 @@ Worker* side_worker() noexcept {
       start_worker("side worker", kPriority, thread::kVitaSystemCore, true, sWorker,
                    "CPU skinning, which the FIFO processor waits for where a model's draws begin; the actors' "
                    "and the projectiles' particle steps, which the game thread finishes later in the tick, "
-                   "running those still untaken itself then",
-                   true);
+                   "running those still untaken itself then; awake while the game's Think window is open",
+                   true, 1, true);
   return started;
 }
 
@@ -346,10 +393,11 @@ uint32_t submit_to(Worker* w, Fn fn, void* data, bool ordered = false, bool stea
   w->ring[job % kSlots] = {fn, data, ordered, stealable};
   w->submitted.store(job, std::memory_order_seq_cst);
   if (w->sleeping.load(std::memory_order_seq_cst)) {
-    // Through the mutex: a worker between its check and its wait holds it, so this waits for the
-    // wait to begin, and the notify reaches it.
-    { std::lock_guard sleep{w->sleepMutex}; }
-    w->sleepCv.notify_one();
+    // One kernel call (sleep_while): the semaphore keeps the signal for a worker not yet waiting.
+    const uint64_t start = now_us();
+    sceKernelSignalSema(w->wakeSema, 1);
+    w->wakeUs.fetch_add(now_us() - start, std::memory_order_relaxed);
+    w->wakes.fetch_add(1, std::memory_order_relaxed);
   }
   return job;
 }
@@ -541,6 +589,10 @@ void log_worker(Worker* w, const char* lane) noexcept {
   const uint32_t hangs = w->hangs.exchange(0, std::memory_order_relaxed);
   const uint32_t stolen = w->stolen.exchange(0, std::memory_order_relaxed);
   const uint64_t stolenUs = w->stolenUs.exchange(0, std::memory_order_relaxed);
+  const uint32_t wakes = w->wakes.exchange(0, std::memory_order_relaxed);
+  const uint64_t wakeUs = w->wakeUs.exchange(0, std::memory_order_relaxed);
+  const uint32_t looks = w->looks.exchange(0, std::memory_order_relaxed);
+  const uint64_t lookUs = w->lookUs.exchange(0, std::memory_order_relaxed);
   if (span == 0) {
     return;
   }
@@ -556,13 +608,19 @@ void log_worker(Worker* w, const char* lane) noexcept {
       gameRuns ? fmt::format(", and the game thread ran {} of them itself while it waited ({:.1f} ms in all)", stolen,
                              static_cast<double>(stolenUs) / 1000.0)
                : std::string{};
+  // 0.46.0 test 95: the submits that woke it (each a kernel call), and its looks while awake.
+  const std::string awake =
+      w->awakeLane ? fmt::format("; in the Think windows it looked for a job {} times ({:.0f} a second, {:.1f} us each)",
+                                 looks, looks / seconds, looks != 0 ? static_cast<double>(lookUs) / looks : 0.0)
+                   : std::string{};
   Log.info("[side jobs]{} over {:.1f} s: {} jobs ({:.0f} a second) ran on core {}, busy {:.1f} ms a second ({:.0f}%); "
            "the FIFO processor waited for {} of them ({:.1f} ms in all, at most {:.2f} ms){}, the other threads for {} "
-           "({:.1f} ms){}; {} hung",
+           "({:.1f} ms){}; {} hung; woken by a submit {} times ({:.0f} a second, {:.1f} us each){}",
            lane, seconds, jobs, jobs / seconds, w->core, static_cast<double>(busyUs) / 1000.0 / seconds,
            100.0 * static_cast<double>(busyUs) / static_cast<double>(span), fifoWaits,
            static_cast<double>(fifoWaitUs) / 1000.0, fifoWaitMaxUs / 1000.0, fifoRan, otherWaits,
-           static_cast<double>(otherWaitUs) / 1000.0, gameRan, hangs);
+           static_cast<double>(otherWaitUs) / 1000.0, gameRan, hangs, wakes, wakes / seconds,
+           wakes != 0 ? static_cast<double>(wakeUs) / wakes : 0.0, awake);
 }
 } // namespace
 
@@ -586,6 +644,8 @@ uint32_t submit_any(Fn fn, void* data) noexcept {
   }
   return submit_to(first, fn, data, false, true);
 }
+
+void set_awake(bool awake) noexcept { sAwake.store(awake, std::memory_order_relaxed); }
 
 bool done(uint32_t job) noexcept {
   Worker* const w = (job & kSecondTag) != 0 ? sSecond.load(std::memory_order_acquire)

@@ -6618,3 +6618,42 @@ What to look for in test 94 (at the usual clock, or compared with tests 92 and 9
 - "particles: effect states applied at the update's finish" now there in Lava Lake, "Puffer think: a
   jet switched" down to a few microseconds a switch, "particles: waited for the side worker's step"
   and the [particles] line's waits lower; SM: Think and [sthink] Think CPuffer lower with them.
+
+## 0.46.0 test 95: the side workers woken by a kernel semaphore, the fourth core's awake in the Think window
+
+Test 94's probe ran underclocked too (the startup clock line as test 93's), so it compares with test
+93's. The queue for the jets' switches works: "particles: effect states applied at the update's
+finish" 1.55 a frame; a jet switched in 7 us where it took 484 (the Puffers' jets 0.54 ms a frame where
+they were 1.81); the waits for the side workers' steps in Magmoor's Lava Lake 0.05 a frame where they
+were 1 to 1.9. The Puffers' Think 9.9 ms a frame where it was 11.0, the entities' 27.2 where 28.5;
+Lava Lake 9.2 FPS where 8.8, its slowest 1% of frames 169 ms where 238. Sections 1 to 9 drew the HUD's
+free-look display (six models and a text more, 1 to 2 ms a frame) and section 10 opened the map
+screen: touches during the run, it seems, not the change. From section 11 on every section is as in
+test 93.
+
+What the particles still cost the game thread in Lava Lake (underclocked, ms a frame): the hand-offs to
+the side workers 2.55 (55 a frame, 46 us each; Hydra 2.06), the systems placed 1.73, the last update
+finished 1.67, the drain at the window's end 2.74. The workers ran 85 steps a frame (some 430 us each)
+and were busy most of the window, but a hand-off that finds its worker asleep wakes it, and the wake was
+std::condition_variable's: newlib's pthreads (pthreads-embedded) signal through a mutex and two kernel
+calls on their semaphores, after the worker's own sleep mutex.
+
+The user: "Yes, the hand-offs". This test:
+- **Every worker sleeps on a kernel semaphore of its own** (sleep_while; the core 0 helper and the
+  background lane too): one call wakes it (sceKernelSignalSema), where the condition variable took two
+  mutexes and two kernel calls. The rule is as before (the worker marks itself asleep, then looks at
+  its queue again; a submitter writes the queue, then looks whether it sleeps), and so are the 4 ms
+  slices.
+- **The fourth core's side worker awake in the Think window** (GXPortSideJobsAwake, from
+  CParticleDatabase::PortSetAsyncWindow, the first window CStateManager opens and the last it closes):
+  out of jobs there, it looks again every 50 us, sleeping in the kernel between (never a spin: it is
+  above MusyX's mixer on that core), and a hand-off to it wakes nobody. The second worker, on the first
+  core beside the render worker, sleeps as before. The steps go where they went (to the worker with
+  fewer queued).
+- **The log's [side jobs] lines** count the submits that woke each worker and what each wake cost, and
+  the fourth core's worker's looks (how many, how long each).
+
+What to look for in test 95 (at the usual clock, or compared with tests 93 and 94 if underclocked):
+- "particles: the step handed to the side worker" in Lava Lake and Hydra well under test 94's 2.5 and
+  2.1 ms a frame; the [side jobs] lines' wakes (and each one's microseconds) and looks; the drain
+  ("SM: effects' Think finished") and the game thread's steals; the mixer's [audio] line as before.

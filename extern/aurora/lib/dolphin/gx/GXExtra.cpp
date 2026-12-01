@@ -659,6 +659,14 @@ void GXPortSideJobWait(u32 job) {
 #endif
 }
 
+void GXPortSideJobsAwake(GXBool awake) {
+#if defined(__vita__)
+  aurora::side_jobs::set_awake(awake != GX_FALSE);
+#else
+  (void)awake;
+#endif
+}
+
 GXBool GXPortSideJobFence(u32 job) {
   if (job == 0) {
     return GX_TRUE;
