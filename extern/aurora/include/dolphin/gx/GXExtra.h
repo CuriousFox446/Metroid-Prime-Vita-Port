@@ -474,11 +474,6 @@ u32 GXPortSideJobSubmitAny(GXPortSideJobFn fn, void* data);
 GXBool GXPortSideJobDone(u32 job);
 // The calling thread waits until the job has run.
 void GXPortSideJobWait(u32 job);
-// 0.46.0 test 95: the game's Think window, where it hands its particle steps off one after another,
-// open (GX_TRUE) or closed: while it is open the side worker on the fourth core stays awake (it looks
-// for jobs every few dozen microseconds, sleeping between), so a hand-off to it wakes nobody. The game
-// thread's. Elsewhere nothing.
-void GXPortSideJobsAwake(GXBool awake);
 // The FIFO processor waits for the job before it takes what is written after this
 // (GX_AURORA_PORT_SIDE_JOB_FENCE). False when nothing can be written there (a display list is being
 // recorded): wait with GXPortSideJobWait instead.

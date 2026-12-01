@@ -30,11 +30,6 @@ bool done(uint32_t job) noexcept;
 // Since test 18 those run in per-thread slot 3 (port_thread_slot.h): their code sees itself on a
 // side job, as on a worker.
 void wait(uint32_t job, bool fifo) noexcept;
-// 0.46.0 test 95: the game's Think window open (true) or closed, from the game thread. While it is
-// open the fourth core's side worker, out of jobs, looks for one every few dozen microseconds
-// (sleeping in the kernel between) instead of sleeping till a submit wakes it, so a hand-off to it
-// wakes nobody. Every worker sleeps on a kernel semaphore of its own since then (one call a wake).
-void set_awake(bool awake) noexcept;
 // The background lane (0.42.0 test 23): a second thread on the fourth core, below MusyX's mixer, for
 // long jobs nobody waits for soon (a movie frame's decode). Its own numbers: a job of one lane means
 // nothing to the other's done and wait.

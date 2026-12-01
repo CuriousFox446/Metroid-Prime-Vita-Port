@@ -6657,3 +6657,38 @@ What to look for in test 95 (at the usual clock, or compared with tests 93 and 9
 - "particles: the step handed to the side worker" in Lava Lake and Hydra well under test 94's 2.5 and
   2.1 ms a frame; the [side jobs] lines' wakes (and each one's microseconds) and looks; the drain
   ("SM: effects' Think finished") and the game thread's steals; the mixer's [audio] line as before.
+
+## 0.46.0 test 96: the looks taken out, the core 0 helper's ordered jobs waiting on its condition
+
+Test 95's probe ran at 222 MHz like tests 92 to 94: the user's aim since test 92 is the frame rate at
+that clock, so that the Vita's usual 333 MHz plays well; underclocked runs are compared with each
+other. At 222 MHz a frame runs some 6 ticks (the simulation stays at 60 Hz), so whatever the game
+thread saves a frame shortens the frame about three times as much.
+
+Test 95 against test 94 (and test 93 where test 94's touches changed the HUD): most sections 2 to 9%
+faster (Phendrana Shorelines 9.0 FPS where 8.8; Main Quarry 8.9 where 8.5; Reflecting Pool 17.1 where
+16.3 in test 93); the game thread's drawing 1 to 4 ms a frame shorter (the skinning's hand-offs woke
+their worker more cheaply). The particle steps' hand-offs: Lava Lake 0.78 ms a frame where they took
+2.55, Hydra 0.92 where 2.06, Main Quarry 0.33 where 1.38; a submit that wakes a worker 24 to 31 us
+(one kernel call, where the condition variable took some 46).
+
+But the looks: the fourth core's side worker, awake in the Think window, slept 780 to 950 us a look
+where it asked for 50 (the Vita's kernel sleeps 0.8 ms at the least), and a job handed to it waited
+for its look to end: the game thread ran more of its steps itself (Lava Lake 43 a second where 31,
+Shorelines 41 where 15, Phazon Processing Center 63 where 35), the drain at the Think window's end
+grew (Lava Lake 4.2 ms a frame where 2.7, Main Quarry 3.3 where 2.2), and Lava Lake stayed at 9.1 FPS
+(9.2 in test 94).
+
+This test:
+- **The looks taken out**: the fourth core's side worker sleeps on its semaphore in the Think window
+  too, as out of it; a hand-off to it wakes it (one kernel call). GXPortSideJobsAwake is gone.
+- **The core 0 helper's ordered jobs wait on its condition** (a draw sync token, after every job
+  before it, some of which the FIFO processor runs itself): the end of the job before wakes it, where
+  it slept 20 us at a time (a millisecond or so on the Vita). Its [side jobs] line counts those waits.
+
+What to look for in test 96 (at 222 MHz, against tests 94 and 95):
+- The game thread's steals of the side workers' steps and the drain back to test 94's (Lava Lake 2.7
+  ms a frame, Main Quarry 2.2), the hand-offs near test 95's (more of them wake a worker now: 30 us
+  each), the end of the scene back to 0.3 ms where test 95 had 1 to 3; Lava Lake above 9.2 FPS, the
+  rest at least as in test 95.
+- The core 0 helper's line: how many ordered jobs waited, and how long.

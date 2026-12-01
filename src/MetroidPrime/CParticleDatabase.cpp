@@ -702,12 +702,7 @@ void CParticleDatabase::PortUnlinkPending() {
   }
 }
 
-void CParticleDatabase::PortSetAsyncWindow(bool open) {
-  sPortAsyncWindow = open;
-  // The fourth core's side worker stays awake while the window is open (0.46.0 test 95): this window
-  // is the first CStateManager opens and the last it closes.
-  GXPortSideJobsAwake(open ? GX_TRUE : GX_FALSE);
-}
+void CParticleDatabase::PortSetAsyncWindow(bool open) { sPortAsyncWindow = open; }
 
 void CParticleDatabase::PortFinishAll() {
   while (sPortPendingHead != nullptr) {
