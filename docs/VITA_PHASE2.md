@@ -6769,3 +6769,35 @@ What to look for in test 98 (at 222 MHz): Hydra's and the Mines' ground moves sp
 triangles and the actors near, meshes against the rest; how many triangles a frame, and how many the
 filter turns away (what the material-first cut saves); the step down back to test 95's (Hydra 4.2 ms a
 frame) or under.
+
+## 0.46.0 test 99: each collision triangle's bounds kept per room, looked at first
+
+Test 98's probe (at 222 MHz) split the floor checks: the room's triangles are the cost, not the actors
+near. In Phendrana's Research Lab Hydra the cached checks' room part took 5.3 ms a frame (4.0 with
+collision infos, 1.3 yes or no) against the actors' 0.56 (meshes 0.17). They looked at some 2470 room
+triangles a frame there (the Main Quarry 1760 to 2220, Ice Ruins West 1440, the Frigate Crash Site
+1820), some 2.1 us each, and only 3% of them met the query's box; the filter turned away almost none
+(so the material looked at first saves nothing). A triangle's test reads its material, its two edges
+and its three corners from the room's arrays, scattered in memory, before its shape test turns it away.
+Sections 1 to 10 had the HUD's free-look display and the map again (touches); 11 to 19 as in test 97.
+
+The user: "Yes, the triangle bounds". This test:
+- **Each triangle's bounds kept per room** (CAreaOctTree::PortBuildTriangleBounds, when a room's
+  collision loads): six ushorts a triangle (12 bytes), its least and most x, y and z on a grid over
+  the room's collision vertices, rounded outward by a step more. The log says each room's count.
+- **Looked at first** in every cached triangle check (boxes and spheres, with collision infos or yes
+  or no, moving or not): a triangle whose bounds miss the query's box (grown by 2 cm, rounded outward
+  by a step too) is skipped before anything else of it is read. Why it finds the same: every one of
+  those checks turns away, by its own shape test, a triangle apart from the query's box on an axis
+  (TriBoxOverlap's axis tests; a sphere lies inside its box; the moving checks test the swept box);
+  the margins are far wider than the float error of those tests' sums. A skipped triangle is not
+  marked as seen by the check, which only matters to a later sight of it in the same check: skipped
+  too.
+- **The probe's self-check**: one skipped triangle in 64, on a probe run, put to the check's own shape
+  test, which must turn it away; the [collision] line counts the triangles skipped, those checked, and
+  those that met the query (0, or the bounds are wrong).
+
+What to look for in test 99 (at 222 MHz, against tests 95 and 98's sections 11 to 19): "met the query"
+0; most of the triangles skipped; "collision: the room's triangles" and the step down well down
+(Hydra 4.0 and 4.5 ms a frame in test 98), "Move CSpacePirate" and "SM: MovePlatforms + MoveDoors" with
+them; Hydra's, the Mines' and Ice Ruins West's FPS up; the rooms' bounds tables' sizes.

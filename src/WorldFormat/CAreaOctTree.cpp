@@ -6,6 +6,10 @@
 #include "rstl/auto_ptr.hpp"
 #include <string.h>
 #endif
+#ifdef TARGET_PC
+#include "port_log.h"
+#include <math.h>
+#endif
 
 static CAABox BoxFromIndex(int index, const CVector3f& a, const CVector3f& b, const CVector3f& c) {
   switch (index) {
@@ -136,6 +140,9 @@ void CAreaOctTree::MakeFromMemory(void* buf, const uint bufLen, CAreaOctTree** t
   tree->x44_polyEdges = tree->mNativeTriangleEdges.data();
   tree->x48_vertCount = tree->mNativeVertices.size();
   tree->x4c_verts = tree->mNativeVertices.data();
+#ifdef TARGET_PC
+  tree->PortBuildTriangleBounds();
+#endif
   *treeOut = tree.release();
 #else
   uint* materialHeader = reinterpret_cast< uint* >(treeBuf + treeSize);
@@ -165,6 +172,103 @@ void CAreaOctTree::MakeFromMemory(void* buf, const uint bufLen, CAreaOctTree** t
 #endif
   *valid = true;
 }
+
+#ifdef TARGET_PC
+namespace {
+// A value's place on the grid, rounded down (low) or up (high) and a step further out, within 0-65535.
+// One not on the grid at all (not a number) takes the whole range: never skipped by it.
+ushort PortGridLow(float value, float origin, float scale) {
+  const float g = (value - origin) * scale;
+  if (!(g >= -2.f && g <= 65537.f)) {
+    return 0;
+  }
+  const int q = static_cast< int >(floorf(g)) - 1;
+  return static_cast< ushort >(q < 0 ? 0 : q > 65535 ? 65535 : q);
+}
+
+ushort PortGridHigh(float value, float origin, float scale) {
+  const float g = (value - origin) * scale;
+  if (!(g >= -2.f && g <= 65537.f)) {
+    return 65535;
+  }
+  const int q = static_cast< int >(ceilf(g)) + 1;
+  return static_cast< ushort >(q < 0 ? 0 : q > 65535 ? 65535 : q);
+}
+} // namespace
+
+void CAreaOctTree::PortBuildTriangleBounds() {
+  const uint triCount = x40_polyCount;
+  const uint vertCount = x48_vertCount;
+  if (triCount == 0 || vertCount == 0 || triCount > 65536) {
+    return;
+  }
+  // The grid: over all the room's collision vertices, so every triangle lies on it.
+  float lo[3] = {x4c_verts[0].GetX(), x4c_verts[0].GetY(), x4c_verts[0].GetZ()};
+  float hi[3] = {lo[0], lo[1], lo[2]};
+  for (uint i = 1; i < vertCount; ++i) {
+    for (int a = 0; a < 3; ++a) {
+      const float v = x4c_verts[i][a];
+      if (v < lo[a]) {
+        lo[a] = v;
+      }
+      if (v > hi[a]) {
+        hi[a] = v;
+      }
+    }
+  }
+  float scale[3];
+  for (int a = 0; a < 3; ++a) {
+    const float extent = hi[a] - lo[a];
+    scale[a] = extent > 0.f ? 65535.f / extent : 0.f;
+  }
+  mPortGridOrigin = CVector3f(lo[0], lo[1], lo[2]);
+  mPortGridScale = CVector3f(scale[0], scale[1], scale[2]);
+  mPortTriBounds.reserve(triCount * 6);
+  for (uint t = 0; t < triCount; ++t) {
+    ushort idx[3];
+    GetTriangleVertexIndices(static_cast< ushort >(t), idx);
+    for (int a = 0; a < 3; ++a) {
+      float least = x4c_verts[idx[0]][a];
+      if (x4c_verts[idx[1]][a] < least) {
+        least = x4c_verts[idx[1]][a];
+      }
+      if (x4c_verts[idx[2]][a] < least) {
+        least = x4c_verts[idx[2]][a];
+      }
+      mPortTriBounds.push_back(PortGridLow(least, lo[a], scale[a]));
+    }
+    for (int a = 0; a < 3; ++a) {
+      float most = x4c_verts[idx[0]][a];
+      if (x4c_verts[idx[1]][a] > most) {
+        most = x4c_verts[idx[1]][a];
+      }
+      if (x4c_verts[idx[2]][a] > most) {
+        most = x4c_verts[idx[2]][a];
+      }
+      mPortTriBounds.push_back(PortGridHigh(most, lo[a], scale[a]));
+    }
+  }
+  PortLog::Write("port: a room's collision: %u triangles, their bounds kept in %u KiB\n", triCount,
+                 static_cast< uint >(triCount * 6 * sizeof(ushort) / 1024));
+}
+
+void CAreaOctTree::PortMakeTriQuery(const CAABox& box, PortTriQuery& q) const {
+  // Grown by 2 cm, far more than the float error of the checks' own sums at a room's coordinates.
+  const float margin = 0.02f;
+  for (int a = 0; a < 3; ++a) {
+    const float lo = (box.GetMinPoint()[a] - margin - mPortGridOrigin[a]) * mPortGridScale[a];
+    const float hi = (box.GetMaxPoint()[a] + margin - mPortGridOrigin[a]) * mPortGridScale[a];
+    if (lo >= -1.0e8f && lo <= 1.0e8f && hi >= -1.0e8f && hi <= 1.0e8f) {
+      q.min[a] = static_cast< int >(floorf(lo)) - 1;
+      q.max[a] = static_cast< int >(ceilf(hi)) + 1;
+    } else {
+      // A box off the grid by far, or not a number: nothing skipped on this axis.
+      q.min[a] = -0x40000000;
+      q.max[a] = 0x40000000;
+    }
+  }
+}
+#endif
 
 CCollisionSurface CAreaOctTree::GetMasterListTriangle(ushort idx) const {
   int start = idx * 3;

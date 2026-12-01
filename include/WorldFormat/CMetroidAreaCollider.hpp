@@ -141,7 +141,8 @@ public:
                                    COctreeLeafCache& leafCache);
 #ifdef TARGET_PC
   // 0.46.0 test 98: the cached triangle checks' counts since the last call (the log's [collision]).
-  static void PortTakeTriangleStats(uint& seen, uint& passed, uint& met, uint& clipped);
+  static void PortTakeTriangleStats(uint& seen, uint& passed, uint& met, uint& clipped, uint& skipped,
+                                    uint& checked, uint& violated);
 #endif
   static bool AABoxCollisionCheckBoolean(const CAreaOctTree& octTree, const CAABox& aabb,
                                          const CMaterialFilter& filter);

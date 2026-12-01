@@ -13,7 +13,7 @@
 
 #include "WorldFormat/CCollisionEdge.hpp"
 
-#if TARGET_LITTLE_ENDIAN
+#if TARGET_LITTLE_ENDIAN || defined(TARGET_PC)
 #include "rstl/vector.hpp"
 #endif
 
@@ -106,6 +106,25 @@ public:
 
   const CVector3f& GetVert(int idx) const { return x4c_verts[idx]; }
   uint PortTriangleCount() const { return x40_polyCount; }
+#ifdef TARGET_PC
+  // 0.46.0 test 99: each triangle's bounds, kept per room as six ushorts (its least x, y and z, then
+  // its most) on a grid over the room's collision vertices, rounded outward by a step more.
+  // CMetroidAreaCollider's cached checks look at them before anything else of a triangle and skip one
+  // whose bounds miss the query's box (grown by 2 cm, and rounded outward by a step more too): a
+  // triangle apart from the box on an axis is one the checks' own shape tests turn away.
+  struct PortTriQuery {
+    int min[3];
+    int max[3];
+  };
+  void PortBuildTriangleBounds();
+  bool PortHasTriangleBounds() const { return mPortTriBounds.size() != 0; }
+  void PortMakeTriQuery(const CAABox& box, PortTriQuery& query) const;
+  bool PortTriangleMissed(ushort tri, const PortTriQuery& q) const {
+    const ushort* b = mPortTriBounds.data() + tri * 6;
+    return b[0] > q.max[0] || b[3] < q.min[0] || b[1] > q.max[1] || b[4] < q.min[1] || b[2] > q.max[2] ||
+           b[5] < q.min[2];
+  }
+#endif
   const CCollisionEdge& GetEdge(int idx) const { return x3c_edges[idx]; }
   uint GetVertMaterial(int idx) const { return x28_materials[x2c_vertMats[idx]]; }
   uint GetEdgeMaterial(int idx) const { return x28_materials[x30_edgeMats[idx]]; }
@@ -138,6 +157,11 @@ private:
   rstl::vector< CCollisionEdge > mNativeEdges;
   rstl::vector< ushort > mNativeTriangleEdges;
   rstl::vector< CVector3f > mNativeVertices;
+#endif
+#ifdef TARGET_PC
+  rstl::vector< ushort > mPortTriBounds;
+  CVector3f mPortGridOrigin;
+  CVector3f mPortGridScale;
 #endif
 };
 #if TARGET_BIG_ENDIAN

@@ -1450,14 +1450,17 @@ int CMain::RsMain(int argc, const char* const* argv) {
             {
               // 0.46.0 test 98: what the collision checks looked at: the room's triangles in the
               // cached checks, and the actors near tested by the dynamic ones.
-              uint seen, passed, met, clipped, meshes, others;
-              CMetroidAreaCollider::PortTakeTriangleStats(seen, passed, met, clipped);
+              uint seen, passed, met, clipped, skipped, checked, violated, meshes, others;
+              CMetroidAreaCollider::PortTakeTriangleStats(seen, passed, met, clipped, skipped, checked, violated);
               CGameCollision::PortTakeActorTestStats(meshes, others);
+              // 0.46.0 test 99: and those skipped by their bounds, with the probe's self-check of them.
               PortLog::Write("[collision] per frame: the cached checks looked at %.1f room triangles (%.1f passed "
-                             "the filter, %.1f met the query's shape, %.1f clipped: collisions); the dynamic "
-                             "checks tested %.1f actors near that are meshes (OBB tree groups), %.1f others\n",
-                             seen / frames, passed / frames, met / frames, clipped / frames, meshes / frames,
-                             others / frames);
+                             "the filter, %.1f met the query's shape, %.1f clipped: collisions) and skipped %.1f "
+                             "by their bounds (self-check: %u of those put to the full test, %u met the query); "
+                             "the dynamic checks tested %.1f actors near that are meshes (OBB tree groups), "
+                             "%.1f others\n",
+                             seen / frames, passed / frames, met / frames, clipped / frames, skipped / frames,
+                             checked, violated, meshes / frames, others / frames);
             }
             {
               // 0.42.0 test 22: MusyX's lock, which the mixer held through its whole mix and every

@@ -8,6 +8,9 @@
 
 #include <math.h>
 #include <string.h>
+#ifdef TARGET_PC
+#include "port_probe.h"
+#endif
 
 static uint gCalledClip = 0;
 static uint gRejectedByClip = 0;
@@ -76,13 +79,42 @@ static uint sPortTrianglesSeen = 0;
 static uint sPortTrianglesPassed = 0;
 static uint sPortTrianglesMet = 0;
 static uint sPortTrianglesClipped = 0;
+// 0.46.0 test 99: the triangles skipped by their bounds, and the probe's self-check of them.
+static uint sPortTrianglesSkipped = 0;
+static uint sPortSkipChecks = 0;
+static uint sPortSkipViolations = 0;
+static uint sPortSkipTick = 0;
 
-void CMetroidAreaCollider::PortTakeTriangleStats(uint& seen, uint& passed, uint& met, uint& clipped) {
+void CMetroidAreaCollider::PortTakeTriangleStats(uint& seen, uint& passed, uint& met, uint& clipped,
+                                                 uint& skipped, uint& checked, uint& violated) {
   seen = sPortTrianglesSeen;
   passed = sPortTrianglesPassed;
   met = sPortTrianglesMet;
   clipped = sPortTrianglesClipped;
+  skipped = sPortTrianglesSkipped;
+  checked = sPortSkipChecks;
+  violated = sPortSkipViolations;
   sPortTrianglesSeen = sPortTrianglesPassed = sPortTrianglesMet = sPortTrianglesClipped = 0;
+  sPortTrianglesSkipped = sPortSkipChecks = sPortSkipViolations = 0;
+}
+
+// A triangle skipped by its bounds, counted; on a probe run one in 64 is put to the check's own shape
+// test (the box's, or the sphere's when there is one), which must turn it away.
+static void PortSkipped(bool probe, const CAreaOctTree& owner, ushort tri, const CVector3f& center,
+                        const CVector3f& halfExtent, const CSphere* sphere) {
+  ++sPortTrianglesSkipped;
+  if (!probe || (++sPortSkipTick & 63) != 0) {
+    return;
+  }
+  ++sPortSkipChecks;
+  const CCollisionSurface surf = owner.GetMasterListTriangle(tri);
+  const bool met =
+      sphere != nullptr
+          ? CollisionUtil::TriSphereOverlap(*sphere, surf.GetVert(0), surf.GetVert(1), surf.GetVert(2))
+          : CollisionUtil::TriBoxOverlap(center, halfExtent, surf.GetVert(0), surf.GetVert(1), surf.GetVert(2));
+  if (met) {
+    ++sPortSkipViolations;
+  }
 }
 #endif
 
@@ -176,6 +208,16 @@ bool CMetroidAreaCollider::AABoxCollisionCheck_Cached(const COctreeLeafCache& le
   CVector3f center = aabb.GetCenterPoint();
   CVector3f halfExtent = aabb.GetHalfExtent();
   bool ret = false;
+#ifdef TARGET_PC
+  // 0.46.0 test 99: the query's box on the room's triangle grid (CAreaOctTree::PortMakeTriQuery).
+  const CAreaOctTree& portTree = leafCache.GetOctTree();
+  const bool portBounded = portTree.PortHasTriangleBounds();
+  CAreaOctTree::PortTriQuery portQuery;
+  if (portBounded) {
+    portTree.PortMakeTriQuery(aabb, portQuery);
+  }
+  const bool portProbe = PortProbe::Active();
+#endif
 
   for (int i = 0; i < leafCache.GetNumLeaves(); ++i) {
     const CAreaOctTree::Node& node = leafCache.GetLeaf(i);
@@ -186,6 +228,13 @@ bool CMetroidAreaCollider::AABoxCollisionCheck_Cached(const COctreeLeafCache& le
       for (int j = 0; j < size; ++j) {
         ++gTrianglesProcessed;
         ushort triIdx = listRef.GetAt(j);
+#ifdef TARGET_PC
+        // 0.46.0 test 99: a triangle whose bounds miss the query's box, skipped before anything else.
+        if (portBounded && &owner == &portTree && owner.PortTriangleMissed(triIdx, portQuery)) {
+          PortSkipped(portProbe, owner, triIdx, center, halfExtent, nullptr);
+          continue;
+        }
+#endif
         if (sDupPrimitiveCheckCount == sDupTriangleList[triIdx]) {
           ++gDupTrianglesProcessed;
         } else {
@@ -427,6 +476,16 @@ bool CMetroidAreaCollider::AABoxCollisionCheckBoolean_Cached(const COctreeLeafCa
                                                              const CMaterialFilter& filter) {
   CVector3f center = aabb.GetCenterPoint();
   CVector3f halfExtent = aabb.GetHalfExtent();
+#ifdef TARGET_PC
+  // 0.46.0 test 99: the query's box on the room's triangle grid (CAreaOctTree::PortMakeTriQuery).
+  const CAreaOctTree& portTree = leafCache.GetOctTree();
+  const bool portBounded = portTree.PortHasTriangleBounds();
+  CAreaOctTree::PortTriQuery portQuery;
+  if (portBounded) {
+    portTree.PortMakeTriQuery(aabb, portQuery);
+  }
+  const bool portProbe = PortProbe::Active();
+#endif
 
   for (int i = 0; i < leafCache.GetNumLeaves(); ++i) {
     const CAreaOctTree::Node& node = leafCache.GetLeaf(i);
@@ -439,6 +498,11 @@ bool CMetroidAreaCollider::AABoxCollisionCheckBoolean_Cached(const COctreeLeafCa
 #ifdef TARGET_PC
         // 0.46.0 test 98: the material first, the triangle built only for one the filter passes.
         const ushort triIdx = list.GetAt(j);
+        // 0.46.0 test 99: a triangle whose bounds miss the query's box, skipped before anything else.
+        if (portBounded && &owner == &portTree && owner.PortTriangleMissed(triIdx, portQuery)) {
+          PortSkipped(portProbe, owner, triIdx, center, halfExtent, nullptr);
+          continue;
+        }
         ++sPortTrianglesSeen;
         if (filter.Passes(CMaterialList(owner.GetTriangleMaterial(triIdx)))) {
           ++sPortTrianglesPassed;
@@ -535,6 +599,16 @@ bool CMetroidAreaCollider::SphereCollisionCheck_Cached(const COctreeLeafCache& l
   bool ret = false;
   CVector3f point = CVector3f::Zero();
   CVector3f normal = CVector3f::Zero();
+#ifdef TARGET_PC
+  // 0.46.0 test 99: the query's box on the room's triangle grid (CAreaOctTree::PortMakeTriQuery).
+  const CAreaOctTree& portTree = leafCache.GetOctTree();
+  const bool portBounded = portTree.PortHasTriangleBounds();
+  CAreaOctTree::PortTriQuery portQuery;
+  if (portBounded) {
+    portTree.PortMakeTriQuery(aabb, portQuery);
+  }
+  const bool portProbe = PortProbe::Active();
+#endif
 
   for (int i = 0; i < leafCache.GetNumLeaves(); ++i) {
     const CAreaOctTree::Node& node = leafCache.GetLeaf(i);
@@ -545,6 +619,13 @@ bool CMetroidAreaCollider::SphereCollisionCheck_Cached(const COctreeLeafCache& l
       for (int j = 0; j < size; ++j) {
         ++gTrianglesProcessed;
         ushort triIdx = list.GetAt(j);
+#ifdef TARGET_PC
+        // 0.46.0 test 99: a triangle whose bounds miss the query's box, skipped before anything else.
+        if (portBounded && &owner == &portTree && owner.PortTriangleMissed(triIdx, portQuery)) {
+          PortSkipped(portProbe, owner, triIdx, CVector3f::Zero(), CVector3f::Zero(), &sphere);
+          continue;
+        }
+#endif
         if (sDupPrimitiveCheckCount == sDupTriangleList[triIdx]) {
           ++gDupTrianglesProcessed;
         } else {
@@ -623,6 +704,16 @@ bool CMetroidAreaCollider::SphereCollisionCheckBoolean_Cached(const COctreeLeafC
                                                               const CAABox& aabb,
                                                               const CSphere& sphere,
                                                               const CMaterialFilter& filter) {
+#ifdef TARGET_PC
+  // 0.46.0 test 99: the query's box on the room's triangle grid (CAreaOctTree::PortMakeTriQuery).
+  const CAreaOctTree& portTree = leafCache.GetOctTree();
+  const bool portBounded = portTree.PortHasTriangleBounds();
+  CAreaOctTree::PortTriQuery portQuery;
+  if (portBounded) {
+    portTree.PortMakeTriQuery(aabb, portQuery);
+  }
+  const bool portProbe = PortProbe::Active();
+#endif
   for (int i = 0; i < leafCache.GetNumLeaves(); ++i) {
     const CAreaOctTree::Node& node = leafCache.GetLeaf(i);
     if (aabb.DoBoundsOverlap(node.GetBoundingBox())) {
@@ -634,6 +725,11 @@ bool CMetroidAreaCollider::SphereCollisionCheckBoolean_Cached(const COctreeLeafC
 #ifdef TARGET_PC
         // 0.46.0 test 98: the material first, the triangle built only for one the filter passes.
         const ushort triIdx = list.GetAt(j);
+        // 0.46.0 test 99: a triangle whose bounds miss the query's box, skipped before anything else.
+        if (portBounded && &owner == &portTree && owner.PortTriangleMissed(triIdx, portQuery)) {
+          PortSkipped(portProbe, owner, triIdx, CVector3f::Zero(), CVector3f::Zero(), &sphere);
+          continue;
+        }
         ++sPortTrianglesSeen;
         if (filter.Passes(CMaterialList(owner.GetTriangleMaterial(triIdx)))) {
           ++sPortTrianglesPassed;
@@ -694,6 +790,16 @@ bool CMetroidAreaCollider::MovingSphereCollisionCheck_Cached(
   CVector3f center = movedAABB.GetCenterPoint();
   CVector3f extent = movedAABB.GetHalfExtent();
   bool ret = false;
+#ifdef TARGET_PC
+  // 0.46.0 test 99: the query's box on the room's triangle grid (CAreaOctTree::PortMakeTriQuery).
+  const CAreaOctTree& portTree = leafCache.GetOctTree();
+  const bool portBounded = portTree.PortHasTriangleBounds();
+  CAreaOctTree::PortTriQuery portQuery;
+  if (portBounded) {
+    portTree.PortMakeTriQuery(movedAABB, portQuery);
+  }
+  const bool portProbe = PortProbe::Active();
+#endif
 
   for (int i = 0; i < leafCache.GetNumLeaves(); ++i) {
     const CAreaOctTree::Node& node = leafCache.GetLeaf(i);
@@ -703,6 +809,13 @@ bool CMetroidAreaCollider::MovingSphereCollisionCheck_Cached(
       int listSize = list.GetSize();
       for (int j = 0; j < listSize; ++j) {
         ushort triIdx = list.GetAt(j);
+#ifdef TARGET_PC
+        // 0.46.0 test 99: a triangle whose bounds miss the query's box, skipped before anything else.
+        if (portBounded && &owner == &portTree && owner.PortTriangleMissed(triIdx, portQuery)) {
+          PortSkipped(portProbe, owner, triIdx, center, extent, nullptr);
+          continue;
+        }
+#endif
         if (sDupPrimitiveCheckCount != sDupTriangleList[triIdx]) {
           sDupTriangleList[triIdx] = sDupPrimitiveCheckCount;
           ++gTrianglesProcessed;
@@ -886,6 +999,16 @@ bool CMetroidAreaCollider::MovingAABoxCollisionCheck_Cached(
 
   CVector3f normal(CVector3f::Zero());
   CVector3f point(CVector3f::Zero());
+#ifdef TARGET_PC
+  // 0.46.0 test 99: the query's box on the room's triangle grid (CAreaOctTree::PortMakeTriQuery).
+  const CAreaOctTree& portTree = leafCache.GetOctTree();
+  const bool portBounded = portTree.PortHasTriangleBounds();
+  CAreaOctTree::PortTriQuery portQuery;
+  if (portBounded) {
+    portTree.PortMakeTriQuery(movedAABB, portQuery);
+  }
+  const bool portProbe = PortProbe::Active();
+#endif
 
   for (int i = 0; i < leafCache.GetNumLeaves(); ++i) {
     const CAreaOctTree::Node& node = leafCache.GetLeaf(i);
@@ -895,6 +1018,13 @@ bool CMetroidAreaCollider::MovingAABoxCollisionCheck_Cached(
       int listSize = list.GetSize();
       for (int j = 0; j < listSize; ++j) {
         ushort triIdx = list.GetAt(j);
+#ifdef TARGET_PC
+        // 0.46.0 test 99: a triangle whose bounds miss the query's box, skipped before anything else.
+        if (portBounded && &owner == &portTree && owner.PortTriangleMissed(triIdx, portQuery)) {
+          PortSkipped(portProbe, owner, triIdx, center, extent, nullptr);
+          continue;
+        }
+#endif
         if (sDupPrimitiveCheckCount != sDupTriangleList[triIdx]) {
           sDupTriangleList[triIdx] = sDupPrimitiveCheckCount;
           ++gTrianglesProcessed;
