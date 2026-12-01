@@ -108,6 +108,23 @@ private:
   CStateManager* xPortMgr = nullptr;
   bool xPortPending = false; // the third part is still to run
   CParticleDatabase* xPortNextPending = nullptr;
+
+  // 0.46.0 test 93: effects' states asked for while the update is pending (SetParticleEffectState),
+  // applied in their order as the update finishes (PortFinish), right after its third part: where the
+  // call finished the update itself first, and so waited for the step it had just handed the side
+  // worker (or ran it). A Puffer's gas jets switch in its Think right after its update: Magmoor's Lava
+  // Lake waited 1 to 1.6 times a frame, 0.3 to 0.5 ms (test 91). A name too long for the slot or a
+  // full queue takes the old way, which finishes (and applies those before it) first.
+  struct PortStateChange {
+    CStateManager* mgr;
+    bool active;
+    char name[27];
+  };
+  static const int kPortStateChanges = 4;
+  PortStateChange xPortStates[kPortStateChanges];
+  uchar xPortStateCount = 0;
+  void PortApplyStates();
+  void ApplyParticleEffectState(const rstl::string& name, bool active, CStateManager& mgr);
 #endif
   static void SetModulationColorAllActiveEffectsForParticleDB(const CColor& color, DrawMap& map);
   static void SuspendAllActiveEffectsForParticleDB(CStateManager& mgr, DrawMap& map);

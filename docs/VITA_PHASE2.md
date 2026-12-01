@@ -6550,3 +6550,38 @@ What to look for in test 92:
   SM: CrossTouchActors down in Hydra, Lava Lake, Main Plaza, the Phazon Processing Center and Main
   Quarry (some 1 to 1.5 ms a frame in the first two).
 - Compare against tests 90 and 91 both: test 91's run was slower on the FIFO and render threads.
+
+## 0.46.0 test 93: the Puffers' jet switches no longer wait for their step; an enemy's Think timed
+
+Test 92's probe was run with the Vita underclocked (the user: "I underclocked my Vita to test the
+performance"): the port asks for the ARM at 444 MHz (bus 222, GPU 222, crossbar 166), and there the
+GPU's time a frame was as before while the FIFO thread and the render worker took twice theirs on the
+same work and the game thread 1.7 to 2 times (the CPU about 222 MHz); 8 to 16 FPS, the simulation
+behind (a section 32 to 44 s). Within that run the sorted lists' queries slowed as the zones test 92
+did not touch did (x1.61 to 1.85 against x1.69 to 1.93): the branchless searches no gain either, as
+the copies in test 91; a query's time is the dependent loads' latency, kept (exact, neutral).
+
+Magmoor's Lava Lake (test 91, full clock): the entities' Think 10.4 ms a frame, the Puffers' 4.0 of it,
+some 119 us a Think, 12 of them a tick. Of a Puffer's: its particles some 51 us (CAnimData::Advance-
+Particles: the 14 gas jets placed, 17 us, the last step finished, 13), its animation 16; the rest
+unnamed. 480 particle systems stepped a frame there (12 Puffers, 14 jets, 2.8 ticks), on the side
+worker; the game thread waited for those steps 1 to 1.6 times a frame, 0.3 to 0.5 ms: a Puffer's jets
+switch (UpdateJets: SetParticleEffectState) right after its update handed its step to the side
+worker, and every database call finished the update first, waiting for that step (or running it).
+
+The user: "Yes, the Puffers". This test:
+- **Effect states queued while their update is pending** (CParticleDatabase::SetParticleEffectState):
+  kept in the database (4 at most, names under 27 characters) and applied in their order as the update
+  finishes (PortFinish), right after its third part, where the call had finished it itself; nothing
+  reads the database in between without finishing it first, so the states land as they did. A full
+  queue or a longer name takes the old way (which applies those before it first).
+- **Timed**: an enemy's Think ("enemy think: all of it", the body controller, the animation, the state
+  machine, the move, knockback and prediction), the Puffer's jets ("Puffer think: the gas jets", "a
+  jet switched"), an actor's animation update ("actor animation: advanced", "the sound emitters and
+  events"), the step handed to the side worker, a wait for it, the queued states applied.
+
+What to look for in test 93 (at the usual clock):
+- The [particles] line's "waited for" in Lava Lake near 0 (was 1 to 1.6 a frame, 0.3 to 0.5 ms), SM:
+  Think and [sthink] Think CPuffer lower there by about as much.
+- The new zones: where the rest of a Puffer's Think goes (body controller, state machine, the jets),
+  for the next cuts.

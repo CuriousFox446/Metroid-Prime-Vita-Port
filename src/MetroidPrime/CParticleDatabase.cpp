@@ -12,6 +12,7 @@
 #include "port_profile.h"
 #include <dolphin/gx/GXExtra.h>
 #include <chrono>
+#include <cstring>
 
 // Every method but the description caches finishes a pending update first (see Update).
 #define PORT_DB_FINISH() PortFinishConst()
@@ -319,6 +320,24 @@ CParticleGenInfo* CParticleDatabase::GetParticleEffect(const rstl::string& name)
 
 void CParticleDatabase::SetParticleEffectState(const rstl::string& name, bool active,
                                                CStateManager& mgr) {
+#ifdef TARGET_PC
+  // 0.46.0 test 93: while the update is pending, queued for its finish (xPortStates).
+  if (xPortPending && xPortStateCount < kPortStateChanges &&
+      name.size() < sizeof(xPortStates[0].name)) {
+    PortStateChange& change = xPortStates[xPortStateCount++];
+    change.mgr = &mgr;
+    change.active = active;
+    std::memcpy(change.name, name.c_str(), name.size());
+    change.name[name.size()] = '\0';
+    return;
+  }
+  PORT_DB_FINISH();
+  ApplyParticleEffectState(name, active, mgr);
+}
+
+void CParticleDatabase::ApplyParticleEffectState(const rstl::string& name, bool active,
+                                                 CStateManager& mgr) {
+#endif
   PORT_DB_FINISH();
   CParticleGenInfo* effect = GetParticleEffect(name);
   if (effect != nullptr) {
@@ -373,6 +392,7 @@ void CParticleDatabase::Update(float dt, const CPoseAsTransforms& pose,
     PortLinkPending();
     if (any) {
       // The second, on the side worker; without one, here (and every update whole from now on).
+      PORT_ZONE_TIMED("particles: the step handed to the side worker (GXPortSideJobSubmitAny)");
       xPortJob = GXPortSideJobSubmitAny(&CParticleDatabase::PortStepJob, this);
       if (xPortJob != 0) {
         ++sPortStatAsync;
@@ -598,6 +618,8 @@ void CParticleDatabase::PortFinish() {
   PortUnlinkPending();
   if (xPortJob != 0) {
     if (!GXPortSideJobDone(xPortJob)) {
+      // 0.46.0 test 93: the wait timed (the step not done yet when its update is finished).
+      PORT_ZONE_TIMED("particles: waited for the side worker's step (GXPortSideJobWait)");
       const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
       GXPortSideJobWait(xPortJob);
       ++sPortStatWaited;
@@ -617,6 +639,20 @@ void CParticleDatabase::PortFinish() {
   PortFinishParticleGenDB(dt, mgr, xa0_lastDraw, false);
   xb4_25_anySystemsDrawnWithModel = x50_firstDrawLoop.size() || x64_lastDrawLoop.size() ||
                                     x8c_firstDraw.size() || xa0_lastDraw.size();
+  // 0.46.0 test 93: the states asked for meanwhile, as the calls would have applied them here.
+  if (xPortStateCount != 0) {
+    PortApplyStates();
+  }
+}
+
+void CParticleDatabase::PortApplyStates() {
+  PORT_ZONE_TIMED("particles: effect states applied at the update's finish");
+  const int count = xPortStateCount;
+  xPortStateCount = 0;
+  for (int i = 0; i < count; ++i) {
+    const PortStateChange& change = xPortStates[i];
+    ApplyParticleEffectState(rstl::string_l(change.name), change.active, *change.mgr);
+  }
 }
 
 void CParticleDatabase::PortLinkPending() {

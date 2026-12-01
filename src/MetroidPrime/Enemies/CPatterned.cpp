@@ -2,6 +2,12 @@
 
 #include <math.h>
 
+#ifdef TARGET_PC
+#include "port_profile.h"
+#else
+#define PORT_ZONE_TIMED(name)
+#endif
+
 #include "Collision/CCollisionInfoList.hpp"
 #include "Collision/CMaterialList.hpp"
 #include "Kyoto/Animation/CPASAnimParmData.hpp"
@@ -793,6 +799,10 @@ void CPatterned::Think(float dt, CStateManager& mgr) {
   if (!GetActive()) {
     return;
   }
+  // 0.46.0 test 93: an enemy's Think in parts (Magmoor's Puffers: 119 us a Think in test 89's probe,
+  // 4 ms a frame in Lava Lake): all of it, the body controller, the animation, the state machine, and
+  // the move, knockback and prediction; the start (frozen, death, shock, fire) is the rest.
+  PORT_ZONE_TIMED("enemy think: all of it (CPatterned::Think)");
 
   if (x402_30_updateThermalFrozenState) {
     UpdateThermalFrozenState(x450_bodyController->GetPercentageFrozen() == 0.f);
@@ -915,21 +925,31 @@ void CPatterned::Think(float dt, CStateManager& mgr) {
     thinkDt = dt * CalcDyingThinkRate();
   }
 
-  x450_bodyController->Update(thinkDt, mgr);
-  x450_bodyController->MultiplyPlaybackRate(x3b4_speed);
+  {
+    PORT_ZONE_TIMED("enemy think: the body controller (CBodyController::Update)");
+    x450_bodyController->Update(thinkDt, mgr);
+    x450_bodyController->MultiplyPlaybackRate(x3b4_speed);
+  }
 
-  reinterpret_cast< CAdvancementDeltas& >(x434_posDelta) =
-      UpdateAnimation(thinkDt, mgr, !x450_bodyController->IsFrozen());
+  {
+    PORT_ZONE_TIMED("enemy think: the animation (UpdateAnimation)");
+    reinterpret_cast< CAdvancementDeltas& >(x434_posDelta) =
+        UpdateAnimation(thinkDt, mgr, !x450_bodyController->IsFrozen());
+  }
 
   if (x403_25_enableStateMachine && x450_bodyController->GetPercentageFrozen() < 1.f) {
+    PORT_ZONE_TIMED("enemy think: the state machine (CStateMachineState::Update)");
     x330_stateMachineState.Update(mgr, *this, thinkDt);
   }
 
-  ThinkAboutMove(thinkDt);
+  {
+    PORT_ZONE_TIMED("enemy think: the move, knockback, prediction (ThinkAboutMove ...)");
+    ThinkAboutMove(thinkDt);
 
-  x460_knockBackController.Update(thinkDt, mgr, *this);
+    x460_knockBackController.Update(thinkDt, mgr, *this);
 
-  x4e4_latestPredictedTranslation = GetTranslation() + PredictMotion(thinkDt).GetTranslation();
+    x4e4_latestPredictedTranslation = GetTranslation() + PredictMotion(thinkDt).GetTranslation();
+  }
 
   x328_26_solidCollision = false;
 

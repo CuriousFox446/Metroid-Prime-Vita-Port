@@ -1,5 +1,11 @@
 #include "MetroidPrime/CActor.hpp"
 
+#ifdef TARGET_PC
+#include "port_profile.h"
+#else
+#define PORT_ZONE_TIMED(name)
+#endif
+
 #include "MetaRender/CCubeRenderer.hpp"
 #include "MetroidPrime/CActorLights.hpp"
 #include "MetroidPrime/CActorModelParticles.hpp"
@@ -129,8 +135,18 @@ CActor::CActor(const TUniqueId uid, const bool active, const rstl::string& name,
 CActor::~CActor() { RemoveEmitter(); }
 
 CAdvancementDeltas CActor::UpdateAnimation(float dt, CStateManager& mgr, bool advTree) {
+  // 0.46.0 test 93: an actor's animation update in parts: the tree advanced, the particles (their own
+  // zone, CAnimData::AdvanceParticles), then the sound emitters and the events (sound, user, particle).
+#ifdef TARGET_PC
+  CAdvancementDeltas result = [&] {
+    PORT_ZONE_TIMED("actor animation: advanced (AdvanceAnimation)");
+    return ModelData()->AdvanceAnimation(dt, mgr, GetAreaId(), advTree);
+  }();
+#else
   CAdvancementDeltas result = ModelData()->AdvanceAnimation(dt, mgr, GetAreaId(), advTree);
+#endif
   ModelData()->AdvanceParticles(GetTransform(), dt, mgr);
+  PORT_ZONE_TIMED("actor animation: the sound emitters and events (sound, user, particle)");
   UpdateSfxEmitters();
   if (HasAnimation()) {
     ushort maxVol = xd4_maxVol;

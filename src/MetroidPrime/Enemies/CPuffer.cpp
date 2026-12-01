@@ -7,6 +7,12 @@
 #include "MetroidPrime/Player/CPlayer.hpp"
 #include "MetroidPrime/ScriptObjects/CFire.hpp"
 
+#ifdef TARGET_PC
+#include "port_profile.h"
+#else
+#define PORT_ZONE_TIMED(name)
+#endif
+
 static const char* skGasJetLocators[] = {
     "GasJet01", "GasJet02", "GasJet03", "GasJet04", "GasJet05", "GasJet06", "GasJet07",
     "GasJet08", "GasJet09", "GasJet10", "GasJet11", "GasJet12", "GasJet13", "GasJet14",
@@ -106,7 +112,11 @@ void CPuffer::Death(CStateManager& mgr, const CVector3f& vec, EScriptObjectState
 void CPuffer::Think(float dt, CStateManager& mgr) {
   CPatterned::Think(dt, mgr);
 
-  UpdateJets(mgr);
+  {
+    // 0.46.0 test 93: its 14 gas jets aimed against its move, a jet's state set when it switches.
+    PORT_ZONE_TIMED("Puffer think: the gas jets (UpdateJets)");
+    UpdateJets(mgr);
+  }
   CVector3f moveVector = BodyCtrl()->GetCommandMgr().GetMoveVector();
 
   if (x5cc_ != GetDestObj()) {
@@ -138,6 +148,7 @@ void CPuffer::UpdateJets(CStateManager& mgr) {
       float ang = CMath::FastCosR(CAbsAngle::FromDegrees(45.f).AsRadians());
       bool enable = CVector3f::Dot(moveNorm, tmp) > ang;
       if (IsParticleEnabled(i) != enable) {
+        PORT_ZONE_TIMED("Puffer think: a jet switched (SetParticleEffectState)");
         AnimationData()->SetParticleEffectState(rstl::string_l(skGasJetLocators[i]), enable, mgr);
       }
 
