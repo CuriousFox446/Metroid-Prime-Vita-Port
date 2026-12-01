@@ -6585,3 +6585,36 @@ What to look for in test 93 (at the usual clock):
   Think and [sthink] Think CPuffer lower there by about as much.
 - The new zones: where the rest of a Puffer's Think goes (body controller, state machine, the jets),
   for the next cuts.
+
+## 0.46.0 test 94: the jets' switches through CAnimData without the copy, queued by their names' place
+
+Test 93's probe ran underclocked too (the startup clock line about twice as slow as at the usual clock,
+8 to 16 FPS), so it compares with test 92's: every thread and FPS as in test 92, the run held to its
+ticks a frame. Test 93's queue for effect states was never used ("particles: effect states applied at
+the update's finish" 0): a Puffer's jets switch through CAnimData::SetParticleEffectState, which copied
+its character's whole effect list (every effect's name and components, a heap block each) to find the
+effect, then set each component's state by the component's name, longer than the queue's slot. A switch
+was some 480 us there (1.9 a frame in Magmoor's Lava Lake), and the waits stayed (1 to 1.9 a frame).
+
+Test 93's zones, Lava Lake, underclocked: an enemy's Think is its animation (UpdateAnimation, 7.4 ms a
+frame of the enemies' 10.8: the particles and the animation tree), the body controller (1.3), the state
+machine (0.4) and the move, knockback and prediction (0.6) little; the Puffers' jets 1.8 (0.9 of it the
+switches). The particles' side: waiting at the end of the entities' Think for the side workers' steps
+2.76 ms a frame, handing the steps to them 1.49 (some 26 us a hand-off; Hydra 2.69), steps the game
+thread ran itself 2.0, waits 1.0; the side workers busy 21% (the fourth core) and 15% (core 0) of the
+time: most hand-offs wake a sleeping worker, and a step often has not begun when it is needed.
+
+The user: "Yes, the jets". This test:
+- **CAnimData::SetParticleEffectState reads the effect list where it is** (a reference to its
+  character's, as GetEffectList gives it, where it copied it): the same binary search on the same
+  list.
+- **Each component's state queued by its name's place** (CParticleDatabase::
+  PortSetParticleEffectStateKept): CAnimData's names are references into its character, which outlives
+  the database and its queue (declared before it), so the queue keeps the reference, of any length;
+  16 slots (a stopping Puffer turns all its lit jets off at once), one state manager for the queue;
+  other callers' names copied when under 11 characters. A full queue takes the old way.
+
+What to look for in test 94 (at the usual clock, or compared with tests 92 and 93 if underclocked):
+- "particles: effect states applied at the update's finish" now there in Lava Lake, "Puffer think: a
+  jet switched" down to a few microseconds a switch, "particles: waited for the side worker's step"
+  and the [particles] line's waits lower; SM: Think and [sthink] Think CPuffer lower with them.

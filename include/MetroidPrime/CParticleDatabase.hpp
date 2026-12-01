@@ -77,6 +77,9 @@ public:
   // For the log: updates since the last call that went to the side worker, those finished early
   // (something read the database before the drain) and waited there, and that wait in all.
   static void PortTakeAsyncStats(uint& async, uint& waited, uint& waitUs);
+  // 0.46.0 test 94: as SetParticleEffectState, for a name that outlives this database's pending update
+  // (CAnimData's: its character's effect components): queued by reference while it is pending.
+  void PortSetParticleEffectStateKept(const rstl::string& name, bool active, CStateManager& mgr);
 #else
   bool AreAnySystemsDrawnWithModel() const { return xb4_25_anySystemsDrawnWithModel; }
 #endif
@@ -113,16 +116,23 @@ private:
   // applied in their order as the update finishes (PortFinish), right after its third part: where the
   // call finished the update itself first, and so waited for the step it had just handed the side
   // worker (or ran it). A Puffer's gas jets switch in its Think right after its update: Magmoor's Lava
-  // Lake waited 1 to 1.6 times a frame, 0.3 to 0.5 ms (test 91). A name too long for the slot or a
-  // full queue takes the old way, which finishes (and applies those before it) first.
+  // Lake waited 1 to 1.6 times a frame, 0.3 to 0.5 ms (test 91). A full queue, another state manager
+  // than the queued ones', or a copied name too long for its slot takes the old way, which finishes
+  // (and applies those before it) first.
+  // 0.46.0 test 94: test 93's queue was never used: the jets come through CAnimData, which passes its
+  // effects' component names, longer than the slot was. A name that outlives the pending update
+  // (PortSetParticleEffectStateKept: CAnimData's, from its character) is queued by its place, of any
+  // length; 16 slots (a stopping Puffer turns all its lit jets off at once).
   struct PortStateChange {
-    CStateManager* mgr;
-    bool active;
-    char name[27];
+    const rstl::string* kept; // the name, where it outlives the pending update; else null
+    uchar active;
+    char name[11];            // else the name itself, copied
   };
-  static const int kPortStateChanges = 4;
+  static const int kPortStateChanges = 16;
   PortStateChange xPortStates[kPortStateChanges];
+  CStateManager* xPortStateMgr = nullptr; // the queued states' manager
   uchar xPortStateCount = 0;
+  bool PortQueueState(const rstl::string* kept, const rstl::string& name, bool active, CStateManager& mgr);
   void PortApplyStates();
   void ApplyParticleEffectState(const rstl::string& name, bool active, CStateManager& mgr);
 #endif

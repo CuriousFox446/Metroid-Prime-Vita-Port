@@ -1200,6 +1200,20 @@ void CAnimData::InitializeEffects(CStateManager& mgr, TAreaId areaId, const CVec
 }
 
 void CAnimData::SetParticleEffectState(const rstl::string& name, bool active, CStateManager& mgr) {
+#ifdef TARGET_PC
+  // 0.46.0 test 94: the character's effect list read where it is: its copy (every effect's name and
+  // components, a heap block each) was most of a Puffer jet's switch in test 93's probe. Each
+  // component's state goes to the database by its name's place in that list (GetComponentName is a
+  // reference into xc_charInfo), queued while the database's update is pending whatever its length:
+  // xc_charInfo is declared before x120_particleDB, so it outlives the database and its queue.
+  const auto& effects = xc_charInfo.GetEffectList();
+  const auto it = rstl::find_by_key(effects, name);
+  if (it != effects.end()) {
+    for (auto compIt = it->second.begin(); compIt != it->second.end(); ++compIt) {
+      x120_particleDB.PortSetParticleEffectStateKept(compIt->GetComponentName(), active, mgr);
+    }
+  }
+#else
   rstl::vector< rstl::pair< rstl::string, rstl::vector< CEffectComponent > > > effects =
       xc_charInfo.GetEffectList();
 
@@ -1213,6 +1227,7 @@ void CAnimData::SetParticleEffectState(const rstl::string& name, bool active, CS
       x120_particleDB.SetParticleEffectState(compIt->GetComponentName(), active, mgr);
     }
   }
+#endif
 }
 
 void CAnimData::SetParticleCEXTValue(const rstl::string& name, int index, float value) {

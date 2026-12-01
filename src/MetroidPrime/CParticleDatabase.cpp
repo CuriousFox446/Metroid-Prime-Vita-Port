@@ -322,17 +322,39 @@ void CParticleDatabase::SetParticleEffectState(const rstl::string& name, bool ac
                                                CStateManager& mgr) {
 #ifdef TARGET_PC
   // 0.46.0 test 93: while the update is pending, queued for its finish (xPortStates).
-  if (xPortPending && xPortStateCount < kPortStateChanges &&
-      name.size() < sizeof(xPortStates[0].name)) {
-    PortStateChange& change = xPortStates[xPortStateCount++];
-    change.mgr = &mgr;
-    change.active = active;
-    std::memcpy(change.name, name.c_str(), name.size());
-    change.name[name.size()] = '\0';
+  if (PortQueueState(nullptr, name, active, mgr)) {
     return;
   }
   PORT_DB_FINISH();
   ApplyParticleEffectState(name, active, mgr);
+}
+
+void CParticleDatabase::PortSetParticleEffectStateKept(const rstl::string& name, bool active,
+                                                       CStateManager& mgr) {
+  if (PortQueueState(&name, name, active, mgr)) {
+    return;
+  }
+  PORT_DB_FINISH();
+  ApplyParticleEffectState(name, active, mgr);
+}
+
+// True when the state was queued for the pending update's finish (see xPortStates).
+bool CParticleDatabase::PortQueueState(const rstl::string* kept, const rstl::string& name, bool active,
+                                       CStateManager& mgr) {
+  if (!xPortPending || xPortStateCount >= kPortStateChanges ||
+      (xPortStateCount != 0 && xPortStateMgr != &mgr) ||
+      (kept == nullptr && name.size() >= sizeof(xPortStates[0].name))) {
+    return false;
+  }
+  PortStateChange& change = xPortStates[xPortStateCount++];
+  change.kept = kept;
+  change.active = active ? 1 : 0;
+  if (kept == nullptr) {
+    std::memcpy(change.name, name.c_str(), name.size());
+    change.name[name.size()] = '\0';
+  }
+  xPortStateMgr = &mgr;
+  return true;
 }
 
 void CParticleDatabase::ApplyParticleEffectState(const rstl::string& name, bool active,
@@ -648,10 +670,15 @@ void CParticleDatabase::PortFinish() {
 void CParticleDatabase::PortApplyStates() {
   PORT_ZONE_TIMED("particles: effect states applied at the update's finish");
   const int count = xPortStateCount;
+  CStateManager& mgr = *xPortStateMgr;
   xPortStateCount = 0;
   for (int i = 0; i < count; ++i) {
     const PortStateChange& change = xPortStates[i];
-    ApplyParticleEffectState(rstl::string_l(change.name), change.active, *change.mgr);
+    if (change.kept != nullptr) {
+      ApplyParticleEffectState(*change.kept, change.active != 0, mgr);
+    } else {
+      ApplyParticleEffectState(rstl::string_l(change.name), change.active != 0, mgr);
+    }
   }
 }
 
