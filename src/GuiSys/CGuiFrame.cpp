@@ -317,7 +317,8 @@ void CGuiFrame::Draw(const CGuiWidgetDrawParms& parms) const {
   };
   // The slices are cut in the unlagged (authored) tangents and carried through the HUD lag at the
   // model's view depth `depth` (CGuiCamera::GetLaggedTangent), so the content keeps its shape while
-  // it lags. Each piece is the linear map through its lagged end points.
+  // it lags. Each piece is the linear map through its lagged end points, each moved by its warp on
+  // the screen after the lag (0.46.0 test 110: the content sways as at 4:3).
   const auto drawSliced = [&](CGuiWidget* widget, const CTransform4f& world, bool curved,
                               float depth) {
     PORT_ZONE_TIMED("GUI frame: a widget in slices (drawSliced)");
@@ -342,9 +343,11 @@ void CGuiFrame::Draw(const CGuiWidgetDrawParms& parms) const {
     // Maps the authored span [from, to] onto the warped [fromWarped, toWarped].
     const auto piece = [&](float from, float to, float fromWarped, float toWarped) {
       const float source = lagged(from);
-      const float target = lagged(fromWarped);
-      const float scale = (lagged(toWarped) - target) / (lagged(to) - source);
-      draw(target, lagged(toWarped), scale, target - scale * source);
+      const float sourceEnd = lagged(to);
+      const float target = source + (fromWarped - from);
+      const float targetEnd = sourceEnd + (toWarped - to);
+      const float scale = (targetEnd - target) / (sourceEnd - source);
+      draw(target, targetEnd, scale, target - scale * source);
     };
     float inner, outer;
     x14_camera->GetAspectSlices(inner, outer, curved);
@@ -375,9 +378,10 @@ void CGuiFrame::Draw(const CGuiWidgetDrawParms& parms) const {
   // ring) is warped vertex by vertex here and drawn once, where the slices drew it in 35 scissored
   // pieces: in test 76's probe run the helmet alone was some 630 display list calls a frame and 6
   // to 9 ms of the game thread. Each vertex is taken into the frame's unlagged view (the lag
-  // undone), moved by the warp at its own screen tangent there (GetAspectSliceOffset's), lagged
-  // again (as GetLaggedSliceOffset does for a compact widget) and brought back into the model's
-  // space, so the model draws with its own transform: the curve the pieces' chords followed,
+  // undone), its warp found at its own screen tangent there (GetAspectSliceOffset's), lagged again
+  // and moved by that warp on the screen (0.46.0 test 110, as GetLaggedSliceOffset does for a
+  // compact widget: it sways as at 4:3) and brought back into the model's space, so the model
+  // draws with its own transform: the curve the pieces' chords followed,
   // without their joints. The vertices go in the skinning ring and are drawn as a skinned model's.
   // False to draw the slices instead: a warp with a straight stretch (its narrow band is left to
   // the scissors), NBT normals, no ring.
@@ -431,11 +435,16 @@ void CGuiFrame::Draw(const CGuiWidgetDrawParms& parms) const {
       return false;
     }
     PortLogWarpedModel(cube, vertices, normalCount, shortNormals);
-    // Model space to the unlagged view, and from there (warped) back to model space through the
-    // drawn view, the HUD scale and the model's own transform.
+    // Model space to the unlagged view, and from there back to model space through the drawn view,
+    // the HUD scale and the model's own transform. 0.46.0 test 110: the warp's move `move` (a screen
+    // tangent) is added after the lag, at the vertex's lagged depth `ly`: `move * ly` along the
+    // lagged view's x, which is `back`'s first column in model space.
     const CTransform4f toIdle = x14_camera->GetSpreadLagInverse() * invView * world;
-    const CTransform4f fromIdle =
-        world.GetInverse() * hudScaleXf * spreadView * x14_camera->GetSpreadLag();
+    const CTransform4f& lag = x14_camera->GetSpreadLag();
+    const CTransform4f back = world.GetInverse() * hudScaleXf * spreadView;
+    const CTransform4f fromIdle = back * lag;
+    const float l10 = lag.Get10(), l11 = lag.Get11(), l12 = lag.Get12(), l13 = lag.Get13();
+    const float c0 = back.Get00(), c1 = back.Get10(), c2 = back.Get20();
     const float a00 = toIdle.Get00(), a01 = toIdle.Get01(), a02 = toIdle.Get02(), a03 = toIdle.Get03();
     const float a10 = toIdle.Get10(), a11 = toIdle.Get11(), a12 = toIdle.Get12(), a13 = toIdle.Get13();
     const float a20 = toIdle.Get20(), a21 = toIdle.Get21(), a22 = toIdle.Get22(), a23 = toIdle.Get23();
@@ -461,19 +470,20 @@ void CGuiFrame::Draw(const CGuiWidgetDrawParms& parms) const {
         float ix = a00 * x + a01 * y + a02 * z + a03;
         const float iy = a10 * x + a11 * y + a12 * z + a13;
         float iz = a20 * x + a21 * y + a22 * z + a23;
+        float move = 0.f;
         if (iy > 0.f) {
           const float tangent = ix / iy;
           const float a = std::fabs(tangent);
-          float warped = ix;
           if (a > inner) {
             float along = a >= outer ? 1.f : (a - inner) * perBand;
             if (eased) {
               along = along * along * (3.f - 2.f * along);
             }
-            const float moved = shift * along;
-            warped += (tangent < 0.f ? -moved : moved) * iy;
+            move = tangent < 0.f ? -shift * along : shift * along;
           }
           if (zoomed) {
+            // The zoom in the unlagged view (as the zoomed widgets' zoomXf), the warp's move left
+            // to the part not zoomed.
             const float d = std::fabs(tangent - zoomU);
             if (d < mZoomFrameOuter) {
               const float part = d <= mZoomFrameInner
@@ -481,15 +491,24 @@ void CGuiFrame::Draw(const CGuiWidgetDrawParms& parms) const {
                                      : (mZoomFrameOuter - d) / (mZoomFrameOuter - mZoomFrameInner);
               const float zx = zoomScale * ix + (1.f - zoomScale) * zoomU * iy;
               const float zz = zoomScale * iz + (1.f - zoomScale) * zoomV * iy;
-              warped += part * (zx - warped);
+              ix += part * (zx - ix);
               iz += part * (zz - iz);
+              move -= part * move;
             }
           }
-          ix = warped;
         }
-        out[0] = b00 * ix + b01 * iy + b02 * iz + b03;
-        out[1] = b10 * ix + b11 * iy + b12 * iz + b13;
-        out[2] = b20 * ix + b21 * iy + b22 * iz + b23;
+        float ox = b00 * ix + b01 * iy + b02 * iz + b03;
+        float oy = b10 * ix + b11 * iy + b12 * iz + b13;
+        float oz = b20 * ix + b21 * iy + b22 * iz + b23;
+        if (move != 0.f) {
+          const float slide = move * (l10 * ix + l11 * iy + l12 * iz + l13);
+          ox += slide * c0;
+          oy += slide * c1;
+          oz += slide * c2;
+        }
+        out[0] = ox;
+        out[1] = oy;
+        out[2] = oz;
       }
     }
     // The normals as they are, in host order: the model keeps its own transform.

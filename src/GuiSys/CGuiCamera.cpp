@@ -259,9 +259,11 @@ float CGuiCamera::GetLaggedSliceOffset(const CVector3f& eye, bool curved, float 
   if (idle.GetY() <= 0.f || eye.GetY() <= 0.f) {
     return 0.f;
   }
-  const float warp = weight * GetAspectSliceOffset(idle.GetX() / idle.GetY(), curved);
-  const CVector3f moved = mSpreadLag * (idle + CVector3f(warp * idle.GetY(), 0.f, 0.f));
-  return moved.GetY() > 0.f ? moved.GetX() / moved.GetY() - eye.GetX() / eye.GetY() : 0.f;
+  // 0.46.0 test 110: the warp's move at the point's unlagged (authored) place, added to its drawn
+  // place as it is, so it sways as at 4:3. Carrying the warped place through the lag (mostly a
+  // turn about the HUD's pivot) swayed the spread sides some 1.5 times as far: the user, "the hud
+  // sways a bit far".
+  return weight * GetAspectSliceOffset(idle.GetX() / idle.GetY(), curved);
 }
 
 bool CGuiCamera::PortGetSliceWarp(bool curved, float& inner, float& outer, float& shift,

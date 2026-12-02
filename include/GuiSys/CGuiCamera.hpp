@@ -91,7 +91,8 @@ public:
   // horizon), i.e. where the lag puts it.
   float GetLaggedTangent(float tangent, float depth) const;
   // How far the warp moves the image at view-space point `eye`, as a drawn screen tangent: the
-  // point is taken back through the lag, warped there, and lagged again.
+  // warp's move at the point's place without the lag (0.46.0 test 110: added to the lagged place as
+  // it is, so the wide HUD sways as the 4:3 one does).
   float GetLaggedSliceOffset(const CVector3f& eye, bool curved = false, float weight = 1.f) const;
   // 0.46.0 test 77: GetAspectSliceOffset's warp for a caller moving many points itself (CGuiFrame's
   // models warped vertex by vertex): up to `inner` nothing, from there to `outer` a stretch,

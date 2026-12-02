@@ -7130,3 +7130,33 @@ What to look for in test 109:
   struts meeting it.
 - The scan visor's readout the same size. The X-ray and thermal visors are as before.
 - Test 108's speed (the same link-time optimization for the game alone).
+
+## 0.46.0 test 110: the wide HUD sways as the 4:3 one
+
+The user, on test 109 (4:3 and wide screenshots): "the hud sways a bit far".
+- **The HUD lag is a turn.** It turns each HUD camera about the HUD's pivot
+  (CSamusHud::BuildFinalCameraTransform); the helmet moves its pivot the same way.
+- **The wide HUD took that turn at its spread places.** The widescreen warp was applied in the
+  unlagged view and carried through the lag. A turn moves a point further the further out it is
+  (the perspective), so the spread sides swayed further than at 4:3. For a 3 degree turn:
+
+  | Combat HUD piece | 4:3 | Test 109 |
+  |---|---|---|
+  | Left strut's corner | 19 px | 29 px |
+  | Left lower strut | 20 px | 29 px |
+  | Threat icon | 19 px | 28 px |
+  | "99" (middle) | 12 px | 12 px |
+
+This test:
+- **The warp's move is taken at the content's unlagged (authored) place and added to its lagged
+  screen place as it is.** Everything sways by its 4:3 amount, the spread is a fixed move on the
+  screen, and without lag nothing changes. This covers:
+  - compact widgets (CGuiCamera::GetLaggedSliceOffset);
+  - sliced models (drawSliced's pieces);
+  - models warped vertex by vertex (drawWarped: the helmet, the X-ray ring, the zoomed combat
+    frame).
+- **The zoomed energy readout and its frame** keep the zoom in the unlagged view, as in test 109.
+
+What to look for in test 110:
+- The HUD's sway in the wide HUD as at 4:3, turning and walking.
+- The helmet, the frame's struts and the side clusters keep together while swaying.
