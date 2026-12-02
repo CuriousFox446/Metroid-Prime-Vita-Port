@@ -40,6 +40,9 @@ CFire::CFire(const TToken< CGenDescription >& effect, TUniqueId uid, TAreaId are
 , x154_(f3)
 , x158_(f4)
 , x15c_(0.f) {
+#ifdef TARGET_PC
+  PortSetTouchReacts(kPTR_Any); // 0.46.0 test 111: its Touch reacts to any actor
+#endif
   xe8_->SetGlobalScale(vec);
   xe8_->SetTranslation(xf.GetTranslation());
 }

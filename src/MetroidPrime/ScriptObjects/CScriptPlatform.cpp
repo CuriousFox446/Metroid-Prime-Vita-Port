@@ -102,6 +102,9 @@ CScriptPlatform::CScriptPlatform(
 , x356_29_setXrayDrawFlags(false)
 , x356_30_disableXrayAlpha(false)
 , x356_31_xrayFog(true) {
+#ifdef TARGET_PC
+  PortSetTouchKind(kPTK_InertPhysics); // 0.46.0 test 111: its Touch is CActor's
+#endif
   SetMaterialFilter(CMaterialFilter::MakeIncludeExclude(
       CMaterialList(kMT_Solid),
       CMaterialList(kMT_NoStaticCollision, kMT_NoPlatformCollision, kMT_Platform)));

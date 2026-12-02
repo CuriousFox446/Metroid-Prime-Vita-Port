@@ -19,7 +19,11 @@ CScriptCoverPoint::CScriptCoverPoint(TUniqueId uid, const rstl::string& name,
 , xfa_occupant(kInvalidUniqueId)
 , xfc_retreating(kInvalidUniqueId)
 , x100_touchBounds(CAABox(xf.GetTranslation(), xf.GetTranslation()))
-, x11c_timeLeft(0.f) {}
+, x11c_timeLeft(0.f) {
+#ifdef TARGET_PC
+  PortSetTouchKind(kPTK_Inert); // 0.46.0 test 111: its Touch is CActor's
+#endif
+}
 
 ENTITY_ACCEPT_IMPL(CScriptCoverPoint)
 

@@ -446,6 +446,9 @@ CPlayer::CPlayer(TUniqueId uid, const CTransform4f& xf, const CAABox& aabb, CAss
 , xa28_attachedActorStruggle(0.f)
 , xa2c_damageLoopSfxDelayTicks(2)
 , xa30_samusExhaustedVoiceTimer(4.f) {
+#ifdef TARGET_PC
+  PortSetTouchReacts(kPTR_Physics); // 0.46.0 test 111: its morph ball's Touch reacts to physics actors
+#endif
   PortDebug::ResetMouseAim();
   CModelData ballTransitionBeamModelData(
       CStaticRes(gpTweakPlayerRes->GetBallTransitionBeamResId(x7ec_beam), playerScale));

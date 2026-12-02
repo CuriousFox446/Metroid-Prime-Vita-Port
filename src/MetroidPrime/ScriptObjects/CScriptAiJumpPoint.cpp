@@ -14,7 +14,11 @@ CScriptAiJumpPoint::CScriptAiJumpPoint(TUniqueId uid, const rstl::string& name,
 , x10a_occupant(kInvalidUniqueId)
 , x10c_currentWaypoint(kInvalidUniqueId)
 , x10e_nextWaypoint(kInvalidUniqueId)
-, x110_timeRemaining(0.f) {}
+, x110_timeRemaining(0.f) {
+#ifdef TARGET_PC
+  PortSetTouchKind(kPTK_Inert); // 0.46.0 test 111: its Touch is CActor's
+#endif
+}
 
 ENTITY_ACCEPT_IMPL(CScriptAiJumpPoint)
 

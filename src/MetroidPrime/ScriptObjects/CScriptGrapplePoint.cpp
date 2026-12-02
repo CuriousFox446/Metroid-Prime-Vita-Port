@@ -9,7 +9,11 @@ CScriptGrapplePoint::CScriptGrapplePoint(TUniqueId uid, const rstl::string& name
          CActorParameters::None(), kInvalidUniqueId)
 , xe8_touchBounds(GetTranslation() - CVector3f(0.5f, 0.5f, 0.5f),
                   GetTranslation() + CVector3f(0.5f, 0.5f, 0.5f))
-, x100_parameters(params) {}
+, x100_parameters(params) {
+#ifdef TARGET_PC
+  PortSetTouchKind(kPTK_Inert); // 0.46.0 test 111: its Touch is CActor's
+#endif
+}
 
 CScriptGrapplePoint::~CScriptGrapplePoint() {}
 

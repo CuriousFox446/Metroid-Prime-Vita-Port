@@ -41,6 +41,9 @@ CShockWave::CShockWave(const TUniqueId uid, const rstl::string& name, const CEnt
                           gpSimplePool->GetObj(SObjectTag('ELSC', data.GetWeaponDescId())))
                     : rstl::optional_object_null())
 , mLightId(kInvalidUniqueId) {
+#ifdef TARGET_PC
+  PortSetTouchReacts(kPTR_Any); // 0.46.0 test 111: its Touch reacts to any actor
+#endif
   mElementGen->SetParticleEmission(true);
   mElementGen->SetOrientation(GetTransform().GetRotation());
   mElementGen->SetGlobalTranslation(GetTranslation());

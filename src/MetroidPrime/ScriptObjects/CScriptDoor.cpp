@@ -153,6 +153,9 @@ CScriptDoor::CScriptDoor(TUniqueId uid, const rstl::string& name, const CEntityI
 , mPortRestoreTicks(0)
 #endif
 {
+#ifdef TARGET_PC
+  PortSetTouchKind(kPTK_InertPhysics); // 0.46.0 test 111: its Touch is CActor's
+#endif
   SetThermalFlags(kTF_Cold);
 
   if (open) {

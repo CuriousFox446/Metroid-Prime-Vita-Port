@@ -39,6 +39,9 @@ CScriptActor::CScriptActor(TUniqueId uid, const rstl::string& name, const CEntit
 , x2e2_30_scaleAdvancementDelta(scaleAdvancementDelta)
 , x2e2_31_materialFlag54(materialFlag54)
 , x2e3_24_isPlayerActor(false) {
+#ifdef TARGET_PC
+  PortSetTouchKind(kPTK_InertPhysics); // 0.46.0 test 111: its Touch is CActor's
+#endif
   if (HasModelData()) {
     if (castsShadow) {
       SetDrawShadow(true);

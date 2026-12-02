@@ -39,6 +39,9 @@ CScriptPhazonPool::CScriptPhazonPool(
 , x1dc(0)
 , x1e0_24(p15)
 , x1e0_25(false) {
+#ifdef TARGET_PC
+  PortSetTouchReacts(kPTR_Any); // 0.46.0 test 111: its Touch reacts to any actor
+#endif
   SetThermalFlags(kTF_Hot);
   if (w3 != kInvalidAssetId) {
     TLockedToken< CGenDescription > tok =

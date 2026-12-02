@@ -179,6 +179,9 @@ CFishCloud::CFishCloud(TUniqueId uid, const bool active, const rstl::string& nam
 , x250_29_repelFromThreats(repelFromThreats)
 , x250_30_enablePlayerRepelDamping(false)
 , x250_31_updateWithoutPartitions(false) {
+#ifdef TARGET_PC
+  PortSetTouchReacts(kPTR_Any); // 0.46.0 test 111: its Touch sets x250_30 for any actor
+#endif
   x108_modifierSources.reserve(10);
   const CVector3f& forward = GetTransform().GetForward();
   const CVector3f& up = GetTransform().GetUp();

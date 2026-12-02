@@ -40,6 +40,9 @@ CCollisionActor::CCollisionActor(TUniqueId uid, TAreaId areaId, TUniqueId owner,
 , x2fc_lastTouched(kInvalidUniqueId)
 , x300_responseType(kWCR_EnemyNormal)
 , x304_extendedTouchBounds(CVector3f::Zero()) {
+#ifdef TARGET_PC
+  PortSetTouchReacts(kPTR_Any); // 0.46.0 test 111: its Touch reacts to any actor
+#endif
   SetCoefficientOfRestitutionModifier(0.5f);
   SetCallTouch(false);
   SetMaterialFilter(CMaterialFilter::MakeIncludeExclude(
@@ -67,6 +70,9 @@ CCollisionActor::CCollisionActor(TUniqueId uid, TAreaId areaId, TUniqueId owner,
 , x2fc_lastTouched(kInvalidUniqueId)
 , x300_responseType(kWCR_EnemyNormal)
 , x304_extendedTouchBounds(CVector3f::Zero()) {
+#ifdef TARGET_PC
+  PortSetTouchReacts(kPTR_Any); // 0.46.0 test 111: its Touch reacts to any actor
+#endif
   SetCoefficientOfRestitutionModifier(0.5f);
   SetCallTouch(false);
   SetMaterialFilter(CMaterialFilter::MakeIncludeExclude(
@@ -94,6 +100,9 @@ CCollisionActor::CCollisionActor(TUniqueId uid, TAreaId areaId, TUniqueId owner,
 , x2fc_lastTouched(kInvalidUniqueId)
 , x300_responseType(kWCR_EnemyNormal)
 , x304_extendedTouchBounds(CVector3f::Zero()) {
+#ifdef TARGET_PC
+  PortSetTouchReacts(kPTR_Any); // 0.46.0 test 111: its Touch reacts to any actor
+#endif
   SetCoefficientOfRestitutionModifier(0.5f);
   SetCallTouch(false);
   SetMaterialFilter(CMaterialFilter::MakeIncludeExclude(

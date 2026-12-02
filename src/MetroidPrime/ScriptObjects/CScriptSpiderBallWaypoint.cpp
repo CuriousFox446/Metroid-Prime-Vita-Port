@@ -10,7 +10,11 @@ CScriptSpiderBallWaypoint::CScriptSpiderBallWaypoint(TUniqueId uid, const rstl::
                                                      uint w1)
 : CActor(uid, active, name, info, xf, CModelData::CModelDataNull(), CMaterialList(kMT_NoStepLogic),
          CActorParameters::None(), kInvalidUniqueId)
-, xe8_(w1) {}
+, xe8_(w1) {
+#ifdef TARGET_PC
+  PortSetTouchKind(kPTK_Inert); // 0.46.0 test 111: its Touch is CActor's
+#endif
+}
 
 CScriptSpiderBallWaypoint::~CScriptSpiderBallWaypoint() {}
 

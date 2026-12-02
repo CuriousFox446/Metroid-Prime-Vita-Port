@@ -51,6 +51,9 @@ CScriptDamageableTrigger::CScriptDamageableTrigger(
 , x300_26_outOfFrustum(false)
 , x300_27_invulnerable(false)
 , x300_28_canOrbit(canOrbit == kCO_Orbit) {
+#ifdef TARGET_PC
+  PortSetTouchKind(kPTK_Inert); // 0.46.0 test 111: its Touch is CActor's
+#endif
   if (x1dc_faceFlag & 1) {
     x244_faceTranslate = CVector3f(0.f, x14c_bounds.GetMaxPoint().GetY(), 0.f);
     x1e4_faceDir = CTransform4f::RotateX(CRelAngle::FromDegrees(-90.f));

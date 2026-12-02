@@ -576,8 +576,19 @@ public:
   // Port: and its explosion-lit face reflection (FRMD).
   PortFaceReflection::State& PortFaceReflectionManager() { return xPortFaceReflection; }
   const PortFaceReflection::State& PortFaceReflectionManager() const { return xPortFaceReflection; }
+  // Port (0.46.0 test 111): the touch shortcut's counts since the last call (main.cpp's [touch]
+  // line): inert actors' passes, those shortcut, the whole ones by why (a reactor that can be near,
+  // no witness, bounds or lists out of order), the shortcuts checked against a near list and those
+  // that disagreed.
+  static void PortTakeTouchStats(uint& inert, uint& shortcut, uint& reactor, uint& witness,
+                                 uint& bounds, uint& checked, uint& mismatched);
 
 private:
+  // 0.46.0 test 111: CrossTouchActors' shortcut for an inert actor's pass: 0 when the pass can only
+  // set the actor's visit and a witness shows it would, else why not (1 a reactor, 2 the witness, 3
+  // the bounds or lists).
+  int PortTouchShortcut(const CActor& actor, const CAABox& bounds, const CMaterialFilter& filter,
+                        const bool* visits);
   uint xPortSimTick = 0;
   PortVisorGooState xPortVisorGoo;
   PortVisorOverrides::State xPortVisorOverrides;

@@ -131,6 +131,9 @@ CIceImpact::CIceImpact(const TLockedToken< CGenDescription >& particle, TUniqueI
              xf.GetTranslation() + CVector3f(x100_halfBounds, x100_halfBounds, x100_halfBounds)))
 , x598_24_followPlayerArea(flags & 2)
 , x598_25_hasRenderBounds(false) {
+#ifdef TARGET_PC
+  PortSetTouchReacts(kPTR_Any); // 0.46.0 test 111: its Touch reacts to any actor
+#endif
   SetThermalFlags(kTF_Hot);
   x540_impactSpheres.push_back(SImpactSphere(GetTranslation(), 2.4f, 1.6f, 0.f, 0.f));
   for (int i = 1; i < 3; ++i) {

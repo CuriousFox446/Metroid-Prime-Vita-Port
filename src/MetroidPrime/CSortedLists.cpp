@@ -15,6 +15,21 @@ static inline float GetPointForSL(ESortedLists list, const CAABox& box) {
   return reinterpret_cast< const float* >(&box)[list];
 }
 
+#ifdef TARGET_PC
+// 0.46.0 test 111: CSortedListManager::PortChanges, for every manager.
+static uint sPortListChanges = 0;
+
+static bool PortBoxHasNaN(const CAABox& box) {
+  const float* const v = reinterpret_cast< const float* >(&box);
+  for (int i = 0; i < 6; ++i) {
+    if (v[i] != v[i]) {
+      return true;
+    }
+  }
+  return false;
+}
+#endif
+
 SNode::SNode()
 : x0_actor(nullptr), x4_box(CAABox::Identity()), x28_next(-1), x2a_populated(false) {}
 
@@ -38,7 +53,15 @@ void CSortedListManager::Reset() {
   for (int i = 0; i < 6; ++i) {
     xb000_sortedLists[i] = sorted;
   }
+#ifdef TARGET_PC
+  xPort_nanNodes = 0;
+  ++sPortListChanges;
+#endif
 }
+
+#ifdef TARGET_PC
+uint CSortedListManager::PortChanges() { return sPortListChanges; }
+#endif
 
 bool CSortedListManager::ActorInLists(const CActor* actor) const {
   bool ret = false;
@@ -221,6 +244,10 @@ void CSortedListManager::Insert(CActor* actor, const CAABox& box) {
     return;
   }
   SNode node(actor, box);
+#ifdef TARGET_PC
+  xPort_nanNodes += PortBoxHasNaN(box) ? 1 : 0;
+  ++sPortListChanges;
+#endif
 
   InsertInList(kSL_MinX, node);
   InsertInList(kSL_MaxX, node);
@@ -238,6 +265,10 @@ void CSortedListManager::Remove(const CActor* actor) {
 
   SNode& node = x0_nodes[actor->GetUniqueId().Value()];
   if (node.x2a_populated) {
+#ifdef TARGET_PC
+    xPort_nanNodes -= PortBoxHasNaN(node.x4_box) ? 1 : 0;
+    ++sPortListChanges;
+#endif
     RemoveFromList(kSL_MinX, node.x1c_selfIdxs[kSL_MinX]);
     RemoveFromList(kSL_MaxX, node.x1c_selfIdxs[kSL_MaxX]);
     RemoveFromList(kSL_MinY, node.x1c_selfIdxs[kSL_MinY]);
@@ -250,6 +281,12 @@ void CSortedListManager::Remove(const CActor* actor) {
 
 void CSortedListManager::Move(const CActor* actor, const CAABox& box) {
   SNode& node = x0_nodes[actor->GetUniqueId().Value()];
+#ifdef TARGET_PC
+  if (node.x2a_populated) {
+    xPort_nanNodes += (PortBoxHasNaN(box) ? 1 : 0) - (PortBoxHasNaN(node.x4_box) ? 1 : 0);
+  }
+  ++sPortListChanges;
+#endif
   node.x4_box = box;
 #ifdef TARGET_PC
   // The node's values where it stands in each list, before MoveInList compares them, and those of

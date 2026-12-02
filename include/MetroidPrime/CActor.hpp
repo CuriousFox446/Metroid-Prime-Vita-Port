@@ -290,6 +290,21 @@ public:
                              CTransform4f& blend, CTransform4f& cur,
                              const CVector3f& pivot = CVector3f::Zero(),
                              float lastStep2 = 0.f);
+  // Port (0.46.0 test 111): the touch passes' shortcut (CStateManager::CrossTouchActors). An inert
+  // actor's Touch is CActor's (it does nothing), and by the audit of every Touch in the game the
+  // only handlers that do anything when they touch one are the reactors': kPTR_Any react to any
+  // actor (CCollisionActor, CShockWave, CFire, CIceImpact, CScriptWater, CScriptPhazonPool,
+  // CFishCloud, which sets a damping flag for any, and CEnergyProjectile, whose Touch finishes its
+  // pending think), kPTR_Physics to physics actors
+  // (CPlayer, for its morph ball's boost). Set by those classes' constructors: a subclass of an
+  // inert class that gives Touch a body, or a new Touch that reacts to them, must change these.
+  enum EPortTouchKind { kPTK_None = 0, kPTK_Inert = 1, kPTK_InertPhysics = 2 };
+  enum EPortTouchReacts { kPTR_Any = 1, kPTR_Physics = 2 };
+  uchar PortTouchKind() const { return xPortTouchKind; }
+  uchar PortTouchReacts() const { return xPortTouchReacts; }
+  // Every live actor with reactions, in no order, and a count that changes whenever they do.
+  static CActor* const* PortTouchReactors(int& count);
+  static uint PortTouchReactorsGeneration();
 #endif
 
 protected:
@@ -298,6 +313,9 @@ protected:
   // Beams and flames span from the gun to their far end, so a rigid shift by
   // the actor transform moves them wrongly; they smooth their own draw.
   void PortSetOwnPresentation() { xPortOwnPresentation = true; }
+  // 0.46.0 test 111: see PortTouchKind.
+  void PortSetTouchKind(uchar kind) { xPortTouchKind = kind; }
+  void PortSetTouchReacts(uchar reacts);
 #endif
 
 private:
@@ -354,6 +372,8 @@ private:
   // Squared step of the tick before (0 when that tick had no snapshot).
   float xPortLastStep2;
   bool xPortOwnPresentation;
+  uchar xPortTouchKind;
+  uchar xPortTouchReacts;
 #endif
 };
 

@@ -70,6 +70,17 @@ public:
   void BuildNearList(rstl::reserved_vector< TUniqueId, kMaxObjects >& nearListOut, const CVector3f& pos,
                      const CVector3f& dir, f32 mag, const CMaterialFilter& filter,
                      const CActor* actor) const;
+#ifdef TARGET_PC
+  // 0.46.0 test 111: the touch shortcut's reads (CStateManager::PortTouchShortcut). The node at
+  // `index` (an id's Value()) when it is in the lists; whether no node's box holds a NaN (then every
+  // list is in order, and a near list is exactly the nodes whose boxes overlap the query's, edges
+  // included); a count that changes with every insert, removal and move in any manager.
+  const SNode* PortNodeAt(int index) const {
+    return x0_nodes[index].x2a_populated ? &x0_nodes[index] : nullptr;
+  }
+  bool PortBoxesFinite() const { return xPort_nanNodes == 0; }
+  static uint PortChanges();
+#endif
 
 private:
   SNode x0_nodes[kMaxObjects];
@@ -86,6 +97,8 @@ private:
   // GetPointForSL((list + 3) % 6) of the box of the node at x0_ids[i]), kept with xPort_keys. The
   // candidates' walk (CalculateIntersections) scans one list's outside part comparing those.
   float xPort_pairKeys[6][kMaxObjects];
+  // 0.46.0 test 111: the nodes in the lists whose boxes hold a NaN.
+  int xPort_nanNodes = 0;
 #endif
 };
 CHECK_SIZEOF(CSortedListManager, 0xe018);

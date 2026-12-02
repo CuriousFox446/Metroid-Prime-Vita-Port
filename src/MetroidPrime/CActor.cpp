@@ -1,4 +1,7 @@
 #include "MetroidPrime/CActor.hpp"
+#ifdef TARGET_PC
+#include <vector>
+#endif
 
 #ifdef TARGET_PC
 #include "port_profile.h"
@@ -109,6 +112,8 @@ CActor::CActor(const TUniqueId uid, const bool active, const rstl::string& name,
 , xPortPrevGeneration(0)
 , xPortLastStep2(0.f)
 , xPortOwnPresentation(false)
+, xPortTouchKind(kPTK_None)
+, xPortTouchReacts(0)
 #endif
 {
   if (!x64_modelData.null()) {
@@ -132,7 +137,43 @@ CActor::CActor(const TUniqueId uid, const bool active, const rstl::string& name,
   }
 }
 
-CActor::~CActor() { RemoveEmitter(); }
+#ifdef TARGET_PC
+// 0.46.0 test 111: the live actors with touch reactions (CActor::PortTouchReactors), and a count
+// bumped at every change.
+static std::vector< CActor* > sPortTouchReactors;
+static uint sPortTouchReactorsGeneration = 0;
+
+void CActor::PortSetTouchReacts(uchar reacts) {
+  if (reacts != 0 && xPortTouchReacts == 0) {
+    sPortTouchReactors.push_back(this);
+    ++sPortTouchReactorsGeneration;
+  }
+  xPortTouchReacts = reacts != 0 ? reacts : xPortTouchReacts;
+}
+
+CActor* const* CActor::PortTouchReactors(int& count) {
+  count = static_cast< int >(sPortTouchReactors.size());
+  return sPortTouchReactors.data();
+}
+
+uint CActor::PortTouchReactorsGeneration() { return sPortTouchReactorsGeneration; }
+#endif
+
+CActor::~CActor() {
+  RemoveEmitter();
+#ifdef TARGET_PC
+  if (xPortTouchReacts != 0) {
+    for (size_t i = 0; i < sPortTouchReactors.size(); ++i) {
+      if (sPortTouchReactors[i] == this) {
+        sPortTouchReactors[i] = sPortTouchReactors.back();
+        sPortTouchReactors.pop_back();
+        ++sPortTouchReactorsGeneration;
+        break;
+      }
+    }
+  }
+#endif
+}
 
 CAdvancementDeltas CActor::UpdateAnimation(float dt, CStateManager& mgr, bool advTree) {
   // 0.46.0 test 93: an actor's animation update in parts: the tree advanced, the particles (their own

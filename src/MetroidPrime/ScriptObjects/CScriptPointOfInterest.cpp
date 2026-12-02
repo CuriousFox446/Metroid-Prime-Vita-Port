@@ -11,7 +11,11 @@ CScriptPointOfInterest::CScriptPointOfInterest(TUniqueId uid, const rstl::string
                                                float f1)
 : CActor(uid, active, name, info, xf, CModelData::CModelDataNull(), CMaterialList(kMT_Orbit),
          CActorParameters::None().Scannable(parms), kInvalidUniqueId)
-, xe8_pointSize(f1) {}
+, xe8_pointSize(f1) {
+#ifdef TARGET_PC
+  PortSetTouchKind(kPTK_Inert); // 0.46.0 test 111: its Touch is CActor's
+#endif
+}
 
 CScriptPointOfInterest::~CScriptPointOfInterest() {}
 

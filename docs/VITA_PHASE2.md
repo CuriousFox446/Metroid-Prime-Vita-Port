@@ -7160,3 +7160,47 @@ This test:
 What to look for in test 110:
 - The HUD's sway in the wide HUD as at 4:3, turning and walking.
 - The helmet, the frame's struts and the side clusters keep together while swaying.
+
+## 0.46.0 test 111: the touches
+
+The user's pick after test 110's probe. At 222 MHz the touch passes (SM: CrossTouchActors) took 7 to
+16 ms a frame in the heavy rooms. About two thirds of that went to actors whose Touch is CActor's and
+does nothing, each pass a near-list query of some 20 us:
+
+| Room | Touch passes | Inert actors' passes |
+|---|---|---|
+| Research Lab Hydra | 16.0 ms | 12.6 ms |
+| Phazon Processing Center | 14.6 ms | 10.3 ms |
+| Main Quarry | 10.0 ms | 6.8 ms |
+| Main Plaza | 8.5 ms | 5.9 ms |
+| Ice Ruins West | 7.6 ms | 5.6 ms |
+
+The inert classes: points of interest, cover points, AI jump points, spider ball waypoints, grapple
+points, damageable triggers, platforms, doors and script actors.
+
+**What an inert actor's pass does.** It calls its own empty Touch and each near actor's Touch on it.
+By an audit of the game's 57 Touch handlers, only these do anything when they touch an inert actor:
+- any actor: CCollisionActor, CShockWave, CFire, CIceImpact, CScriptWater, CScriptPhazonPool,
+  CFishCloud (a damping flag) and CEnergyProjectile (its pending think finishes);
+- physics actors: CPlayer (the morph ball's boost).
+
+So with none of these near, the pass changes only its own visit, which retail sets when the near list
+holds an active actor with touch bounds not visited yet.
+
+This test:
+- **Such a pass is skipped and the visit set when a witness shows it.** The witness is the first such
+  actor of the pass's last whole run, checked again as it is now. Its node box overlapping the bounds
+  (edges included) puts it in the near list, as long as no box in the sorted lists holds a NaN (then
+  a near list is exactly the overlapping nodes).
+- **A reactor whose node box can reach the bounds, a missing witness, or bounds out of order** take
+  the whole pass as before.
+- **One skip in 64 is checked** against the near list it skipped: the witness must be in it and no
+  reactor.
+- **A [touch] line** gives, per frame, the inert actors' passes, those skipped, the whole ones by
+  cause, and the checks and mismatches.
+
+What to look for in test 111:
+- The [touch] line: most inert passes skipped, 0 mismatched.
+- SM: CrossTouchActors in Hydra, the Processing Center, the Main Quarry, the Main Plaza and the Ice
+  Ruins against test 110, and the ticks a second and a tick's ms there.
+- Nothing different in play: triggers, doors, platforms, water and the bosses' parts as before.

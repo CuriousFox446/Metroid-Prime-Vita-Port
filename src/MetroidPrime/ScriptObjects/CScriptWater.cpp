@@ -111,6 +111,9 @@ CScriptWater::CScriptWater(
 , x2e8_28_recomputeClipping(true)
 , x2e8_29_alphaIn(false)
 , x2e8_30_alphaOut(false) {
+#ifdef TARGET_PC
+  PortSetTouchReacts(kPTR_Any); // 0.46.0 test 111: its Touch reacts to any actor
+#endif
   x1b4_fluidPlane = rs_new CFluidPlaneCPU(
       patternMap1, patternMap2, colorMap, bumpMap, envMap, envBumpMap, unitsPerLightmapTexel,
       lightmap, tileSubdivisions, fluidType, tileSize, bumpLightDir, alpha, uvMotion, bumpScale,
