@@ -8,6 +8,14 @@
 #include <aurora/gfx.h>
 
 #include <absl/container/flat_hash_map.h>
+#include <tracy/Tracy.hpp>
+
+// 0.46.0 test 102: a list call's parts, sampled where the Vita's Tracy shim samples (VITA_ZONE_SPARSE).
+#ifdef VITA_ZONE_SPARSE
+#define LIST_ZONE(name) VITA_ZONE_SPARSE(name)
+#else
+#define LIST_ZONE(name) ZoneScopedN(name)
+#endif
 
 #include <cstring>
 #include <vector>
@@ -85,14 +93,19 @@ u32 GXEndDisplayList() {
 void GXCallDisplayList(const void* data, u32 nbytes) {
   // Flush any pending dirty state before calling
   if (__gx->dirtyState != 0) {
+    LIST_ZONE("GX: a list call's pending state (__GXSetDirtyState)");
     __GXSetDirtyState();
   }
 
-  // Flush pending primitives
-  if (*reinterpret_cast<u32*>(&__gx->vNum) != 0) {
-    __GXSendFlushPrim();
+  {
+    LIST_ZONE("GX: a list call's primitives and draw tag flushed");
+    // Flush pending primitives
+    if (*reinterpret_cast<u32*>(&__gx->vNum) != 0) {
+      __GXSendFlushPrim();
+    }
+    aurora::gx::draw_tag::flush();
   }
-  aurora::gx::draw_tag::flush();
+  LIST_ZONE("GX: a list call written (resident, or its bytes)");
 
   if (!sRetained.empty() && !aurora::gx::fifo::in_display_list()) {
     const auto found = sRetained.find(data);

@@ -118,7 +118,9 @@ private:
     uint height = 0;
     uint job = 0;
   };
-  SPortDecode xPortDecodes[3];
+  // 0.46.0 test 102: four texture slots (the game's three), so three frames decode at once.
+  enum { kPortSlots = 4 };
+  SPortDecode xPortDecodes[kPortSlots];
   bool xPortFieldLines = false; // PortSetFieldLines
   bool PortSlotDecoded(int slot);
   void PortWaitDecodes();

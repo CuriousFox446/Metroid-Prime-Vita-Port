@@ -83,6 +83,23 @@ constexpr SceUInt kSleepSliceUs = 4000;
 // every 50 us; but the Vita's kernel sleeps 0.8 ms at the least (those looks took 780 to 950 us), so
 // jobs waited for its looks and the game thread ran more of them itself (Lava Lake's drain at the
 // window's end 2.7 ms a frame to 4.2): test 96 took the looks out. No sleep here is shorter than that.
+// 0.46.0 test 102: the movie lanes. The background lane alone decoded 10 to 16 of the menu movies'
+// 30 frames a second at 222 MHz (some 34 ms of a core each, and the fourth core gave the lane about
+// half of itself), so the movies played at a third to a half of their speed. Two more lanes, on the
+// first and the third cores, below every other thread there: they take only the time those cores
+// have free (test 101's front end left some three fifths of the first and two fifths of the third).
+// A movie keeps three frames decoding at once (CMoviePlayer's four slots), each on the first lane
+// with nothing queued: the fourth core's, then the first's, then the third's.
+constexpr int kMovieLanePriority = 180;
+constexpr std::array<int, 2> kMovieLaneCores{0, 2};
+// The background and movie lanes' sleep slice: they have work only while a movie plays, and their
+// looks every 4 ms (kSleepSliceUs) would go on through the game.
+constexpr SceUInt kLaneSleepSliceUs = 50 * 1000;
+// A background job's number: its lane's own, with the lane above it (0 the fourth core's, then the
+// movie lanes in kMovieLaneCores' order). Job numbers stay far below it.
+constexpr uint32_t kLaneShift = 29;
+constexpr uint32_t kLaneJobMask = (1u << kLaneShift) - 1;
+constexpr uint32_t kLanes = 1 + kMovieLaneCores.size();
 
 struct Job {
   Fn fn = nullptr;
@@ -97,6 +114,7 @@ struct Worker {
   int core = thread::kVitaSystemCore;
   bool sideStack = false; // exports its stack for the per-thread statics (the side workers only)
   int stackSlot = 1;      // which per-thread slot that stack is (port_thread_slot.h): 1 or 2
+  SceUInt sleepSliceUs = kSleepSliceUs; // its sleep's slice (sleep_while)
   std::array<Job, kSlots> ring{};
   std::mutex submitMutex; // submitters one at a time
   std::atomic<uint32_t> submitted{0};
@@ -144,6 +162,7 @@ std::atomic<Worker*> sWorker{nullptr};
 std::atomic<Worker*> sBackground{nullptr};
 std::atomic<Worker*> sHelper{nullptr};
 std::atomic<Worker*> sSecond{nullptr};
+std::array<std::atomic<Worker*>, kMovieLaneCores.size()> sMovieLanes{};
 
 uint64_t now_us() noexcept { return sceKernelGetProcessTimeWide(); }
 
@@ -225,11 +244,11 @@ template <typename Idle>
 void sleep_while(Worker& w, const Idle& idle) noexcept {
   w.sleeping.store(true, std::memory_order_seq_cst);
   while (idle()) {
-    SceUInt timeout = kSleepSliceUs;
+    SceUInt timeout = w.sleepSliceUs;
     const int result = sceKernelWaitSema(w.wakeSema, 1, &timeout);
     if (result < 0 && result != static_cast<int>(SCE_KERNEL_ERROR_WAIT_TIMEOUT)) {
       // Not a wait (the semaphore refused it): a plain sleep, never a spin above the core's others.
-      sceKernelDelayThread(kSleepSliceUs);
+      sceKernelDelayThread(w.sleepSliceUs);
     }
   }
   w.sleeping.store(false, std::memory_order_relaxed);
@@ -296,7 +315,8 @@ void* run(void* arg) {
 
 // A worker thread on `core`; none on the fourth core without it open.
 Worker* start_worker(const char* name, int priority, int core, bool sideStack, std::atomic<Worker*>& slot,
-                     const char* what, bool claiming = false, int stackSlot = 1) noexcept {
+                     const char* what, bool claiming = false, int stackSlot = 1,
+                     SceUInt sleepSliceUs = kSleepSliceUs) noexcept {
   if (core == thread::kVitaSystemCore && !thread::vita_core3_available()) {
     return nullptr;
   }
@@ -307,6 +327,7 @@ Worker* start_worker(const char* name, int priority, int core, bool sideStack, s
   w->sideStack = sideStack;
   w->stackSlot = stackSlot;
   w->claiming = claiming;
+  w->sleepSliceUs = sleepSliceUs;
   w->wakeSema = sceKernelCreateSema("side jobs wake", 0, 0, 1, nullptr);
   if (w->wakeSema < 0) {
     Log.warn("{}: not started (its semaphore: {:#x}): the game thread keeps its work", name,
@@ -351,9 +372,33 @@ Worker* second_worker() noexcept {
 }
 
 Worker* background_worker() noexcept {
-  static Worker* const started = start_worker("side worker (background lane)", kBackgroundPriority,
-                                              thread::kVitaSystemCore, false, sBackground, "the movies' video decode");
+  static Worker* const started =
+      start_worker("side worker (background lane)", kBackgroundPriority, thread::kVitaSystemCore, false, sBackground,
+                   "the movies' video decode", false, 1, kLaneSleepSliceUs);
   return started;
+}
+
+// The movie lanes (0.46.0 test 102), started with the background lane at the first background submit.
+void start_movie_lanes() noexcept {
+  static const bool started = [] {
+    static constexpr const char* kNames[] = {"movie lane (core 0)", "movie lane (core 2)"};
+    static_assert(std::size(kNames) == kMovieLaneCores.size());
+    for (size_t i = 0; i < kMovieLaneCores.size(); ++i) {
+      start_worker(kNames[i], kMovieLanePriority, kMovieLaneCores[i], false, sMovieLanes[i],
+                   "the movies' video decode beside the background lane, in the time the core has free", false, 1,
+                   kLaneSleepSliceUs);
+    }
+    return true;
+  }();
+  (void)started;
+}
+
+// Background lane `lane`'s worker: 0 the fourth core's, then the movie lanes; null for none.
+Worker* lane_worker(uint32_t lane) noexcept {
+  if (lane == 0) {
+    return sBackground.load(std::memory_order_acquire);
+  }
+  return lane < kLanes ? sMovieLanes[lane - 1].load(std::memory_order_acquire) : nullptr;
 }
 
 Worker* helper_worker() noexcept {
@@ -660,11 +705,40 @@ void wait(uint32_t job, bool fifo) noexcept {
   wait_in(w, own, fifo, true);
 }
 
-uint32_t submit_background(Fn fn, void* data) noexcept { return submit_to(background_worker(), fn, data); }
+// 0.46.0 test 102: on the first lane with nothing queued (the fourth core's first), or with none
+// free, the one with the fewest. Its number carries its lane (kLaneShift).
+uint32_t submit_background(Fn fn, void* data) noexcept {
+  background_worker();
+  start_movie_lanes();
+  uint32_t best = kLanes;
+  uint32_t bestQueued = UINT32_MAX;
+  for (uint32_t lane = 0; lane < kLanes; ++lane) {
+    const Worker* const w = lane_worker(lane);
+    if (w == nullptr) {
+      continue;
+    }
+    const uint32_t queued =
+        w->submitted.load(std::memory_order_relaxed) - w->finished.load(std::memory_order_acquire);
+    if (queued < bestQueued) {
+      best = lane;
+      bestQueued = queued;
+      if (queued == 0) {
+        break;
+      }
+    }
+  }
+  if (best == kLanes) {
+    return 0;
+  }
+  const uint32_t job = submit_to(lane_worker(best), fn, data);
+  return job != 0 ? job | (best << kLaneShift) : 0;
+}
 
-bool done_background(uint32_t job) noexcept { return done_in(sBackground.load(std::memory_order_acquire), job); }
+bool done_background(uint32_t job) noexcept { return done_in(lane_worker(job >> kLaneShift), job & kLaneJobMask); }
 
-void wait_background(uint32_t job) noexcept { wait_in(sBackground.load(std::memory_order_acquire), job, false); }
+void wait_background(uint32_t job) noexcept {
+  wait_in(lane_worker(job >> kLaneShift), job & kLaneJobMask, false);
+}
 
 uint32_t submit_helper(Fn fn, void* data, bool ordered) noexcept {
   return submit_to(helper_worker(), fn, data, ordered);
@@ -698,6 +772,9 @@ void wait_helper(uint32_t job) noexcept {
 void log_stats() noexcept {
   log_worker(sWorker.load(std::memory_order_acquire), "");
   log_worker(sBackground.load(std::memory_order_acquire), " background lane");
+  for (const std::atomic<Worker*>& lane : sMovieLanes) {
+    log_worker(lane.load(std::memory_order_acquire), " movie lane");
+  }
   log_worker(sHelper.load(std::memory_order_acquire), " core 0 helper");
   log_worker(sSecond.load(std::memory_order_acquire), " side worker 2");
 }

@@ -8,6 +8,9 @@
 #include "dolphin/gx/GXStruct.h"
 #include "dolphin/gx/GXTexture.h"
 #include "dolphin/os.h"
+#ifdef TARGET_PC
+#include "port_profile.h"
+#endif
 #include "dolphin/os/OSCache.h"
 #include "rstl/single_ptr.hpp"
 #include "types.h"
@@ -291,6 +294,11 @@ void CTexture::PortLoad(GXTexMapID tex, EClampMode clamp, EClampMode clampT) con
 void CTexture::Load(GXTexMapID tex, EClampMode clamp) const {
   if (sLoadedTextures[tex] != this || mCanLoadObj) {
 #endif
+#ifdef TARGET_PC
+    // 0.46.0 test 102: a texture bound (one its slot did not hold already), and its GXLoadTexObj
+    // apart, sampled.
+    PORT_ZONE_SPARSE("material: a texture bound (CTexture::PortLoad)");
+#endif
     void* ptr = mARAMToken.GetMRAMSafe();
     CountMemory();
 
@@ -334,7 +342,14 @@ void CTexture::Load(GXTexMapID tex, EClampMode clamp) const {
       GXInitTexObjUserData(&mTexObj, const_cast< CTexture* >(this));
     }
 #endif
+#ifdef TARGET_PC
+    {
+      PORT_ZONE_SPARSE("material: a texture's GXLoadTexObj (CTexture::PortLoad)");
+      GXLoadTexObj(&mTexObj, tex);
+    }
+#else
     GXLoadTexObj(&mTexObj, tex);
+#endif
     sLoadedTextures[tex] = this;
     mFrameAllocated = sCurrentFrameCount;
   }

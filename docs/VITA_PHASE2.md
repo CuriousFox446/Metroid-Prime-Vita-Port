@@ -6856,3 +6856,42 @@ not neighbours). This test:
 
 What to look for in test 101: the HUD lag as before test 100; "HUD update: the lag, a tick" a small
 part of each tick; the frames and the ticks as in test 100.
+
+## 0.46.0 test 102: the menu movies on three lanes; the materials measured
+
+The user: "the main menu videos is slow, while it does say 60fps it's slow". The menu movies are 640
+by 480 at 29.97 frames a second (Video/01_startloop.thp, 03_fileselectloop.thp, the attract movies).
+In test 101's front end (at 222 MHz) a frame's THP decode took some 34 ms of a core, on the background
+lane alone: the fourth core, which gave the lane about half of itself beside the mixer and the system
+(53% busy, against 100% of its jobs' time). It decoded 10 to 16 frames a second (test 91's at full
+clock: 23 to 28), and a movie shows a frame only once it is decoded (owing the time meanwhile), so the
+movies played at a third to a half of their speed. This test:
+- **Two movie lanes** beside the background lane, one on the first core and one on the third, at
+  priority 180: below every other thread there, so they take only the time those cores have free
+  (test 101's front end: some three fifths of the first core, two fifths of the third). Each decode
+  goes to the first lane with nothing queued, the fourth core's first (GXPortBackgroundJobSubmit; the
+  job's number carries its lane).
+- **Four texture slots** a movie, where the game has three: three frames decode at once (two before).
+  Some 460 KB more a 640 by 480 movie, from the system heap (the nine menu movies' 4 MB more in the
+  front end, which has some 80 MB free there).
+- The frames are the same, shown in their order: each decode writes its own slot, and the decoder
+  keeps no state from one frame to the next.
+- The background and movie lanes look for work every 50 ms while idle (every 4 ms before, through
+  the whole game).
+
+The materials (the user: "Measure the materials"). In test 101's Research Lab Hydra,
+CCubeMaterial::SetCurrent took 8.4 ms a frame (3.5 of them its textures' loop), and the surfaces'
+display list calls 4.7. Reading found nothing done twice: the last material, the last TEV group, each
+slot's texture and CGX's registers are all cached already. So this test times the parts, sampled (one
+call in 31):
+- "material: a whole setup past its textures (SetCurrent)", and within it its vertex description,
+  blend, depth, colour channels, a TEV stage, its texture coordinate generators, and an animated UV.
+- "material: a texture bound (CTexture::PortLoad)" (one its slot did not hold already), with its
+  GXLoadTexObj apart.
+- A display list call's parts: "GX: a list call's pending state (__GXSetDirtyState)", "... primitives
+  and draw tag flushed", and "... written (resident, or its bytes)".
+
+What to look for in test 102:
+- The menu movies at their speed (the title's, the file select's, the attract movies').
+- The [side jobs] lines for the background lane and the movie lanes.
+- The probe's [szone] lists with the material and list zones.

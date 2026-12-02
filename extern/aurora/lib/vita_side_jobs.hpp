@@ -32,7 +32,9 @@ bool done(uint32_t job) noexcept;
 void wait(uint32_t job, bool fifo) noexcept;
 // The background lane (0.42.0 test 23): a second thread on the fourth core, below MusyX's mixer, for
 // long jobs nobody waits for soon (a movie frame's decode). Its own numbers: a job of one lane means
-// nothing to the other's done and wait.
+// nothing to the other's done and wait. Since 0.46.0 test 102 two movie lanes beside it, on the first
+// and third cores below every other thread there: a submit takes the first lane with nothing queued,
+// and its number says which.
 uint32_t submit_background(Fn fn, void* data) noexcept;
 bool done_background(uint32_t job) noexcept;
 void wait_background(uint32_t job) noexcept;

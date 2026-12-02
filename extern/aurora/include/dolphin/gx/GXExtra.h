@@ -480,7 +480,9 @@ void GXPortSideJobWait(u32 job);
 GXBool GXPortSideJobFence(u32 job);
 // The side worker's background lane (0.42.0 test 23): a second thread on the fourth core, below
 // MusyX's mixer and the side worker, for long jobs nobody waits for soon (a movie frame's decode). Its
-// job numbers are its own (0: no lane; the caller does the work).
+// job numbers are its own (0: no lane; the caller does the work). Since 0.46.0 test 102 two movie
+// lanes beside it (the first and third cores, below every other thread there): each job goes to the
+// first lane with nothing queued, so a caller's jobs may run at once and end in any order.
 u32 GXPortBackgroundJobSubmit(GXPortSideJobFn fn, void* data);
 GXBool GXPortBackgroundJobDone(u32 job);
 void GXPortBackgroundJobWait(u32 job);

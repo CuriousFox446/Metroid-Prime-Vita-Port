@@ -16,6 +16,16 @@
 #include <rstl/math.hpp>
 #include <string.h>
 
+// The movie's texture slots: the frame shown and those decoded ahead of it. 0.46.0 test 102: four on
+// the port, so three frames decode at once on the PS Vita's background and movie lanes. The game's
+// three (two ahead) were decoded one at a time there: 10 to 16 of the menu movies' 30 frames a
+// second at 222 MHz, which played them at a third to a half of their speed.
+#ifdef TARGET_PC
+#define MOVIE_SLOTS kPortSlots
+#else
+#define MOVIE_SLOTS 3
+#endif
+
 #ifdef TARGET_PC
 #include "port_debug.h"
 #include "port_disc.h"
@@ -352,7 +362,7 @@ bool CMoviePlayer::PumpIndexLoad() {
   }
 
   xac_indexLoad = nullptr;
-  x80_textures.reserve(3);
+  x80_textures.reserve(MOVIE_SLOTS);
   xb4_nextReadOff = x28_header.mMovieDataOffsets;
   xb0_nextReadSize = x28_header.mFirstFrameSize;
   xb8_readSizeWrapped = x28_header.mFirstFrameSize;
@@ -476,6 +486,7 @@ void CMoviePlayer::DecodeFromRead(const void* ptr) {
       // thread's in test 20's title and file select screens). The slot's last decode runs out first;
       // the bytes are copied with 32 spare for the bit reader, as the read buffer has them. Test 23:
       // in its background lane, below MusyX's mixer, which a 15 to 40 ms decode must not hold up.
+      // 0.46.0 test 102: on the first background or movie lane with nothing queued, three at once.
       SPortDecode& decode = xPortDecodes[xcc_decodedTexSlot];
       if (decode.job != 0) {
         GXPortBackgroundJobWait(decode.job);
@@ -528,7 +539,7 @@ void CMoviePlayer::Update(float dt) {
         xc0_curLoadFrame >= x9c_requestQueue.size()) {
       canDecode = true;
     }
-    if (x98_request->IsComplete() && xd8_decodedTexCount < 2 && canDecode) {
+    if (x98_request->IsComplete() && xd8_decodedTexCount < MOVIE_SLOTS - 1 && canDecode) {
       DecodeFromRead(x90_requestBuffer.get());
       ReadCompleted();
       PostDVDReadRequestIfNeeded();
@@ -543,7 +554,7 @@ void CMoviePlayer::Update(float dt) {
       x9c_requestQueue.size() < x28_header.mNumFrames) {
     PostDVDReadRequestIfNeeded();
   }
-  if (xd8_decodedTexCount < 2 && xe0_playMode == kPM_Playing &&
+  if (xd8_decodedTexCount < MOVIE_SLOTS - 1 && xe0_playMode == kPM_Playing &&
       xc4_requestFrameWrapped < xf0_preLoadFrames) {
     const int frame = rstl::min_val(xc4_requestFrameWrapped, x9c_requestQueue.size() - 1);
     if (frame == -1) {
@@ -693,7 +704,7 @@ void CMoviePlayer::PortWaitDecodes() {
 }
 
 void CMoviePlayer::PortDecodeJob(void* data) {
-  PORT_ZONE_TIMED("movie: THP video decode (background lane, core 3)");
+  PORT_ZONE_TIMED("movie: THP video decode (a background or movie lane)");
   const SPortDecode& decode = *static_cast< const SPortDecode* >(data);
   THPVideoDecodeBounded(decode.bytes.data(), decode.size, decode.y, decode.u, decode.v, decode.width,
                         decode.height);

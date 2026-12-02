@@ -56,6 +56,9 @@ static const GXColor sGXWhite = {0xFF, 0xFF, 0xFF, 0xFF};
 
 void CCubeMaterial::SetupBlendMode(const uint blendFactors, const CModelFlags& flags,
                                    bool alphaTest) {
+#ifdef TARGET_PC
+  PORT_ZONE_SPARSE("material: its blend (SetupBlendMode)");
+#endif
   GXBlendFactor newSrcFactor = static_cast< GXBlendFactor >(blendFactors & 0xFFFF);
   GXBlendFactor newDstFactor = static_cast< GXBlendFactor >(blendFactors >> 0x10);
   CModelFlags::ETrans blendMode = flags.GetTrans();
@@ -79,6 +82,9 @@ void CCubeMaterial::SetupBlendMode(const uint blendFactors, const CModelFlags& f
 
 static void HandleTev(int tevCur, const uint* materialDataCur, const uint* texMapTexCoordFlags,
                       bool shadowMapsEnabled) {
+#ifdef TARGET_PC
+  PORT_ZONE_SPARSE("material: a TEV stage (HandleTev)");
+#endif
   const GXTevStageID stage = static_cast< GXTevStageID >(tevCur);
   const uint colorArgs = shadowMapsEnabled ? 0x7a04f : SBig(materialDataCur[0]);
   const uint alphaArgs = SBig(materialDataCur[1]);
@@ -155,6 +161,9 @@ static uint PortUvAnimSize(const uint* w) {
 #endif
 
 static uint HandleAnimatedUV(const uint* uvAnim, GXTexMtx texMtx, GXPTTexMtx ptTexMtx) {
+#ifdef TARGET_PC
+  PORT_ZONE_SPARSE("material: an animated UV (HandleAnimatedUV)");
+#endif
   static const Mtx postMtx = {
       {0.5f, 0.0f, 0.0f, 0.5f},
       {0.0f, 0.0f, 0.5f, 0.5f},
@@ -545,6 +554,9 @@ static uint PortTevLightSkip() { return 0; }
 #endif
 
 static uint HandleColorChannels(uint chanCount, uint firstChan) {
+#ifdef TARGET_PC
+  PORT_ZONE_SPARSE("material: its colour channels (HandleColorChannels)");
+#endif
   if (sbRenderModelShadow) {
     if (chanCount != 0) {
       CGX::SetChanAmbColor(CGX::Channel1, sGXBlack);
@@ -588,6 +600,9 @@ static uint HandleColorChannels(uint chanCount, uint firstChan) {
 }
 
 static void HandleDepth(uint modelFlags, uint matFlags) {
+#ifdef TARGET_PC
+  PORT_ZONE_SPARSE("material: its depth (HandleDepth)");
+#endif
   GXCompare func = GX_NEVER;
   if ((modelFlags & CModelFlags::kF_DepthCompare) == 0) {
     func = GX_ALWAYS;
@@ -759,9 +774,16 @@ void CCubeMaterial::SetCurrent(const CModelFlags& flags, const CCubeSurface& sur
   sLastMaterialUnique = groupIdx;
 #ifdef TARGET_PC
   sAppliedTevLightSkip = sPortTevLightSkip;
-#endif
-
+  // 0.46.0 test 102: a whole setup past its textures (the TEV group's state), and its parts in the
+  // zones below and in the functions it calls, sampled.
+  PORT_ZONE_SPARSE("material: a whole setup past its textures (SetCurrent)");
+  {
+    PORT_ZONE_SPARSE("material: its vertex description (SetVtxDescv_Compressed)");
+    CGX::SetVtxDescv_Compressed(SBig(materialDataCur.words[0]));
+  }
+#else
   CGX::SetVtxDescv_Compressed(SBig(materialDataCur.words[0]));
+#endif
   materialDataCur.words += 2;
 
   const bool packedLightmaps = (matFlags & kStateFlag_LightmapUvArray) != 0;
@@ -856,19 +878,24 @@ void CCubeMaterial::SetCurrent(const CModelFlags& flags, const CCubeSurface& sur
   scanner_t uvAnim;
   uvAnim = texMapTexCoordFlags;
   uint tcgCount = 0;
-  if (thermal) {
-    const uint fullTcgCount = SBig(uvAnim.words[0]);
-    tcgCount = fullTcgCount <= 2 ? fullTcgCount : 2;
-    for (uint i = 0; i < tcgCount; ++i) {
-      CGX::SetTexCoordGen_Compressed(static_cast< GXTexCoordID >(i), SBig(uvAnim.words[i + 1]));
+  {
+#ifdef TARGET_PC
+    PORT_ZONE_SPARSE("material: its texture coordinate generators (SetTexCoordGen_Compressed)");
+#endif
+    if (thermal) {
+      const uint fullTcgCount = SBig(uvAnim.words[0]);
+      tcgCount = fullTcgCount <= 2 ? fullTcgCount : 2;
+      for (uint i = 0; i < tcgCount; ++i) {
+        CGX::SetTexCoordGen_Compressed(static_cast< GXTexCoordID >(i), SBig(uvAnim.words[i + 1]));
+      }
+      uvAnim.words += fullTcgCount + 1;
+    } else {
+      tcgCount = SBig(uvAnim.words[0]);
+      for (uint i = 0; i < tcgCount; ++i) {
+        CGX::SetTexCoordGen_Compressed(static_cast< GXTexCoordID >(i), SBig(uvAnim.words[i + 1]));
+      }
+      uvAnim.words += tcgCount + 1;
     }
-    uvAnim.words += fullTcgCount + 1;
-  } else {
-    tcgCount = SBig(uvAnim.words[0]);
-    for (uint i = 0; i < tcgCount; ++i) {
-      CGX::SetTexCoordGen_Compressed(static_cast< GXTexCoordID >(i), SBig(uvAnim.words[i + 1]));
-    }
-    uvAnim.words += tcgCount + 1;
   }
 
   const uint animCount = SBig(uvAnim.words[1]);
