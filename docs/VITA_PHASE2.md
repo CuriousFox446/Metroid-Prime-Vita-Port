@@ -6966,3 +6966,25 @@ What to look for in test 104:
 - The title and file select movies at their speed: the [movie] line's frames shown near 30 a
   second, and "the next frame due before its decode was done" rare.
 - The DVD worker's share in the front end, and the loads, shorter.
+
+## 0.46.0 test 105: the movie lanes without the second core's
+
+The user, after test 104: "Title is fine, the save select and after that is choppy". Test 104's log
+(the front end and a new game's start, at 222 MHz):
+- The title's movie played at 30 frames a second (the [movie] line).
+- The file select's played at 14 to 16: about 45 times a second the next frame was due before its
+  decode was done, with every slot taken. There the game thread kept 80 to 84% of the second core,
+  where it had 57% on the title screen. The second core's movie lane, at 180 below it, had 10 to 13%:
+  each of its decodes took some 400 ms. The frame shown waited for each of them in turn, while the
+  other lanes sat idle 55 to 80% of their time (the fourth core's decodes some 108 ms, the third's 82,
+  the first's 98).
+- The disc reads in one sceIoPread a request: the DVD worker had 9 to 13% of the first core, where it
+  had 27 to 36% in test 103.
+
+This test takes the second core's movie lane out. The movie lanes are the third and first cores' as
+in test 103, looked at in the order third, fourth (the background lane), first; five frames still
+decode ahead while a movie plays.
+
+What to look for in test 105:
+- The file select's movie near 30 frames a second, as the title's.
+- No lane's decodes far slower than the others' in the [side jobs] lines.
