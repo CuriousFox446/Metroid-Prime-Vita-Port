@@ -7239,3 +7239,36 @@ What to look for in test 112:
 - The [touch] line: most of the "no witness" passes now "known from a kept near set", and 0
   mismatched on both counts.
 - SM: CrossTouchActors in Hydra, the Main Quarry and the Processing Center against test 111.
+
+## 0.46.0 test 113: the player's think timed, and the touch fix
+
+The user's pick after test 112's probe: the player's think. In test 111's probe it took, at 222 MHz,
+7.8 ms a frame in the Phazon Processing Center and 3 to 5 in the Frigate, Lava Lake and the Ice
+Ruins. Its parts were untimed.
+
+This test:
+- **The player's think timed by part** ("player think: ...", "player update: ...", "player phazon:
+  ...", "player aim: ..." zones):
+  - the step camera, eye and shake;
+  - phazon (UpdatePhazonDamage), with its near colliders, the room's collision and the colliders'
+    shapes apart: in an area with phazon and no Phazon Suit, a 4.25-unit sphere is tested against
+    the room every tick;
+  - the wheel and look, and the hints;
+  - its update: the mouse aim, the ball's transition, the gun's locator, the aim target (found:
+    FindAimTargetId; checked: ValidateAimTargetId), the morph ball, the gun alpha, visor, area and
+    sounds, the energy drain and static;
+  - the transition filter and the directions.
+- **The touch fix.** In test 112's probe the kept near sets, tried before the witness, cost as much
+  as a whole pass for platforms, doors and damageable triggers: their members' touch bounds were
+  taken one by one. The touch passes grew in the Shorelines (3.0 to 3.6 ms a frame) and the Main
+  Plaza (4.8 to 5.1).
+  - The witness is tried first, and the shortcut ends at once without one.
+  - The kept near set comes after it. A member's touch bounds are taken only while the member can
+    change the pass: to find the visit, or for a reactor.
+  - The [touch] line counts the near sets that changed or met a reactor.
+
+What to look for in test 113:
+- The player zones in the Processing Center, the Frigate, Lava Lake and the Ice Ruins, for the next
+  cut.
+- SM: CrossTouchActors in the Shorelines and the Main Plaza back under test 111's, Hydra at test
+  112's or under.

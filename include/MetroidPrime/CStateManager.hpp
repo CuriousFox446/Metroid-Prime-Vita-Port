@@ -584,7 +584,8 @@ public:
                                  uint& bounds, uint& checked, uint& mismatched);
   // 0.46.0 test 112: the passes known from a kept near set (PortTouchNearSet), and those of them
   // checked against a near list and those that disagreed.
-  static void PortTakeNearSetStats(uint& known, uint& checked, uint& mismatched);
+  static void PortTakeNearSetStats(uint& known, uint& changed, uint& reacting, uint& checked,
+                                   uint& mismatched);
 
 private:
   // 0.46.0 test 111: CrossTouchActors' shortcut for an inert actor's pass: 0 when the pass can only

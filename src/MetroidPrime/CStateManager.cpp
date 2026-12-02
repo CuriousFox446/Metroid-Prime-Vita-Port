@@ -1453,6 +1453,8 @@ struct SPortNearSet {
 };
 SPortNearSet sPortNearSets[kMaxEntities];
 uint sPortNearSetKnown = 0;
+uint sPortNearSetChanged = 0;
+uint sPortNearSetReacting = 0;
 uint sPortNearSetChecked = 0;
 uint sPortNearSetMismatched = 0;
 uint sPortNearSetSample = 0;
@@ -1481,11 +1483,15 @@ void CStateManager::PortTakeTouchStats(uint& inert, uint& shortcut, uint& reacto
   sPortTouchBounds = sPortTouchChecked = sPortTouchMismatched = 0;
 }
 
-void CStateManager::PortTakeNearSetStats(uint& known, uint& checked, uint& mismatched) {
+void CStateManager::PortTakeNearSetStats(uint& known, uint& changed, uint& reacting, uint& checked,
+                                         uint& mismatched) {
   known = sPortNearSetKnown;
+  changed = sPortNearSetChanged;
+  reacting = sPortNearSetReacting;
   checked = sPortNearSetChecked;
   mismatched = sPortNearSetMismatched;
-  sPortNearSetKnown = sPortNearSetChecked = sPortNearSetMismatched = 0;
+  sPortNearSetKnown = sPortNearSetChanged = sPortNearSetReacting = 0;
+  sPortNearSetChecked = sPortNearSetMismatched = 0;
 }
 
 // 0.46.0 test 112: the pass from the kept near set. Its members are the near list's (no node's box
@@ -1504,6 +1510,7 @@ bool CStateManager::PortTouchNearSet(const CActor& actor, const CAABox& bounds, 
   PortBoxValues(bounds, q);
   if (std::memcmp(q, set.bounds, sizeof(q)) != 0 ||
       !SL::CSortedListManager::PortUnchangedSince(bounds, set.at)) {
+    ++sPortNearSetChanged;
     return false;
   }
   const bool physics = actor.PortTouchKind() == CActor::kPTK_InertPhysics;
@@ -1517,14 +1524,21 @@ bool CStateManager::PortTouchNearSet(const CActor& actor, const CAABox& bounds, 
     if (visits[member.GetUniqueId().Value()] || !member.GetActive()) {
       continue;
     }
+    // 0.46.0 test 113: once the visit is known, a member that is no reactor changes nothing: its
+    // touch bounds (a virtual call, the box worked out) are not needed.
+    const uchar reacts = member.PortTouchReacts();
+    const bool reactor =
+        (reacts & CActor::kPTR_Any) != 0 || (physics && (reacts & CActor::kPTR_Physics) != 0);
+    if (visit && !reactor) {
+      continue;
+    }
     const rstl::optional_object< CAABox > memberBounds = member.GetTouchBounds();
     if (!memberBounds) {
       continue;
     }
     visit = true;
-    const uchar reacts = member.PortTouchReacts();
-    if (((reacts & CActor::kPTR_Any) != 0 || (physics && (reacts & CActor::kPTR_Physics) != 0)) &&
-        bounds.DoBoundsOverlap(*memberBounds)) {
+    if (reactor && bounds.DoBoundsOverlap(*memberBounds)) {
+      ++sPortNearSetReacting;
       return false;
     }
   }
@@ -1563,11 +1577,34 @@ bool CStateManager::PortTouchNearSet(const CActor& actor, const CAABox& bounds, 
 int CStateManager::PortTouchShortcut(const CActor& actor, const CAABox& bounds,
                                      const CMaterialFilter& filter, const bool* visits) {
   const SL::CSortedListManager& lists = *x874_sortedListManager;
+  // 0.46.0 test 113: no witness ends it here, before the reactors' loop (the reasons are counted by
+  // CrossTouchActors when the kept near set fails too).
+  const TUniqueId wid = sPortTouchWitness[actor.GetUniqueId().Value()];
+  if (wid == kInvalidUniqueId) {
+    return 2;
+  }
   float q[6];
   PortBoxValues(bounds, q);
   if (!(q[0] <= q[3] && q[1] <= q[4] && q[2] <= q[5]) || !lists.PortBoxesFinite()) {
-    ++sPortTouchBounds;
     return 3;
+  }
+  // The witness, as the pass would find it: in the near list (its node's box overlapping the
+  // bounds, through the filter, not the actor), its object found by id, active, with touch bounds,
+  // not visited.
+  CEntity* const entity = ObjectById(wid);
+  const SL::SNode* const node = entity != nullptr ? lists.PortNodeAt(wid.Value()) : nullptr;
+  bool witnessed = node != nullptr && static_cast< CEntity* >(node->x0_actor) == entity &&
+                   node->x0_actor != &actor;
+  if (witnessed) {
+    const CActor& witness = *node->x0_actor;
+    float w[6];
+    PortBoxValues(node->x4_box, w);
+    witnessed = w[0] <= q[3] && w[3] >= q[0] && w[1] <= q[4] && w[4] >= q[1] && w[2] <= q[5] &&
+                w[5] >= q[2] && filter.Passes(witness.GetMaterialList()) && witness.GetActive() &&
+                !visits[witness.GetUniqueId().Value()] && witness.GetTouchBounds().valid();
+  }
+  if (!witnessed) {
+    return 2;
   }
   // The reactors' node boxes, taken again when any list or the reactors changed.
   const uint changes = SL::CSortedListManager::PortChanges();
@@ -1578,10 +1615,10 @@ int CStateManager::PortTouchShortcut(const CActor& actor, const CAABox& bounds,
     int count = 0;
     CActor* const* reactors = CActor::PortTouchReactors(count);
     for (int i = 0; i < count; ++i) {
-      const SL::SNode* const node = lists.PortNodeAt(reactors[i]->GetUniqueId().Value());
-      if (node != nullptr && node->x0_actor == reactors[i]) {
+      const SL::SNode* const reactorNode = lists.PortNodeAt(reactors[i]->GetUniqueId().Value());
+      if (reactorNode != nullptr && reactorNode->x0_actor == reactors[i]) {
         SPortReactorBox entry;
-        PortBoxValues(node->x4_box, entry.box);
+        PortBoxValues(reactorNode->x4_box, entry.box);
         entry.reacts = reactors[i]->PortTouchReacts();
         sPortReactorBoxes.push_back(entry);
       }
@@ -1602,29 +1639,8 @@ int CStateManager::PortTouchShortcut(const CActor& actor, const CAABox& bounds,
               (r.box[axis] < q[axis] && r.box[axis + 3] < q[axis]);
     }
     if (!clear) {
-      ++sPortTouchReactor;
       return 1;
     }
-  }
-  // The witness, as the pass would find it: in the near list (its node's box overlapping the
-  // bounds, through the filter, not the actor), its object found by id, active, with touch bounds,
-  // not visited.
-  const TUniqueId wid = sPortTouchWitness[actor.GetUniqueId().Value()];
-  CEntity* const entity = wid != kInvalidUniqueId ? ObjectById(wid) : nullptr;
-  const SL::SNode* const node = entity != nullptr ? lists.PortNodeAt(wid.Value()) : nullptr;
-  bool witnessed = node != nullptr && static_cast< CEntity* >(node->x0_actor) == entity &&
-                   node->x0_actor != &actor;
-  if (witnessed) {
-    const CActor& witness = *node->x0_actor;
-    float w[6];
-    PortBoxValues(node->x4_box, w);
-    witnessed = w[0] <= q[3] && w[3] >= q[0] && w[1] <= q[4] && w[4] >= q[1] && w[2] <= q[5] &&
-                w[5] >= q[2] && filter.Passes(witness.GetMaterialList()) && witness.GetActive() &&
-                !visits[witness.GetUniqueId().Value()] && witness.GetTouchBounds().valid();
-  }
-  if (!witnessed) {
-    ++sPortTouchNoWitness;
-    return 2;
   }
   ++sPortTouchShortcuts;
   if ((++sPortTouchSample & 63) == 0) {
@@ -1680,15 +1696,18 @@ void CStateManager::CrossTouchActors() {
       // 0.46.0 test 111: an inert actor's pass that could only set its visit (PortTouchShortcut).
       const bool inert = actor->PortTouchKind() != CActor::kPTK_None;
       if (inert) {
-        // 0.46.0 test 112: first from its kept near set, then from a witness.
+        // 0.46.0 test 113: first from a witness (the cheaper), then from its kept near set (test
+        // 112); the whole pass counted by why the witness failed.
         ++sPortTouchInert;
-        if (PortTouchNearSet(*actor, *touchBounds, visits)) {
-          continue;
-        }
-        if (PortTouchShortcut(*actor, *touchBounds, filter, visits) == 0) {
+        const int why = PortTouchShortcut(*actor, *touchBounds, filter, visits);
+        if (why == 0) {
           visits[actor->GetUniqueId().Value()] = true;
           continue;
         }
+        if (PortTouchNearSet(*actor, *touchBounds, visits)) {
+          continue;
+        }
+        ++(why == 1 ? sPortTouchReactor : why == 2 ? sPortTouchNoWitness : sPortTouchBounds);
       }
       bool witnessed = false;
       if (inert) {

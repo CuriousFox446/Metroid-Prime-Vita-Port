@@ -1122,9 +1122,15 @@ void CPlayer::UpdateTouchLook(float dt, CStateManager& mgr) {
 }
 
 void CPlayer::Update(float dt, CStateManager& mgr) {
-  UpdateMouseAim(mgr);
+  {
+    PORT_ZONE_TIMED("player update: the mouse aim (UpdateMouseAim)");
+    UpdateMouseAim(mgr);
+  }
   SetCoefficientOfRestitutionModifier(0.f);
-  UpdateMorphBallTransition(dt, mgr);
+  {
+    PORT_ZONE_TIMED("player update: the ball's transition (UpdateMorphBallTransition)");
+    UpdateMorphBallTransition(dt, mgr);
+  }
 
   CPlayerState::EBeamId newBeam = mgr.GetPlayerState()->GetCurrentBeam();
   if (x7ec_beam != newBeam) {
@@ -1159,6 +1165,7 @@ void CPlayer::Update(float dt, CStateManager& mgr) {
   case kMS_Unmorphed:
   case kMS_Morphing:
   case kMS_Unmorphing: {
+    PORT_ZONE_TIMED("player update: the gun's locator (GetScaledLocatorTransform)");
     CTransform4f gunXf = GetModelData()->GetScaledLocatorTransform(rstl::string_l(kGunLocator));
     x7f4_gunWorldXf = GetTransform() * gunXf;
     break;
@@ -1169,11 +1176,15 @@ void CPlayer::Update(float dt, CStateManager& mgr) {
 
   if (x2f8_morphBallState == kMS_Unmorphed) {
     UpdateAimTargetTimer(dt);
-    UpdateAimTarget(mgr);
+    {
+      PORT_ZONE_TIMED("player update: the aim target (UpdateAimTarget)");
+      UpdateAimTarget(mgr);
+    }
     UpdateOrbitModeTimer(dt);
   }
   UpdateOrbitPreventionTimer(dt);
   if (x2f8_morphBallState == kMS_Morphed) {
+    PORT_ZONE_TIMED("player update: the morph ball (CMorphBall::Update)");
     x768_morphball->Update(dt, mgr);
   } else {
     x768_morphball->StopSounds();
@@ -1181,11 +1192,14 @@ void CPlayer::Update(float dt, CStateManager& mgr) {
   if (x2f8_morphBallState == kMS_Morphing || x2f8_morphBallState == kMS_Unmorphing) {
     x768_morphball->UpdateEffects(dt, mgr);
   }
-  UpdateGunAlpha();
-  UpdateDebugCamera(mgr);
-  UpdateVisorTransition(dt, mgr);
-  mgr.SetActorAreaId(*this, mgr.GetWorld()->GetCurrentAreaId());
-  UpdatePlayerSounds(dt);
+  {
+    PORT_ZONE_TIMED("player update: gun alpha, visor, area, sounds");
+    UpdateGunAlpha();
+    UpdateDebugCamera(mgr);
+    UpdateVisorTransition(dt, mgr);
+    mgr.SetActorAreaId(*this, mgr.GetWorld()->GetCurrentAreaId());
+    UpdatePlayerSounds(dt);
+  }
   if (x26c_attachedActor != kInvalidUniqueId) {
     x270_attachedActorTime += dt;
   }
@@ -1199,10 +1213,13 @@ void CPlayer::Update(float dt, CStateManager& mgr) {
     x74c_visorStaticAlpha = rstl::min_val(1.f, x74c_visorStaticAlpha + dt * inSpeed);
   }
 
-  x274_energyDrain.ProcessEnergyDrain(mgr, dt);
-  x4a4_moveSpeedAvg.AddValue(x4f8_moveSpeed);
+  {
+    PORT_ZONE_TIMED("player update: energy drain and static (ProcessEnergyDrain, ...Interference)");
+    x274_energyDrain.ProcessEnergyDrain(mgr, dt);
+    x4a4_moveSpeedAvg.AddValue(x4f8_moveSpeed);
 
-  mgr.PlayerState()->UpdateStaticInterference(mgr, dt);
+    mgr.PlayerState()->UpdateStaticInterference(mgr, dt);
+  }
   if (!ShouldSampleFailsafe(mgr)) {
     CPhysicsActor::Stop();
   }
@@ -1990,16 +2007,31 @@ void CPlayer::AdjustEyeOffset(CStateManager& mgr) {
 }
 
 void CPlayer::Think(float dt, CStateManager& mgr) {
-  UpdateStepCameraZBias(dt);
-  AdjustEyeOffset(mgr);
-  UpdateEnvironmentDamageCameraShake(dt, mgr);
-  UpdatePhazonDamage(dt, mgr);
-  PublishWheelState(*this, mgr);
-  if (!MouseControlsAllowed(mgr)) {
-    UpdateTouchLook(dt, mgr);
-    UpdateFreeLook(dt);
+  // 0.46.0 test 113: the player's think by part (Think CPlayer: 7.8 ms a frame in the Phazon
+  // Processing Center at 222 MHz in test 111's probe, 3 to 5 in the Frigate, Lava Lake and the Ice
+  // Ruins).
+  {
+    PORT_ZONE_TIMED("player think: the step camera, eye and shake");
+    UpdateStepCameraZBias(dt);
+    AdjustEyeOffset(mgr);
+    UpdateEnvironmentDamageCameraShake(dt, mgr);
   }
-  UpdatePlayerHints(mgr);
+  {
+    PORT_ZONE_TIMED("player think: phazon (UpdatePhazonDamage)");
+    UpdatePhazonDamage(dt, mgr);
+  }
+  {
+    PORT_ZONE_TIMED("player think: the wheel and the look (PublishWheelState, UpdateFreeLook)");
+    PublishWheelState(*this, mgr);
+    if (!MouseControlsAllowed(mgr)) {
+      UpdateTouchLook(dt, mgr);
+      UpdateFreeLook(dt);
+    }
+  }
+  {
+    PORT_ZONE_TIMED("player think: hints (UpdatePlayerHints)");
+    UpdatePlayerHints(mgr);
+  }
 
   if (x2b0_outOfWaterTicks < 2) {
     x2b0_outOfWaterTicks += 1;
@@ -2036,10 +2068,16 @@ void CPlayer::Think(float dt, CStateManager& mgr) {
     x570_immuneTimer -= dt;
   }
 
-  Update(dt, mgr);
-  UpdateTransitionFilter(dt, mgr);
-  CalculatePlayerMovementDirection(dt);
-  UpdatePlayerControlDirection(dt, mgr);
+  {
+    PORT_ZONE_TIMED("player think: its update (CPlayer::Update)");
+    Update(dt, mgr);
+  }
+  {
+    PORT_ZONE_TIMED("player think: the filter and directions (UpdateTransitionFilter, ...Direction)");
+    UpdateTransitionFilter(dt, mgr);
+    CalculatePlayerMovementDirection(dt);
+    UpdatePlayerControlDirection(dt, mgr);
+  }
 
   if (gUseSurfaceHack) {
     if (gSR_Hack == kSR_Water) {
@@ -3738,6 +3776,7 @@ void CPlayer::UpdatePhazonDamage(float dt, CStateManager& mgr) {
       (!mgr.GetPlayerState()->HasPowerUp(CPlayerState::kIT_PhazonSuit) && phazonType == kPT_Blue)) {
     CMaterialFilter filter = CMaterialFilter::MakeInclude(CMaterialList(kMT_Phazon));
     if (x2f8_morphBallState == kMS_Morphed) {
+      PORT_ZONE_TIMED("player phazon: the ball near it (BallCloseToCollision)");
       touchingPhazon = x768_morphball->BallCloseToCollision(mgr, 2.9f, filter);
     } else {
       CMaterialList primMaterial(kMT_Player, kMT_Solid);
@@ -3745,11 +3784,20 @@ void CPlayer::UpdatePhazonDamage(float dt, CStateManager& mgr) {
           CSphere(GetCollisionPrimitive()->CalculateAABox(GetTransform()).GetCenterPoint(), 4.25f),
           primMaterial);
       TEntityList nearList;
-      mgr.BuildColliderList(nearList, *this, prim.CalculateLocalAABox());
-      if (CGameCollision::DetectStaticCollisionBoolean(mgr, prim, CTransform4f::Identity(),
-                                                       filter)) {
+      {
+        PORT_ZONE_TIMED("player phazon: the colliders near (BuildColliderList)");
+        mgr.BuildColliderList(nearList, *this, prim.CalculateLocalAABox());
+      }
+      bool staticPhazon;
+      {
+        PORT_ZONE_TIMED("player phazon: the room's collision (DetectStaticCollisionBoolean)");
+        staticPhazon = CGameCollision::DetectStaticCollisionBoolean(mgr, prim,
+                                                                    CTransform4f::Identity(), filter);
+      }
+      if (staticPhazon) {
         touchingPhazon = true;
       } else {
+        PORT_ZONE_TIMED("player phazon: the colliders' shapes (CollideBoolean)");
         for (TEntityList::iterator id = nearList.begin(); id != nearList.end(); ++id) {
           if (const CPhysicsActor* act = TCastToConstPtr< CPhysicsActor >(mgr.GetObjectById(*id))) {
             if (CCollisionPrimitive::CollideBoolean(

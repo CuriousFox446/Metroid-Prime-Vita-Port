@@ -1,4 +1,9 @@
 #include "MetroidPrime/Player/CPlayer.hpp"
+#ifdef TARGET_PC
+#include "port_profile.h"
+#else
+#define PORT_ZONE_TIMED(name)
+#endif
 
 #include "MetroidPrime/CStateManager.hpp"
 #include "MetroidPrime/CControlMapper.hpp"
@@ -1182,6 +1187,7 @@ TUniqueId CPlayer::CheckEnemiesAgainstOrbitZone(const rstl::reserved_vector< TUn
 }
 
 TUniqueId CPlayer::FindAimTargetId(CStateManager& mgr) {
+  PORT_ZONE_TIMED("player aim: a target found (FindAimTargetId)");
   #ifdef TARGET_PC
   // Third person: the search volume is the view the reticle is aimed in.
   const CTransform4f cameraXf = PortThirdPerson::TickView(GetFirstPersonCameraTransform(mgr));
@@ -1248,6 +1254,7 @@ bool CPlayer::ValidateObjectForMode(const TUniqueId id, CStateManager& mgr) cons
 }
 
 bool CPlayer::ValidateAimTargetId(const TUniqueId id, CStateManager& mgr) {
+  PORT_ZONE_TIMED("player aim: the target checked (ValidateAimTargetId)");
   if (id == kInvalidUniqueId) {
     x404_aimTargetAverage.clear();
     x48c_aimTargetTimer = 0.f;
