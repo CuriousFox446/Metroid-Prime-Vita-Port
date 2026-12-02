@@ -7204,3 +7204,38 @@ What to look for in test 111:
 - SM: CrossTouchActors in Hydra, the Processing Center, the Main Quarry, the Main Plaza and the Ice
   Ruins against test 110, and the ticks a second and a tick's ms there.
 - Nothing different in play: triggers, doors, platforms, water and the bosses' parts as before.
+
+## 0.46.0 test 112: the rest of the touches
+
+Test 111's probe skipped about 56% of the inert actors' passes. The rest had no witness, mostly because
+every near actor was visited already (the last of each cluster). Such a pass does nothing, yet each
+still paid for a near-list query of some 15 us:
+
+| Room | Passes a frame with no witness |
+|---|---|
+| Research Lab Hydra | 354 |
+| Main Quarry | 147 |
+| Phazon Processing Center | 115 |
+
+This test:
+- **An inert actor's near list is kept as a set:** its members' ids, its bounds, and the lists'
+  change count before it was built. It is kept only for a filter passing everything and at most 24
+  members.
+- **The change grid.** Every change of a node's box in the sorted lists (an insert, a removal, a move
+  to another box) is numbered and marks the 4-unit cells (hashed) its old and new boxes cover. A box
+  with a NaN, a huge value or too many cells marks every cell.
+- **The set is used while it holds.** When no change after the set's count marked a cell of the same
+  bounds, no node's box can have come to overlap them or left, so the set is the near list's. The
+  pass is then known without its query:
+  - it visits when a member is found by id, active, with touch bounds and not visited;
+  - it calls nothing but no-ops, unless such a member is a reactor whose touch bounds overlap the
+    actor's; then the whole pass runs.
+- **The order:** the set first, then the witness (test 111), then the whole pass, which keeps both.
+- **One use in 64 is checked** against the near list. A host check of the grid with the real
+  CSortedLists.cpp found the same set in every one of 313,505 "unchanged" verdicts.
+- **The [touch] line** adds the passes known from a set and the sets' checks and mismatches.
+
+What to look for in test 112:
+- The [touch] line: most of the "no witness" passes now "known from a kept near set", and 0
+  mismatched on both counts.
+- SM: CrossTouchActors in Hydra, the Main Quarry and the Processing Center against test 111.

@@ -80,6 +80,13 @@ public:
   }
   bool PortBoxesFinite() const { return xPort_nanNodes == 0; }
   static uint PortChanges();
+  // 0.46.0 test 112: the change grid. Every change of a node's box (an insert, a removal, a move to
+  // another box) is numbered and marks the 4-unit cells (hashed) its old and new boxes cover; a
+  // change with a NaN, a huge value or too many cells marks every cell. PortUnchangedSince: no
+  // change after `since` marked a cell `box` covers, so no node's box can have come to overlap or
+  // stopped overlapping it (a near list for it is the same set).
+  static unsigned long long PortChangeCount();
+  static bool PortUnchangedSince(const CAABox& box, unsigned long long since);
 #endif
 
 private:

@@ -1523,10 +1523,14 @@ int CMain::RsMain(int argc, const char* const* argv) {
               uint inert, shortcut, reactor, witness, bounds, checked, mismatched;
               CStateManager::PortTakeTouchStats(inert, shortcut, reactor, witness, bounds, checked,
                                                 mismatched);
-              PortLog::Write("[touch] per frame: %.1f inert actors' passes, %.1f of them skipped; whole: %.1f "
-                             "a reactor near, %.1f no witness, %.1f bounds; %u checked, %u mismatched\n",
-                             inert / frames, shortcut / frames, reactor / frames, witness / frames,
-                             bounds / frames, checked, mismatched);
+              uint known, knownChecked, knownMismatched;
+              CStateManager::PortTakeNearSetStats(known, knownChecked, knownMismatched);
+              PortLog::Write("[touch] per frame: %.1f inert actors' passes, %.1f known from a kept near set, %.1f "
+                             "skipped by a witness; whole: %.1f a reactor near, %.1f no witness, %.1f bounds; "
+                             "%u checked, %u mismatched; near sets %u checked, %u mismatched\n",
+                             inert / frames, known / frames, shortcut / frames, reactor / frames,
+                             witness / frames, bounds / frames, checked, mismatched, knownChecked,
+                             knownMismatched);
             }
             // The zone profiler's breakdown of the same frames (Vita, MP_PROFILE).
             PORT_PROFILE_REPORT(sFrames, [](const char* line) { PortLog::Write("%s", line); });

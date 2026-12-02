@@ -582,6 +582,9 @@ public:
   // that disagreed.
   static void PortTakeTouchStats(uint& inert, uint& shortcut, uint& reactor, uint& witness,
                                  uint& bounds, uint& checked, uint& mismatched);
+  // 0.46.0 test 112: the passes known from a kept near set (PortTouchNearSet), and those of them
+  // checked against a near list and those that disagreed.
+  static void PortTakeNearSetStats(uint& known, uint& checked, uint& mismatched);
 
 private:
   // 0.46.0 test 111: CrossTouchActors' shortcut for an inert actor's pass: 0 when the pass can only
@@ -589,6 +592,9 @@ private:
   // the bounds or lists).
   int PortTouchShortcut(const CActor& actor, const CAABox& bounds, const CMaterialFilter& filter,
                         const bool* visits);
+  // 0.46.0 test 112: an inert actor's pass known from its kept near set: true when skipped (the
+  // visit set as the pass would), false for the whole pass.
+  bool PortTouchNearSet(const CActor& actor, const CAABox& bounds, bool* visits);
   uint xPortSimTick = 0;
   PortVisorGooState xPortVisorGoo;
   PortVisorOverrides::State xPortVisorOverrides;

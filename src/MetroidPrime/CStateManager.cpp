@@ -124,6 +124,7 @@
 #include <stdlib.h>
 #include <algorithm>
 #include <map>
+#include <cstring>
 #include <vector>
 #endif
 #include "Kyoto/Graphics/CLight.hpp"
@@ -1438,6 +1439,25 @@ uint sPortTouchMismatched = 0;
 uint sPortTouchSample = 0;
 bool sPortTouchMismatchLogged = false;
 
+// 0.46.0 test 112: each inert actor's last near list as a set, and when it was built (the lists'
+// change count). Kept for a filter passing everything (no trigger material: a member's materials
+// cannot take it out) and at most kPortNearSetMax members.
+const int kPortNearSetMax = 24;
+struct SPortNearSet {
+  unsigned long long at;
+  float bounds[6];
+  TUniqueId owner;
+  uchar count;
+  bool kept;
+  TUniqueId members[kPortNearSetMax];
+};
+SPortNearSet sPortNearSets[kMaxEntities];
+uint sPortNearSetKnown = 0;
+uint sPortNearSetChecked = 0;
+uint sPortNearSetMismatched = 0;
+uint sPortNearSetSample = 0;
+bool sPortNearSetMismatchLogged = false;
+
 inline void PortBoxValues(const CAABox& box, float (&v)[6]) {
   v[0] = box.GetMinPoint().GetX();
   v[1] = box.GetMinPoint().GetY();
@@ -1461,9 +1481,87 @@ void CStateManager::PortTakeTouchStats(uint& inert, uint& shortcut, uint& reacto
   sPortTouchBounds = sPortTouchChecked = sPortTouchMismatched = 0;
 }
 
+void CStateManager::PortTakeNearSetStats(uint& known, uint& checked, uint& mismatched) {
+  known = sPortNearSetKnown;
+  checked = sPortNearSetChecked;
+  mismatched = sPortNearSetMismatched;
+  sPortNearSetKnown = sPortNearSetChecked = sPortNearSetMismatched = 0;
+}
+
+// 0.46.0 test 112: the pass from the kept near set. Its members are the near list's (no node's box
+// changed in the bounds' cells since it was built, the bounds are the same, no NaN in the lists), so
+// the pass would visit (set visits[actor]) when one of them is found by id, active, with touch
+// bounds, not visited; and it would call nothing but no-ops unless such a member is a reactor whose
+// touch bounds overlap the actor's: then the whole pass. The order of the near list matters for
+// neither.
+bool CStateManager::PortTouchNearSet(const CActor& actor, const CAABox& bounds, bool* visits) {
+  SPortNearSet& set = sPortNearSets[actor.GetUniqueId().Value()];
+  if (!set.kept || set.owner != actor.GetUniqueId() || actor.GetMaterialList().HasMaterial(kMT_Trigger) ||
+      !x874_sortedListManager->PortBoxesFinite()) {
+    return false;
+  }
+  float q[6];
+  PortBoxValues(bounds, q);
+  if (std::memcmp(q, set.bounds, sizeof(q)) != 0 ||
+      !SL::CSortedListManager::PortUnchangedSince(bounds, set.at)) {
+    return false;
+  }
+  const bool physics = actor.PortTouchKind() == CActor::kPTK_InertPhysics;
+  bool visit = false;
+  for (int i = 0; i < set.count; ++i) {
+    CEntity* const entity = ObjectById(set.members[i]);
+    if (entity == nullptr) {
+      continue;
+    }
+    const CActor& member = *static_cast< const CActor* >(entity);
+    if (visits[member.GetUniqueId().Value()] || !member.GetActive()) {
+      continue;
+    }
+    const rstl::optional_object< CAABox > memberBounds = member.GetTouchBounds();
+    if (!memberBounds) {
+      continue;
+    }
+    visit = true;
+    const uchar reacts = member.PortTouchReacts();
+    if (((reacts & CActor::kPTR_Any) != 0 || (physics && (reacts & CActor::kPTR_Physics) != 0)) &&
+        bounds.DoBoundsOverlap(*memberBounds)) {
+      return false;
+    }
+  }
+  if ((++sPortNearSetSample & 63) == 0) {
+    // The check: the near list the pass would have built holds the kept members, no more.
+    ++sPortNearSetChecked;
+    TEntityList nearList;
+    BuildNearList(nearList, bounds, CMaterialFilter::skPassEverything, &actor);
+    bool same = static_cast< int >(nearList.size()) == set.count;
+    for (int i = 0; same && i < set.count; ++i) {
+      bool found = false;
+      for (const TUniqueId* uid = nearList.begin(); uid != nearList.end() && !found; ++uid) {
+        found = *uid == set.members[i];
+      }
+      same = found;
+    }
+    if (!same) {
+      ++sPortNearSetMismatched;
+      if (!sPortNearSetMismatchLogged) {
+        sPortNearSetMismatchLogged = true;
+        PortLog::Write("[touch] a kept near set disagreed with its near list: actor %04X (kind %d), "
+                       "%d kept, %d near\n",
+                       actor.GetUniqueId().value, actor.PortTouchKind(), set.count,
+                       static_cast< int >(nearList.size()));
+      }
+    }
+  }
+  if (visit) {
+    visits[actor.GetUniqueId().Value()] = true;
+  }
+  set.at = SL::CSortedListManager::PortChangeCount();
+  ++sPortNearSetKnown;
+  return true;
+}
+
 int CStateManager::PortTouchShortcut(const CActor& actor, const CAABox& bounds,
                                      const CMaterialFilter& filter, const bool* visits) {
-  ++sPortTouchInert;
   const SL::CSortedListManager& lists = *x874_sortedListManager;
   float q[6];
   PortBoxValues(bounds, q);
@@ -1581,14 +1679,22 @@ void CStateManager::CrossTouchActors() {
 #ifdef TARGET_PC
       // 0.46.0 test 111: an inert actor's pass that could only set its visit (PortTouchShortcut).
       const bool inert = actor->PortTouchKind() != CActor::kPTK_None;
-      if (inert && PortTouchShortcut(*actor, *touchBounds, filter, visits) == 0) {
-        visits[actor->GetUniqueId().Value()] = true;
-        continue;
+      if (inert) {
+        // 0.46.0 test 112: first from its kept near set, then from a witness.
+        ++sPortTouchInert;
+        if (PortTouchNearSet(*actor, *touchBounds, visits)) {
+          continue;
+        }
+        if (PortTouchShortcut(*actor, *touchBounds, filter, visits) == 0) {
+          visits[actor->GetUniqueId().Value()] = true;
+          continue;
+        }
       }
       bool witnessed = false;
       if (inert) {
         sPortTouchWitness[actor->GetUniqueId().Value()] = kInvalidUniqueId;
       }
+      const unsigned long long nearListAt = SL::CSortedListManager::PortChangeCount();
 #endif
       {
         // 0.46.0 test 91: an actor's touch pass in two: its near list, then the near actors'
@@ -1596,6 +1702,24 @@ void CStateManager::CrossTouchActors() {
         PORT_ZONE_SPARSE("touch: an actor's near list (BuildNearList)");
         BuildNearList(nearList, *touchBounds, filter, actor);
       }
+#ifdef TARGET_PC
+      if (inert) {
+        // 0.46.0 test 112: the near list kept as a set, with the bounds and the change count
+        // before it was built (a change from a Touch below comes after).
+        SPortNearSet& set = sPortNearSets[actor->GetUniqueId().Value()];
+        set.kept = !actor->GetMaterialList().HasMaterial(kMT_Trigger) &&
+                   static_cast< int >(nearList.size()) <= kPortNearSetMax;
+        if (set.kept) {
+          set.at = nearListAt;
+          PortBoxValues(*touchBounds, set.bounds);
+          set.owner = actor->GetUniqueId();
+          set.count = static_cast< uchar >(nearList.size());
+          for (int i = 0; i < set.count; ++i) {
+            set.members[i] = nearList[i];
+          }
+        }
+      }
+#endif
 
       PORT_ZONE_SPARSE("touch: an actor's near actors (bounds, overlaps, Touch calls)");
       for (const TUniqueId* uid = nearList.begin(); uid != nearList.end(); ++uid) {

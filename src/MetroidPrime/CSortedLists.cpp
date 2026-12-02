@@ -4,6 +4,11 @@
 #include "rstl/algorithm.hpp"
 
 #ifdef TARGET_PC
+#include <cmath>
+#include <cstring>
+#endif
+
+#ifdef TARGET_PC
 #include "port_profile.h"
 #else
 #define PORT_ZONE_SPARSE(name)
@@ -18,6 +23,77 @@ static inline float GetPointForSL(ESortedLists list, const CAABox& box) {
 #ifdef TARGET_PC
 // 0.46.0 test 111: CSortedListManager::PortChanges, for every manager.
 static uint sPortListChanges = 0;
+
+// 0.46.0 test 112: the change grid (CSortedListManager::PortUnchangedSince).
+const float kPortCellScale = 0.25f; // cells of 4 units
+const uint kPortCellMask = (1u << 12) - 1;
+const int kPortMarkMaxCells = 512;
+const int kPortTestMaxCells = 64;
+static unsigned long long sPortChangeCount = 0;
+static unsigned long long sPortAllCellsChanged = 0;
+static unsigned long long sPortCellChanged[kPortCellMask + 1];
+
+// The cells `box` covers, false for a NaN or a value too big for a cell index.
+static bool PortCellRange(const CAABox& box, int (&lo)[3], int (&hi)[3]) {
+  const float* const v = reinterpret_cast< const float* >(&box);
+  for (int axis = 0; axis < 3; ++axis) {
+    const float a = v[axis] * kPortCellScale;
+    const float b = v[axis + 3] * kPortCellScale;
+    if (!(a > -1.0e6f && a < 1.0e6f && b > -1.0e6f && b < 1.0e6f)) {
+      return false;
+    }
+    const float low = a < b ? a : b;
+    const float high = a < b ? b : a;
+    lo[axis] = static_cast< int >(floorf(low));
+    hi[axis] = static_cast< int >(floorf(high));
+  }
+  return true;
+}
+
+static inline uint PortCellHash(int x, int y, int z) {
+  return (static_cast< uint >(x) * 73856093u ^ static_cast< uint >(y) * 19349663u ^
+          static_cast< uint >(z) * 83492791u) &
+         kPortCellMask;
+}
+
+static void PortMarkBox(const CAABox& box, unsigned long long change) {
+  int lo[3], hi[3];
+  if (!PortCellRange(box, lo, hi) ||
+      (hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1) > kPortMarkMaxCells) {
+    sPortAllCellsChanged = change;
+    return;
+  }
+  for (int x = lo[0]; x <= hi[0]; ++x) {
+    for (int y = lo[1]; y <= hi[1]; ++y) {
+      for (int z = lo[2]; z <= hi[2]; ++z) {
+        sPortCellChanged[PortCellHash(x, y, z)] = change;
+      }
+    }
+  }
+}
+
+unsigned long long CSortedListManager::PortChangeCount() { return sPortChangeCount; }
+
+bool CSortedListManager::PortUnchangedSince(const CAABox& box, unsigned long long since) {
+  if (sPortAllCellsChanged > since) {
+    return false;
+  }
+  int lo[3], hi[3];
+  if (!PortCellRange(box, lo, hi) ||
+      (hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1) > kPortTestMaxCells) {
+    return false;
+  }
+  for (int x = lo[0]; x <= hi[0]; ++x) {
+    for (int y = lo[1]; y <= hi[1]; ++y) {
+      for (int z = lo[2]; z <= hi[2]; ++z) {
+        if (sPortCellChanged[PortCellHash(x, y, z)] > since) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
 
 static bool PortBoxHasNaN(const CAABox& box) {
   const float* const v = reinterpret_cast< const float* >(&box);
@@ -56,6 +132,7 @@ void CSortedListManager::Reset() {
 #ifdef TARGET_PC
   xPort_nanNodes = 0;
   ++sPortListChanges;
+  sPortAllCellsChanged = ++sPortChangeCount;
 #endif
 }
 
@@ -247,6 +324,7 @@ void CSortedListManager::Insert(CActor* actor, const CAABox& box) {
 #ifdef TARGET_PC
   xPort_nanNodes += PortBoxHasNaN(box) ? 1 : 0;
   ++sPortListChanges;
+  PortMarkBox(box, ++sPortChangeCount);
 #endif
 
   InsertInList(kSL_MinX, node);
@@ -268,6 +346,7 @@ void CSortedListManager::Remove(const CActor* actor) {
 #ifdef TARGET_PC
     xPort_nanNodes -= PortBoxHasNaN(node.x4_box) ? 1 : 0;
     ++sPortListChanges;
+    PortMarkBox(node.x4_box, ++sPortChangeCount);
 #endif
     RemoveFromList(kSL_MinX, node.x1c_selfIdxs[kSL_MinX]);
     RemoveFromList(kSL_MaxX, node.x1c_selfIdxs[kSL_MaxX]);
@@ -286,6 +365,13 @@ void CSortedListManager::Move(const CActor* actor, const CAABox& box) {
     xPort_nanNodes += (PortBoxHasNaN(box) ? 1 : 0) - (PortBoxHasNaN(node.x4_box) ? 1 : 0);
   }
   ++sPortListChanges;
+  // 0.46.0 test 112: a move to another box marks the cells of both (the same box changes no near
+  // list: actors re-sent unmoved, or turned in place).
+  if (std::memcmp(&box, &node.x4_box, sizeof(CAABox)) != 0) {
+    const unsigned long long change = ++sPortChangeCount;
+    PortMarkBox(node.x4_box, change);
+    PortMarkBox(box, change);
+  }
 #endif
   node.x4_box = box;
 #ifdef TARGET_PC
