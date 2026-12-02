@@ -7098,3 +7098,35 @@ What to look for in test 108:
 - The heavy rooms as test 107's.
 - The energy readout as in the mock-up: the word in place, the bar reaching about two thirds of
   the way to the minimap. Anything that overlaps the frame.
+
+## 0.46.0 test 109: the energy readout as the mock-up
+
+The user, on test 108: "Hud didn't changed", with the mock-up again.
+- **Test 108's zoom was about the wrong point.** It scaled the readout about the energy group's
+  origin, which in the combat and scan HUDs is the frame's centre. The digits, tanks and bar were
+  drawn 1.4 times about the screen's middle, which pushed them up under the helmet's top.
+- **The word and its housing weren't zoomed at all.** On the retail disc the combat visor's
+  "[ENERGY]" and the housing round it are part of its frame model (model_frame: the word is a quad
+  of its own, the housing two pieces out to screen tangent 0.293, the top struts from 0.309). The
+  text pane test 108 looked for (textpane_energyword) is Trilogy's.
+
+This test:
+- **The zoom is about the word's middle** (its quad in model_frame, z 9.495; the scan visor's
+  model_energytext sits there too). It is worked in the frame's view without the HUD lag, as the
+  widescreen warp is, so the readout and the frame stay together while the HUD lags.
+- **The combat frame is warped vertex by vertex** (drawWarped, its straight stretch too, one draw
+  where the slices took five). The word, its housing and the top struts' first pieces (to tangent
+  0.345) are zoomed whole; the struts from their joint at 0.382 on are as before, the pieces
+  between stretched.
+- **Zoomed rigidly about the same point:** the readout (digits, tanks, bar, its mark and the low
+  energy warning), the boss's bar below it, and the scan visor's word and housing
+  (model_energytext, Model_Topframe).
+- **1.4 times on the Vita's 960x544,** in proportion to the spread on narrower screens, none at
+  4:3. The log says "port: the energy readout's zoom" once, with the scale and the pivot.
+
+What to look for in test 109:
+- The combat visor's top as the mock-up: the word in place and larger, "99" left of the bar, the
+  bar reaching about two thirds of the way to the minimap, the housing round them larger with the
+  struts meeting it.
+- The scan visor's readout the same size. The X-ray and thermal visors are as before.
+- Test 108's speed (the same link-time optimization for the game alone).

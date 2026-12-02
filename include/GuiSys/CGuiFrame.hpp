@@ -10,6 +10,7 @@
 
 class CFinalInput;
 class CGuiSys;
+class CVector3f;
 class CGuiWidget;
 class CGuiCamera;
 class CGuiLight;
@@ -76,10 +77,17 @@ public:
   void SetSpreadWeightTree(const CGuiWidget* root, float (*weight)());
   // Port: the weight registered for `widget`, 1 for none.
   float GetSpreadWeight(const CGuiWidget* widget) const;
-  // Port (0.46.0 test 108): draw `root` and every widget parented (at any depth) under it scaled by
-  // `scale()` on the screen, about `pivot`'s drawn place (the wide HUD's larger energy readout).
-  // Read at every draw, so it follows a setting live.
-  void SetZoomTree(const CGuiWidget* root, const CGuiWidget* pivot, float (*scale)());
+  // Port (0.46.0 test 109): the wide HUD's larger energy readout (the user's mock-up). The widgets
+  // under a zoom tree (AddZoomTree) are drawn `scale(spread)` times their size on the screen about
+  // `pivot`, a point of the frame's world (the energy word's middle), after their own spread.
+  // `scale` gets the frame's horizontal spread at every draw, so it follows the screen and the
+  // settings live. Only under the horizontal spread of a perspective frame.
+  void SetZoom(const CVector3f& pivot, float (*scale)(float spread));
+  void AddZoomTree(const CGuiWidget* root);
+  // Port: a model spanning the frame (the combat visor's frame, which holds the energy word and its
+  // housing) zoomed vertex by vertex with them: whole up to the authored screen tangent `inner`
+  // from the pivot, not at all from `outer` on, in proportion between, and warped as before.
+  void SetZoomFrame(const CGuiWidget* model, float inner, float outer);
   // Port: whether a loaded model of this frame has a Remastered interference material
   // (kStateFlag_PortHudInterference), i.e. the frame fades in through DYIN, not retail's static.
   bool PortHasHudInterference() const;
@@ -105,8 +113,11 @@ private:
   std::vector< const CGuiWidget* > mSpreadSlide;
   std::vector< std::pair< const CGuiWidget*, float (*)() > > mSpreadWeights;
   std::vector< const CGuiWidget* > mZoomWidgets;
-  const CGuiWidget* mZoomPivot = nullptr;
-  float (*mZoomScale)() = nullptr;
+  float mZoomPivot[3] = {0.f, 0.f, 0.f};
+  float (*mZoomScale)(float) = nullptr;
+  const CGuiWidget* mZoomFrame = nullptr;
+  float mZoomFrameInner = 0.f;
+  float mZoomFrameOuter = 0.f;
 #endif
 };
 CHECK_SIZEOF(CGuiFrame, 0x5c);

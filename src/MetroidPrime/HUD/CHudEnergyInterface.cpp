@@ -22,9 +22,23 @@
 #include "port_debug.h"
 #include "port_disc.h"
 
-// 0.46.0 test 108: the wide HUD's energy readout, 1.4 times its 4:3 size (the user's mock-up). The
-// frame's top spreads out to the screen's edges while the readout keeps its size in the middle.
-static float PortEnergyZoom() { return PortDebug::HudWide() ? 1.4f : 1.f; }
+// 0.46.0 test 109: the wide HUD's energy readout 1.4 times its size about the energy word (the
+// user's mock-up) on a screen as wide as the PS Vita's (960x544, where the combat and scan HUDs'
+// 1.375 frames spread 1.283 times) or wider; in proportion to the spread below that, none at 4:3.
+static float PortEnergyZoom(float spread) {
+  if (!PortDebug::HudWide()) {
+    return 1.f;
+  }
+  const float full = (960.f / 544.f) / 1.375f;
+  float along = (spread - 1.f) / (full - 1.f);
+  along = along < 0.f ? 0.f : along > 1.f ? 1.f : along;
+  return 1.f + 0.4f * along;
+}
+
+// The widgets zoomed with it: the readout (digits, tanks, bar, its marks and warning), the boss's
+// bar below it, and the scan visor's word and housing.
+static const char* const skPortZoomedWidgets[] = {"basewidget_energystuff", "basewidget_bossenergystuff",
+                                                  "model_energytext", "Model_Topframe"};
 #endif
 #include <stdio.h>
 #include <stdlib.h>
@@ -137,22 +151,31 @@ CHudEnergyInterface::CHudEnergyInterface(CGuiFrame& hud, float energy, int total
     x28_textpane_energywarning->TextSupport().SetText(text);
   }
 #ifdef TARGET_PC
-  // The combat and scan visors' readouts (alike): the digits, tanks and bar, their decoration and
-  // the energy word, scaled about the word (PortEnergyZoom).
-  if (x0_hudType == kHT_Combat || x0_hudType == kHT_Scan) {
-    CGuiWidget* const word = hud.FindWidget("textpane_energyword");
-    CGuiWidget* const stuff = hud.FindWidget(rstl::string_l(skEnergyGroupWidgetName));
-    CGuiWidget* const deco = hud.FindWidget("basewidget_energydeco");
-    const CGuiWidget* const pivot = word != nullptr ? word : stuff;
-    if (pivot != nullptr) {
-      if (stuff != nullptr) {
-        hud.SetZoomTree(stuff, pivot, PortEnergyZoom);
+  // 0.46.0 test 109: the combat and scan visors' readouts (alike) zoomed about the energy word's
+  // middle (PortEnergyZoom). On the retail disc the combat visor's word and its housing are part of
+  // its frame model (model_frame: the word's quad x -2.553..2.553, y -0.189..-0.008, z 9.056..9.934;
+  // the housing's two pieces out to screen tangent 0.293; the top struts from 0.309, a joint at
+  // 0.337..0.340, the rest from 0.382 on), zoomed vertex by vertex: the housing and the struts' first
+  // pieces whole, the struts from 0.382 on as before, the pieces between stretched. The scan
+  // visor's word and housing are models of their own (model_energytext, its origin at the word's
+  // height, and Model_Topframe), zoomed with the readout. Trilogy's frames differ (a text pane
+  // labels the combat word): left as they are.
+  if ((x0_hudType == kHT_Combat || x0_hudType == kHT_Scan) &&
+      !PortDisc::IsTrilogy(PortDisc::Current())) {
+    const CGuiWidget* const frame = x0_hudType == kHT_Combat ? hud.FindWidget("model_frame") : nullptr;
+    const CGuiWidget* const word = x0_hudType == kHT_Scan ? hud.FindWidget("model_energytext") : nullptr;
+    if (frame != nullptr || word != nullptr) {
+      const CVector3f pivot = frame != nullptr
+                                  ? frame->GetWorldTransform() * CVector3f(0.f, -0.0985f, 9.495f)
+                                  : word->GetWorldTransform() * CVector3f(0.f, -0.0985f, 0.f);
+      hud.SetZoom(pivot, PortEnergyZoom);
+      for (const char* name : skPortZoomedWidgets) {
+        if (const CGuiWidget* widget = hud.FindWidget(name)) {
+          hud.AddZoomTree(widget);
+        }
       }
-      if (deco != nullptr) {
-        hud.SetZoomTree(deco, pivot, PortEnergyZoom);
-      }
-      if (word != nullptr) {
-        hud.SetZoomTree(word, pivot, PortEnergyZoom);
+      if (frame != nullptr) {
+        hud.SetZoomFrame(frame, 0.345f, 0.38f);
       }
     }
   }

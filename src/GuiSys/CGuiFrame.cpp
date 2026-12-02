@@ -126,6 +126,22 @@ void CGuiFrame::Initialize() {
 }
 
 #ifdef TARGET_PC
+// 0.46.0 test 109: the energy readout's zoom is logged once, as it is first drawn.
+static bool sPortZoomLogged = false;
+
+// Whether drawWarped can take a model widget (the zoomed frame): loaded, a cube model without NBT
+// normals, its positions at hand. Without it the readout is left unzoomed with its frame.
+static bool PortCanWarp(const CGuiWidget* widget) {
+  if (widget->GetWidgetTypeID() != 'MODL' || !widget->GetIsFinishedLoading()) {
+    return false;
+  }
+  const auto& token = static_cast< const CGuiModel* >(widget)->GetModel();
+  const CModel* model = token ? token->GetObject() : nullptr;
+  const CCubeModel* cube = model != nullptr ? model->GetCubeModel() : nullptr;
+  return cube != nullptr && !cube->HasNbtNormals() &&
+         cube->GetModelInstance().GetVertexPointer() != nullptr;
+}
+
 // The view-space centre of a loaded model widget's bounds, through `invView`.
 static bool ModelEyeCenter(const CGuiWidget* widget, const CTransform4f& invView, CVector3f& out) {
   if (widget->GetWidgetTypeID() != 'MODL' || !widget->GetIsFinishedLoading()) {
@@ -195,29 +211,35 @@ void CGuiFrame::Draw(const CGuiWidgetDrawParms& parms) const {
                : CTransform4f::Identity();
   const CGraphics::CProjectionState& projection = CGraphics::GetProjectionState();
 #ifdef TARGET_PC
-  // The zoomed widgets (SetZoomTree): a screen-space scale about the pivot's drawn place, on top of
-  // each one's own spread. Perspective: x' = s x + (1 - s) u y (u the pivot's x / depth), so every
-  // depth scales about the pivot's image; orthographic: about the pivot's place.
-  const float zoomScale =
-      mZoomScale != nullptr && mZoomPivot != nullptr && !mZoomWidgets.empty() ? mZoomScale() : 1.f;
+  // 0.46.0 test 109: the zoomed widgets (SetZoom): a screen-space scale about the pivot, worked in
+  // the frame's view without lag, as the warp is, and carried through the lag as the warped models
+  // are: x' = s x + (1 - s) u y and z' = s z + (1 - s) v y, (u, v) the pivot's screen tangents
+  // there, so every depth scales about the pivot's image. Only under the horizontal spread: the
+  // authored layout is left as it is. The zoomed frame model gets the same per vertex (drawWarped).
+  float zoomScale = 1.f;
+  float zoomU = 0.f;
+  float zoomV = 0.f;
   CTransform4f zoomXf = CTransform4f::Identity();
-  if (zoomScale != 1.f) {
-    const CVector3f pivotWorld = mZoomPivot->GetWorldTransform().GetTranslation();
-    const CVector3f pivotDrawn = x14_camera->GetHudTransform(pivotWorld, 1.f, 1.f) * pivotWorld;
-    const CTransform4f view = x14_camera->GetAspectSpreadView();
-    const CTransform4f viewInv = view.GetInverse();
-    const CVector3f eye = viewInv * pivotDrawn;
-    const float s = zoomScale;
-    if (x14_camera->GetAspectSpreadAboutEye() && eye.GetY() > 0.f) {
-      const float u = eye.GetX() / eye.GetY();
-      const float v = eye.GetZ() / eye.GetY();
-      zoomXf = view * CTransform4f(s, (1.f - s) * u, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, (1.f - s) * v, s, 0.f) *
-               viewInv;
-    } else {
-      zoomXf = view *
-               CTransform4f(s, 0.f, 0.f, (1.f - s) * eye.GetX(), 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, s,
-                            (1.f - s) * eye.GetZ()) *
-               viewInv;
+  if (mZoomScale != nullptr && aboutEye && spreadY == 1.f && spread > 1.f &&
+      (!mZoomWidgets.empty() || mZoomFrame != nullptr)) {
+    const float s = mZoomScale(spread);
+    const CVector3f idle = x14_camera->GetSpreadLagInverse() *
+                           (invView * CVector3f(mZoomPivot[0], mZoomPivot[1], mZoomPivot[2]));
+    if (s != 1.f && idle.GetY() > 0.f && (mZoomFrame == nullptr || PortCanWarp(mZoomFrame))) {
+      zoomScale = s;
+      zoomU = idle.GetX() / idle.GetY();
+      zoomV = idle.GetZ() / idle.GetY();
+      zoomXf = spreadView * x14_camera->GetSpreadLag() *
+               CTransform4f(s, (1.f - s) * zoomU, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                            (1.f - s) * zoomV, s, 0.f) *
+               x14_camera->GetSpreadLagInverse() * invView;
+      if (!sPortZoomLogged) {
+        sPortZoomLogged = true;
+        PortLog::Write("port: the energy readout's zoom: %.3f about screen tangents (%.4f, %.4f), "
+                       "%u widgets%s\n",
+                       s, zoomU, zoomV, static_cast< unsigned >(mZoomWidgets.size()),
+                       mZoomFrame != nullptr ? ", its frame warped vertex by vertex" : "");
+      }
     }
   }
 #endif
@@ -359,12 +381,15 @@ void CGuiFrame::Draw(const CGuiWidgetDrawParms& parms) const {
   // without their joints. The vertices go in the skinning ring and are drawn as a skinned model's.
   // False to draw the slices instead: a warp with a straight stretch (its narrow band is left to
   // the scissors), NBT normals, no ring.
+  // 0.46.0 test 109: `zoomed` for the frame zoomed with the energy readout (SetZoomFrame), its
+  // straight stretch warped here too: each vertex is moved by the zoom in proportion to how near
+  // the pivot it is, whole up to mZoomFrameInner, not at all from mZoomFrameOuter on.
   const auto drawWarped = [&](CGuiWidget* widget, const CModel& model, const CTransform4f& world,
-                              bool curved) {
+                              bool curved, bool zoomed) {
     PORT_ZONE_EXACT("GUI frame: a model under the eased warp (drawWarped)");
     float inner, outer, shift;
     bool eased;
-    if (!x14_camera->PortGetSliceWarp(curved, inner, outer, shift, eased) || !eased ||
+    if (!x14_camera->PortGetSliceWarp(curved, inner, outer, shift, eased) || (!eased && !zoomed) ||
         outer <= inner) {
       return false;
     }
@@ -435,18 +460,32 @@ void CGuiFrame::Draw(const CGuiWidgetDrawParms& parms) const {
         const float z = bigFloat(positions + 8);
         float ix = a00 * x + a01 * y + a02 * z + a03;
         const float iy = a10 * x + a11 * y + a12 * z + a13;
-        const float iz = a20 * x + a21 * y + a22 * z + a23;
+        float iz = a20 * x + a21 * y + a22 * z + a23;
         if (iy > 0.f) {
           const float tangent = ix / iy;
           const float a = std::fabs(tangent);
+          float warped = ix;
           if (a > inner) {
             float along = a >= outer ? 1.f : (a - inner) * perBand;
             if (eased) {
               along = along * along * (3.f - 2.f * along);
             }
             const float moved = shift * along;
-            ix += (tangent < 0.f ? -moved : moved) * iy;
+            warped += (tangent < 0.f ? -moved : moved) * iy;
           }
+          if (zoomed) {
+            const float d = std::fabs(tangent - zoomU);
+            if (d < mZoomFrameOuter) {
+              const float part = d <= mZoomFrameInner
+                                     ? 1.f
+                                     : (mZoomFrameOuter - d) / (mZoomFrameOuter - mZoomFrameInner);
+              const float zx = zoomScale * ix + (1.f - zoomScale) * zoomU * iy;
+              const float zz = zoomScale * iz + (1.f - zoomScale) * zoomV * iy;
+              warped += part * (zx - warped);
+              iz += part * (zz - iz);
+            }
+          }
+          ix = warped;
         }
         out[0] = b00 * ix + b01 * iy + b02 * iz + b03;
         out[1] = b10 * ix + b11 * iy + b12 * iz + b13;
@@ -605,7 +644,8 @@ void CGuiFrame::Draw(const CGuiWidgetDrawParms& parms) const {
 
           if (sliced && spansWidth && bounds.GetMinPoint().GetY() > projection.GetNear()) {
 #ifdef TARGET_PC
-            if (drawWarped(widget, *model, world, curved)) {
+            if (drawWarped(widget, *model, world, curved,
+                           zoomScale != 1.f && widget == mZoomFrame)) {
               continue;
             }
 #endif
@@ -641,8 +681,11 @@ void CGuiFrame::Draw(const CGuiWidgetDrawParms& parms) const {
       }
     }
 #ifdef TARGET_PC
-    if (zoomScale != 1.f && std::find(mZoomWidgets.begin(), mZoomWidgets.end(), widget) != mZoomWidgets.end()) {
-      hudXf = zoomXf * hudXf;
+    if (zoomScale != 1.f &&
+        std::find(mZoomWidgets.begin(), mZoomWidgets.end(), widget) != mZoomWidgets.end()) {
+      // Zoomed after its own spread and before the HUD scale, as the zoomed frame's vertices are
+      // (drawWarped's way back puts the HUD scale after the warp).
+      hudXf = hudScaleXf * zoomXf * x14_camera->GetHudTransform(anchor, 0.f, spreadWeight);
     }
 #endif
     widget->DrawWithWorldTransform(parms, hudXf * world);
@@ -718,12 +761,17 @@ void CGuiFrame::SetSpreadWeightTree(const CGuiWidget* root, float (*weight)()) {
   }
 }
 
-void CGuiFrame::SetZoomTree(const CGuiWidget* root, const CGuiWidget* pivot, float (*scale)()) {
-  if (!root || !pivot || !scale) {
+void CGuiFrame::SetZoom(const CVector3f& pivot, float (*scale)(float spread)) {
+  mZoomPivot[0] = pivot.GetX();
+  mZoomPivot[1] = pivot.GetY();
+  mZoomPivot[2] = pivot.GetZ();
+  mZoomScale = scale;
+}
+
+void CGuiFrame::AddZoomTree(const CGuiWidget* root) {
+  if (!root) {
     return;
   }
-  mZoomPivot = pivot;
-  mZoomScale = scale;
   for (CGuiWidget* widget : x2c_widgets) {
     for (const CGuiObject* obj = widget; obj; obj = obj->GetParent()) {
       if (obj == root) {
@@ -734,6 +782,12 @@ void CGuiFrame::SetZoomTree(const CGuiWidget* root, const CGuiWidget* pivot, flo
       }
     }
   }
+}
+
+void CGuiFrame::SetZoomFrame(const CGuiWidget* model, float inner, float outer) {
+  mZoomFrame = model;
+  mZoomFrameInner = inner;
+  mZoomFrameOuter = outer;
 }
 
 float CGuiFrame::GetSpreadWeight(const CGuiWidget* widget) const {
