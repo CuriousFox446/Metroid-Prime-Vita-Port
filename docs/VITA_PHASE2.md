@@ -6934,3 +6934,35 @@ What to look for in test 103:
 - The [movie] line's frames shown near 30 a second.
 - The FIFO processor's share in the front end lower.
 - The heavy rooms' frames back to test 101's.
+
+## 0.46.0 test 104: the movie pipeline and the disc reads
+
+Test 103's front end (at 222 MHz): the menus held 60 frames a second, and the FIFO processor's share
+there fell from 53-64% to 21-26%. The first movie played at 29.9 frames a second, but the title loop
+and the file select still showed 17 to 25:
+- About 40 times a second the next frame was due before its decode was done.
+- The three lanes' decodes took 52 ms on the third core, 71 on the fourth and 87 on the first (under
+  the DVD worker), some 40 ms of a core each.
+- Each decode went to the first idle lane in the order fourth, first, third. With three frames
+  ahead, the frame shown waited for the slowest lane's while the third core's lane sat idle two
+  thirds of its time.
+- SDL reads the disc image through stdio on the PS Vita, whose buffer is newlib's BUFSIZ (1 KB): a 47
+  KB movie frame came to some 47 kernel reads, and the DVD worker spent a third of the first core.
+
+This test:
+- **The disc image is read with one sceIoPread a request**, at its offset (aurora's dvd.cpp,
+  openDiscStream; the game's disc and the second image alike). The same bytes, without 1 KB pieces:
+  the movies' frames and every resource load.
+- **Five frames decode ahead while a movie plays** (two while it is stopped, as the game's): seven
+  slots a movie, some 920 KB more a 640 by 480 one.
+- **A third movie lane, on the second core** (the game thread's, half of it free in the front end),
+  at 180 as the others.
+- **The lanes in a new order** for a submit's first with nothing queued (or the fewest): the third
+  core's, the fourth's, the second's, the first's.
+
+The frames are the same, shown in their order.
+
+What to look for in test 104:
+- The title and file select movies at their speed: the [movie] line's frames shown near 30 a
+  second, and "the next frame due before its decode was done" rare.
+- The DVD worker's share in the front end, and the loads, shorter.

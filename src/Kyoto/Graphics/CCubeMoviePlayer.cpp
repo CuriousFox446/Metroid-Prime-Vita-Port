@@ -20,10 +20,10 @@
 // the port, so three frames decode at once on the PS Vita's background and movie lanes. The game's
 // three (two ahead) were decoded one at a time there: 10 to 16 of the menu movies' 30 frames a
 // second at 222 MHz, which played them at a third to a half of their speed. Test 103: five, three
-// still ahead (CMoviePlayer::kPortSlots).
+// still ahead. Test 104: seven, five ahead while the movie plays (CMoviePlayer::kPortSlots).
 #ifdef TARGET_PC
 #define MOVIE_SLOTS kPortSlots
-#define MOVIE_AHEAD kPortAhead
+#define MOVIE_AHEAD PortDecodeAhead()
 #else
 #define MOVIE_SLOTS 3
 #define MOVIE_AHEAD 2

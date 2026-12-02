@@ -91,7 +91,8 @@ constexpr SceUInt kSleepSliceUs = 4000;
 // A movie keeps three frames decoding at once (CMoviePlayer's four slots), each on the first lane
 // with nothing queued: the fourth core's, then the first's, then the third's.
 constexpr int kMovieLanePriority = 180;
-constexpr std::array<int, 2> kMovieLaneCores{0, 2};
+// 0.46.0 test 104: a third, on the second core (the game thread's, half of it free in the front end).
+constexpr std::array<int, 3> kMovieLaneCores{2, 1, 0};
 // The background and movie lanes' sleep slice: they have work only while a movie plays, and their
 // looks every 4 ms (kSleepSliceUs) would go on through the game.
 constexpr SceUInt kLaneSleepSliceUs = 50 * 1000;
@@ -100,6 +101,12 @@ constexpr SceUInt kLaneSleepSliceUs = 50 * 1000;
 constexpr uint32_t kLaneShift = 29;
 constexpr uint32_t kLaneJobMask = (1u << kLaneShift) - 1;
 constexpr uint32_t kLanes = 1 + kMovieLaneCores.size();
+// 0.46.0 test 104: the order a submit looks at the lanes in (the first with nothing queued, or with
+// none free the one with the fewest, the earlier on a tie). The third core's movie lane first, the
+// fastest in test 103's front end (52 ms a decode, where the fourth core's lane took 71 and the first
+// core's 87, under the DVD worker), then the fourth core's, the second's, the first's. Until then the
+// fourth core's came first and the third's last, idle two thirds of its time.
+constexpr std::array<uint32_t, kLanes> kLaneOrder{1, 0, 2, 3};
 
 struct Job {
   Fn fn = nullptr;
@@ -381,7 +388,7 @@ Worker* background_worker() noexcept {
 // The movie lanes (0.46.0 test 102), started with the background lane at the first background submit.
 void start_movie_lanes() noexcept {
   static const bool started = [] {
-    static constexpr const char* kNames[] = {"movie lane (core 0)", "movie lane (core 2)"};
+    static constexpr const char* kNames[] = {"movie lane (core 2)", "movie lane (core 1)", "movie lane (core 0)"};
     static_assert(std::size(kNames) == kMovieLaneCores.size());
     for (size_t i = 0; i < kMovieLaneCores.size(); ++i) {
       start_worker(kNames[i], kMovieLanePriority, kMovieLaneCores[i], false, sMovieLanes[i],
@@ -712,7 +719,7 @@ uint32_t submit_background(Fn fn, void* data) noexcept {
   start_movie_lanes();
   uint32_t best = kLanes;
   uint32_t bestQueued = UINT32_MAX;
-  for (uint32_t lane = 0; lane < kLanes; ++lane) {
+  for (const uint32_t lane : kLaneOrder) {
     const Worker* const w = lane_worker(lane);
     if (w == nullptr) {
       continue;

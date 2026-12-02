@@ -5,6 +5,9 @@
 #include <dolphin/os.h>
 #include <nod.h>
 #include <SDL3/SDL_iostream.h>
+#if defined(__vita__)
+#include <psp2/io/fcntl.h>
+#endif
 #include <tracy/Tracy.hpp>
 
 #include <atomic>
@@ -149,7 +152,7 @@ bool isAligned(const void* addr, uintptr_t align) {
   return (reinterpret_cast<uintptr_t>(addr) & (align - 1)) == 0;
 }
 
-int64_t sdlStreamReadAt(void* userData, uint64_t offset, void* out, size_t len) {
+[[maybe_unused]] int64_t sdlStreamReadAt(void* userData, uint64_t offset, void* out, size_t len) {
   auto* io = static_cast<SDL_IOStream*>(userData);
   if (io == nullptr || out == nullptr ||
       offset > static_cast<uint64_t>(std::numeric_limits<Sint64>::max())) {
@@ -172,7 +175,7 @@ int64_t sdlStreamReadAt(void* userData, uint64_t offset, void* out, size_t len) 
   return static_cast<int64_t>(total);
 }
 
-int64_t sdlStreamLen(void* userData) {
+[[maybe_unused]] int64_t sdlStreamLen(void* userData) {
   auto* io = static_cast<SDL_IOStream*>(userData);
   if (io == nullptr) {
     return -1;
@@ -182,12 +185,96 @@ int64_t sdlStreamLen(void* userData) {
   return size < 0 ? -1 : static_cast<int64_t>(size);
 }
 
-void sdlStreamClose(void* userData) {
+[[maybe_unused]] void sdlStreamClose(void* userData) {
   auto* io = static_cast<SDL_IOStream*>(userData);
   if (io == nullptr) {
     return;
   }
   SDL_CloseIO(io);
+}
+
+#if defined(__vita__)
+// 0.46.0 test 104: the PS Vita reads a disc image with one sceIoPread a request, at its offset. SDL
+// reads a file through stdio there, whose buffer is newlib's BUFSIZ (1 KB): in test 103's front end a
+// menu movie's 47 KB frame came to some 47 kernel reads, and the DVD worker spent a third of the first
+// core on its reads (some 15 ms a frame's at 222 MHz), every resource load's the same way.
+struct VitaDiscFile {
+  SceUID fd = -1;
+  int64_t size = -1;
+};
+
+int64_t vitaStreamReadAt(void* userData, uint64_t offset, void* out, size_t len) {
+  const auto* file = static_cast<const VitaDiscFile*>(userData);
+  if (file == nullptr || file->fd < 0 || out == nullptr ||
+      offset > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
+    return -1;
+  }
+  size_t total = 0;
+  auto* dst = static_cast<uint8_t*>(out);
+  while (total < len) {
+    const auto piece = static_cast<SceSize>(std::min<size_t>(len - total, 0x4000000));
+    const int read = sceIoPread(file->fd, dst + total, piece, static_cast<SceOff>(offset + total));
+    if (read < 0) {
+      return total != 0 ? static_cast<int64_t>(total) : -1;
+    }
+    if (read == 0) {
+      break;
+    }
+    total += static_cast<size_t>(read);
+  }
+  return static_cast<int64_t>(total);
+}
+
+int64_t vitaStreamLen(void* userData) {
+  const auto* file = static_cast<const VitaDiscFile*>(userData);
+  return file != nullptr ? file->size : -1;
+}
+
+void vitaStreamClose(void* userData) {
+  auto* file = static_cast<VitaDiscFile*>(userData);
+  if (file == nullptr) {
+    return;
+  }
+  if (file->fd >= 0) {
+    sceIoClose(file->fd);
+  }
+  delete file;
+}
+#endif
+
+// A disc image's stream for nod (which closes it): the PS Vita's own reads there, SDL's elsewhere.
+bool openDiscStream(const char* path, NodDiscStream& out) {
+#if defined(__vita__)
+  const SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
+  if (fd < 0) {
+    return false;
+  }
+  const SceOff size = sceIoLseek(fd, 0, SCE_SEEK_END);
+  if (size < 0) {
+    sceIoClose(fd);
+    return false;
+  }
+  auto* file = new VitaDiscFile{fd, static_cast<int64_t>(size)};
+  out = NodDiscStream{
+      .user_data = file,
+      .read_at = vitaStreamReadAt,
+      .stream_len = vitaStreamLen,
+      .close = vitaStreamClose,
+  };
+  return true;
+#else
+  SDL_IOStream* io = SDL_IOFromFile(path, "rb");
+  if (io == nullptr) {
+    return false;
+  }
+  out = NodDiscStream{
+      .user_data = io,
+      .read_at = sdlStreamReadAt,
+      .stream_len = sdlStreamLen,
+      .close = sdlStreamClose,
+  };
+  return true;
+#endif
 }
 
 bool nameEqualsIgnoreCase(const std::string& lhs, const char* rhs, size_t rhsLen) {
@@ -754,17 +841,10 @@ bool aurora_dvd_open(const char* disc_path) {
   s_worker.stop();
   clearState();
 
-  SDL_IOStream* io = SDL_IOFromFile(disc_path, "rb");
-  if (io == nullptr) {
+  NodDiscStream stream{};
+  if (!openDiscStream(disc_path, stream)) {
     return false;
   }
-
-  const NodDiscStream stream{
-      .user_data = io,
-      .read_at = sdlStreamReadAt,
-      .stream_len = sdlStreamLen,
-      .close = sdlStreamClose,
-  };
   const NodDiscOptions options{
       .preloader_threads = 1,
   };
@@ -1290,16 +1370,10 @@ AuroraDiscImage* aurora_disc_image_open(const char* path, char gameId[6], u8* di
   if (path == nullptr) {
     return nullptr;
   }
-  SDL_IOStream* io = SDL_IOFromFile(path, "rb");
-  if (io == nullptr) {
+  NodDiscStream stream{};
+  if (!openDiscStream(path, stream)) {
     return nullptr;
   }
-  const NodDiscStream stream{
-      .user_data = io,
-      .read_at = sdlStreamReadAt,
-      .stream_len = sdlStreamLen,
-      .close = sdlStreamClose,
-  };
   const NodDiscOptions options{
       .preloader_threads = 1,
   };

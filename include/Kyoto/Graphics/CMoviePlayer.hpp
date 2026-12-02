@@ -136,7 +136,11 @@ private:
   // 0.46.0 test 102: four texture slots (the game's three), so three frames decode at once. Test
   // 103: five, three still decoding ahead, so a slot is decoded into again only once the frame
   // after it has been shown too (its upload, at its first draw, long done).
-  enum { kPortSlots = 5, kPortAhead = 3 };
+  // Test 104: seven, five frames decoding ahead while the movie plays (two while it is stopped, as
+  // the game's): in test 103 three ahead left the lanes idle while the frame shown waited for the
+  // slowest of them.
+  enum { kPortSlots = 7, kPortAhead = 5, kPortAheadStopped = 2 };
+  int PortDecodeAhead() const { return xe0_playMode == kPM_Playing ? kPortAhead : kPortAheadStopped; }
   SPortDecode xPortDecodes[kPortSlots];
   // 0.46.0 test 103: each slot's planes' texture objects, made with the slot and kept. A draw
   // loads them as they are, and aurora finds their textures by object without hashing the planes;
