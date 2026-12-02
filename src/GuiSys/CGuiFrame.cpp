@@ -194,6 +194,33 @@ void CGuiFrame::Draw(const CGuiWidgetDrawParms& parms) const {
       aboutEye ? spreadView * CTransform4f::Scale(spread, 1.f, spreadY) * invView
                : CTransform4f::Identity();
   const CGraphics::CProjectionState& projection = CGraphics::GetProjectionState();
+#ifdef TARGET_PC
+  // The zoomed widgets (SetZoomTree): a screen-space scale about the pivot's drawn place, on top of
+  // each one's own spread. Perspective: x' = s x + (1 - s) u y (u the pivot's x / depth), so every
+  // depth scales about the pivot's image; orthographic: about the pivot's place.
+  const float zoomScale =
+      mZoomScale != nullptr && mZoomPivot != nullptr && !mZoomWidgets.empty() ? mZoomScale() : 1.f;
+  CTransform4f zoomXf = CTransform4f::Identity();
+  if (zoomScale != 1.f) {
+    const CVector3f pivotWorld = mZoomPivot->GetWorldTransform().GetTranslation();
+    const CVector3f pivotDrawn = x14_camera->GetHudTransform(pivotWorld, 1.f, 1.f) * pivotWorld;
+    const CTransform4f view = x14_camera->GetAspectSpreadView();
+    const CTransform4f viewInv = view.GetInverse();
+    const CVector3f eye = viewInv * pivotDrawn;
+    const float s = zoomScale;
+    if (x14_camera->GetAspectSpreadAboutEye() && eye.GetY() > 0.f) {
+      const float u = eye.GetX() / eye.GetY();
+      const float v = eye.GetZ() / eye.GetY();
+      zoomXf = view * CTransform4f(s, (1.f - s) * u, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, (1.f - s) * v, s, 0.f) *
+               viewInv;
+    } else {
+      zoomXf = view *
+               CTransform4f(s, 0.f, 0.f, (1.f - s) * eye.GetX(), 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, s,
+                            (1.f - s) * eye.GetZ()) *
+               viewInv;
+    }
+  }
+#endif
   const float authoredQuarterHeightPerDepth =
       aboutEye ? (projection.GetTop() - projection.GetBottom()) /
                      (4.f * projection.GetNear() * spreadY)
@@ -613,6 +640,11 @@ void CGuiFrame::Draw(const CGuiWidgetDrawParms& parms) const {
         hudXf = sliceXf(1.f, x14_camera->GetLaggedSliceOffset(eye, true));
       }
     }
+#ifdef TARGET_PC
+    if (zoomScale != 1.f && std::find(mZoomWidgets.begin(), mZoomWidgets.end(), widget) != mZoomWidgets.end()) {
+      hudXf = zoomXf * hudXf;
+    }
+#endif
     widget->DrawWithWorldTransform(parms, hudXf * world);
   }
   }
@@ -679,6 +711,24 @@ void CGuiFrame::SetSpreadWeightTree(const CGuiWidget* root, float (*weight)()) {
           it->second = weight;
         } else {
           mSpreadWeights.emplace_back(widget, weight);
+        }
+        break;
+      }
+    }
+  }
+}
+
+void CGuiFrame::SetZoomTree(const CGuiWidget* root, const CGuiWidget* pivot, float (*scale)()) {
+  if (!root || !pivot || !scale) {
+    return;
+  }
+  mZoomPivot = pivot;
+  mZoomScale = scale;
+  for (CGuiWidget* widget : x2c_widgets) {
+    for (const CGuiObject* obj = widget; obj; obj = obj->GetParent()) {
+      if (obj == root) {
+        if (std::find(mZoomWidgets.begin(), mZoomWidgets.end(), widget) == mZoomWidgets.end()) {
+          mZoomWidgets.push_back(widget);
         }
         break;
       }

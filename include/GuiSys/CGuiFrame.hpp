@@ -76,6 +76,10 @@ public:
   void SetSpreadWeightTree(const CGuiWidget* root, float (*weight)());
   // Port: the weight registered for `widget`, 1 for none.
   float GetSpreadWeight(const CGuiWidget* widget) const;
+  // Port (0.46.0 test 108): draw `root` and every widget parented (at any depth) under it scaled by
+  // `scale()` on the screen, about `pivot`'s drawn place (the wide HUD's larger energy readout).
+  // Read at every draw, so it follows a setting live.
+  void SetZoomTree(const CGuiWidget* root, const CGuiWidget* pivot, float (*scale)());
   // Port: whether a loaded model of this frame has a Remastered interference material
   // (kStateFlag_PortHudInterference), i.e. the frame fades in through DYIN, not retail's static.
   bool PortHasHudInterference() const;
@@ -100,6 +104,9 @@ private:
   std::vector< const CGuiWidget* > mSpreadStretch;
   std::vector< const CGuiWidget* > mSpreadSlide;
   std::vector< std::pair< const CGuiWidget*, float (*)() > > mSpreadWeights;
+  std::vector< const CGuiWidget* > mZoomWidgets;
+  const CGuiWidget* mZoomPivot = nullptr;
+  float (*mZoomScale)() = nullptr;
 #endif
 };
 CHECK_SIZEOF(CGuiFrame, 0x5c);

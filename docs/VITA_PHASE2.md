@@ -7065,3 +7065,36 @@ What to look for in test 107:
 - The file select near 60 frames a second.
 - Anything that behaves differently at all, from the start-up on. LTO can bring out a latent bug in
   code that was only right by luck.
+
+## 0.46.0 test 108: link-time optimization for the game alone, and the larger energy readout
+
+Test 107's probe (at 222 MHz), with link-time optimization over the whole program:
+- **The game's ticks:** 4 to 17% cheaper. The Shorelines' 8.0 ms where 9.6, Hydra's 11.5 where 12.0, the
+  Main Quarry's 9.7 where 10.3, the Phazon Processing Center's 12.2 where 12.8, Lava Lake's 13.4 where
+  15.1.
+- **The heavy rooms:** 5 to 10% faster. The Shorelines 11.9 frames a second where 10.8, Hydra 10.1
+  where 9.4, the Main Quarry 11.0 where 10.3, the Processing Center 10.2 where 9.4. Lava Lake ran 50.9
+  ticks a second where 45.9.
+- **The FIFO processor:** its frame took 24 to 32% longer (its hot paths inlined less under one
+  program-wide budget).
+- **The light rooms**, where it is the bottleneck: slower. The Reflecting Pool 15.6 frames a second
+  where 18.6, the Landing Site 13.8 where 15.3. The game thread waited for the render worker 9.6 to
+  11.8 ms a frame there, where 2 to 2.7.
+
+This test:
+- **Link-time optimization for the game's own code alone** (CMakeLists.txt). The libraries under
+  extern/ (Aurora, MusyX, astcenc) are built as before test 107, the game's sources with it.
+- **The wide HUD's energy readout, 1.4 times its size** (the user's mock-up).
+  - The frame's top spreads out to the screen's edges while the readout kept its 4:3 size in the
+    middle.
+  - The combat and scan visors' readouts are scaled on the screen about the energy word: the
+    digits, the tanks and the bar (basewidget_energystuff), their decoration (basewidget_energydeco)
+    and the word.
+  - The scaling is a new zoom in the HUD frame (CGuiFrame::SetZoomTree), applied after each widget's
+    own spread. In 4:3 it is left as authored.
+
+What to look for in test 108:
+- The light rooms back to test 106's frames or better (the FIFO processor's share as there).
+- The heavy rooms as test 107's.
+- The energy readout as in the mock-up: the word in place, the bar reaching about two thirds of
+  the way to the minimap. Anything that overlaps the frame.

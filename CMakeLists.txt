@@ -159,7 +159,17 @@ endif()
 
 # Aurora provides the GameCube/Wii compatibility layer (MIT): GX, OS, PAD, DVD,
 # CARD, VI, SI, THP, mtx, plus the SDL3/WebGPU application layer.
+# 0.46.0 test 108: the libraries under extern/ without link-time optimization, the game's own code
+# with it. In test 107's probe the whole-program link made a game tick 4 to 17% cheaper but the FIFO
+# processor's frame 24 to 32% dearer (its hot paths inlined less under one program-wide budget), and
+# the light rooms, where it is the bottleneck, 10 to 16% slower.
+if(VITA AND MP_VITA_LTO)
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION OFF)
+endif()
 add_subdirectory(extern/aurora EXCLUDE_FROM_ALL)
+if(VITA AND MP_VITA_LTO)
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
+endif()
 if(TARGET aurora_mtx)
     target_compile_definitions(aurora_mtx PRIVATE MTX_USE_PS=1)
 endif()
@@ -172,11 +182,23 @@ if(AURORA_ENABLE_TESTS)
 endif()
 
 # MusyX is the game's audio engine; the vendored fork is portable.
+if(VITA AND MP_VITA_LTO)
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION OFF)
+endif()
 add_subdirectory(extern/musyx EXCLUDE_FROM_ALL)
+if(VITA AND MP_VITA_LTO)
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
+endif()
 mp_signed_char(musyx)
 
 # ARM's astc-encoder (Apache-2.0): the Remastered importer's ASTC texture writer.
+if(VITA AND MP_VITA_LTO)
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION OFF)
+endif()
 add_subdirectory(extern/astcenc EXCLUDE_FROM_ALL)
+if(VITA AND MP_VITA_LTO)
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
+endif()
 
 # Decompiled game + engine sources (see files.cmake).
 include(files.cmake)

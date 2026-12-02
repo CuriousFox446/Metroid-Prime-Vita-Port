@@ -19,7 +19,12 @@
 #include "rstl/math.hpp"
 #ifdef TARGET_PC
 #include "MetroidPrime/HUD/CSamusHud.hpp"
+#include "port_debug.h"
 #include "port_disc.h"
+
+// 0.46.0 test 108: the wide HUD's energy readout, 1.4 times its 4:3 size (the user's mock-up). The
+// frame's top spreads out to the screen's edges while the readout keeps its size in the middle.
+static float PortEnergyZoom() { return PortDebug::HudWide() ? 1.4f : 1.f; }
 #endif
 #include <stdio.h>
 #include <stdlib.h>
@@ -132,6 +137,25 @@ CHudEnergyInterface::CHudEnergyInterface(CGuiFrame& hud, float energy, int total
     x28_textpane_energywarning->TextSupport().SetText(text);
   }
 #ifdef TARGET_PC
+  // The combat and scan visors' readouts (alike): the digits, tanks and bar, their decoration and
+  // the energy word, scaled about the word (PortEnergyZoom).
+  if (x0_hudType == kHT_Combat || x0_hudType == kHT_Scan) {
+    CGuiWidget* const word = hud.FindWidget("textpane_energyword");
+    CGuiWidget* const stuff = hud.FindWidget(rstl::string_l(skEnergyGroupWidgetName));
+    CGuiWidget* const deco = hud.FindWidget("basewidget_energydeco");
+    const CGuiWidget* const pivot = word != nullptr ? word : stuff;
+    if (pivot != nullptr) {
+      if (stuff != nullptr) {
+        hud.SetZoomTree(stuff, pivot, PortEnergyZoom);
+      }
+      if (deco != nullptr) {
+        hud.SetZoomTree(deco, pivot, PortEnergyZoom);
+      }
+      if (word != nullptr) {
+        hud.SetZoomTree(word, pivot, PortEnergyZoom);
+      }
+    }
+  }
   mAlphaWidgetCount = 0;
   if (CGuiWidget* group = hud.FindWidget(rstl::string_l(skEnergyGroupWidgetName))) {
     mAlphaWidgets[mAlphaWidgetCount++] = group;
