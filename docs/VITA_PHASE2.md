@@ -6988,3 +6988,38 @@ decode ahead while a movie plays.
 What to look for in test 105:
 - The file select's movie near 30 frames a second, as the title's.
 - No lane's decodes far slower than the others' in the [side jobs] lines.
+
+## 0.46.0 test 106: the file select's texts and the menus' music
+
+The user, after test 105: "the movies are fine, the save select menu is slow between 14-16fps". Test
+105's logs (a run kept on the file select, at 222 MHz):
+- The movies showed 28 to 30 frames a second, the title's and the file select's.
+- The file select menu presented 14 to 16 frames a second: a tick took 14 to 15 ms (the title's 6.4),
+  so the game ran four ticks a frame to keep time, and each frame some 60 ms.
+- "tick: PumpMessages" took 8.9 ms a tick there, 0.23 on the title. The file select's texts type
+  themselves out (CGuiTextSupport's typewriter). Each tick, Update decoded every character's colour
+  from the text's render buffer and wrote it back, two stream objects a character, long after the
+  last was fully shown, for dozens of texts.
+- "ARQPoll + AIPortPoll" took 5.6 ms of each title frame and 20 ms of each file select frame: the
+  menus' music (CStaticAudioPlayer), G.721 decoded on the game thread, some 300 ms a second. The
+  reference decoder's quan searches its table of powers of two, ten times a sample, 64,000 samples a
+  second.
+
+This test:
+- **A typewriter pass that leaves every character fully shown is the last.** A character's alpha only
+  grows with the time, so a later pass on the same buffer writes the same colours. It is skipped until
+  the buffer is rebuilt (ClearRenderBuffer), the page or the typewriter's options change, or the time
+  goes back. The same texts.
+- **quan over the powers of two is the value's bit length** (a count of leading zeros), where it
+  searched. The same samples: checked for every value from -2^20 to 2^20 and the extremes, and the old
+  and new decoders side by side on 12.8 million codes (their outputs and states alike).
+- **Timers for the file select's ticks:**
+  - "save screen: its update", and its card driver's apart;
+  - "GUI frame: its update";
+  - "GUI: a text's update" (sampled);
+  - "file select: its update".
+
+What to look for in test 106:
+- The file select menu near 60 frames a second, and a tick there near the title's.
+- "ARQPoll + AIPortPoll" about half its time.
+- The new timers, for whatever remains.

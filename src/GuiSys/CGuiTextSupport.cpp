@@ -9,6 +9,9 @@
 #include "rstl/algorithm.hpp"
 #include "rstl/math.hpp"
 #include <math.h>
+#ifdef TARGET_PC
+#include "port_profile.h"
+#endif
 
 CTextExecuteBuffer* CGuiTextSupport::gpExecBuf;
 CTextParser* CGuiTextSupport::gpTextParser;
@@ -215,11 +218,60 @@ bool CGuiTextSupport::CheckAndRebuildRenderBuffer() const {
 void CGuiTextSupport::ClearRenderBuffer() {
   x60_renderBuf.clear();
   x2ec_renderBufferPages = rstl::list< CTextRenderBuffer >();
+#ifdef TARGET_PC
+  xPortTypeDoneBuf = nullptr;
+#endif
 }
 
 void CGuiTextSupport::Update(float dt) {
   if (x50_typeEnable) {
     CTextRenderBuffer* buf = GetCurrentPageRenderBuffer();
+#ifdef TARGET_PC
+    // 0.46.0 test 106: every character's colour is decoded from the buffer and written back each tick
+    // (two stream objects a character), long after the last is fully shown. The file select's dozens
+    // of texts made that some 9 ms of each tick at 222 MHz, four ticks a frame: 14 to 16 frames a
+    // second. A character's alpha only grows with the time, so once a pass has shown every character
+    // whole, a later one on the same buffer (none rebuilt: ClearRenderBuffer forgets the pass) writes
+    // the same colours, and is skipped. The same texts.
+    PORT_ZONE_SPARSE("GUI: a text's update (CGuiTextSupport::Update)");
+    if (buf != nullptr &&
+        !(buf == xPortTypeDoneBuf && buf->GetNumPrimitives() == xPortTypeDonePrims &&
+          x3c_curTime >= xPortTypeDoneTime)) {
+      bool allShown = true;
+      float chStartTime = 0.f;
+      for (int i = 0; i < buf->GetNumPrimitives(); ++i) {
+        for (int j = 0; j < x40_primStartTimes.size(); ++j) {
+          const rstl::pair< float, int >& p = x40_primStartTimes[j];
+          if (p.second < i) {
+            continue;
+          }
+          if (p.second != i) {
+            break;
+          }
+          chStartTime = p.first;
+          break;
+        }
+        CTextRenderBuffer::Primitive prim = buf->GetPrimitive(i);
+        float alpha =
+            rstl::min_val(1.f, rstl::max_val(0.f, (x3c_curTime - chStartTime) / x54_chFadeTime));
+        if (alpha < 1.f) {
+          allShown = false;
+        }
+        chStartTime += 1.f / x58_chRate;
+        CColor col(prim.x0_color);
+        col.SetAlpha(alpha);
+        prim.x0_color = col.GetColor_u32();
+        buf->SetPrimitive(prim, i);
+      }
+      if (allShown) {
+        xPortTypeDoneBuf = buf;
+        xPortTypeDonePrims = buf->GetNumPrimitives();
+        xPortTypeDoneTime = x3c_curTime;
+      } else {
+        xPortTypeDoneBuf = nullptr;
+      }
+    }
+#else
     if (buf != nullptr) {
       float chStartTime = 0.f;
       for (int i = 0; i < buf->GetNumPrimitives(); ++i) {
@@ -244,6 +296,7 @@ void CGuiTextSupport::Update(float dt) {
         buf->SetPrimitive(prim, i);
       }
     }
+#endif
     x3c_curTime += dt;
   }
   x10_curTimeMod900 = fmod(x10_curTimeMod900 + dt, 900.0);
@@ -253,6 +306,9 @@ void CGuiTextSupport::SetTypeWriteEffectOptions(bool enable, float fadeTime, flo
   x50_typeEnable = enable;
   x54_chFadeTime = rstl::max_val(fadeTime, 0.0001f);
   x58_chRate = rstl::max_val(rate, 1.f);
+#ifdef TARGET_PC
+  xPortTypeDoneBuf = nullptr;
+#endif
 }
 
 float CGuiTextSupport::GetTotalAnimationTime() const {
@@ -308,6 +364,9 @@ void CGuiTextSupport::SetPage(int page) {
   x304_pageCounter = page;
   x40_primStartTimes.clear();
   x3c_curTime = 0.f;
+#ifdef TARGET_PC
+  xPortTypeDoneBuf = nullptr;
+#endif
 }
 
 const CTextRenderBuffer* CGuiTextSupport::GetCurrentPageRenderBuffer() const {

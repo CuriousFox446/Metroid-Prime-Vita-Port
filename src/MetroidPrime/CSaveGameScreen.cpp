@@ -15,6 +15,7 @@
 #include "rstl/StringExtras.hpp"
 #ifdef TARGET_PC
 #include "MetroidPrime/Player/CGameState.hpp"
+#include "port_profile.h"
 #include "port_apclient.h"
 #include "port_gci.h"
 #include "port_pointer_menu.h"
@@ -362,8 +363,18 @@ CIOWin::EMessageReturn CSaveGameScreen::Update(float dt) {
     return CIOWin::kMR_Normal;
   }
 
+#ifdef TARGET_PC
+  // 0.46.0 test 106: the file select's ticks, timed by part.
+  PORT_ZONE_TIMED("save screen: its update (CSaveGameScreen::Update)");
+  x50_loadedFrame->Update(dt);
+  {
+    PORT_ZONE_TIMED("save screen: the card driver (CMemoryCardDriver::Update)");
+    x6c_cardDriver->Update();
+  }
+#else
   x50_loadedFrame->Update(dt);
   x6c_cardDriver->Update();
+#endif
 
 #ifdef TARGET_PC
   // Port: sharing the emulator's card on a Trilogy disc mirrors the port's own

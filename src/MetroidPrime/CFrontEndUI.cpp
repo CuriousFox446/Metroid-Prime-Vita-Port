@@ -37,6 +37,7 @@
 
 #include "port_apclient.h"
 #include "port_debug.h"
+#include "port_profile.h"
 #include <dolphin/gx/GXExtra.h>
 #include "port_pointer.h"
 #include "port_pointer_menu.h"
@@ -1163,6 +1164,7 @@ uint CFrontEndUI::SNewFileSelectFrame::GetUserFileSelection() const {
 }
 
 void CFrontEndUI::SNewFileSelectFrame::Update(float dt) {
+  PORT_ZONE_TIMED("file select: its update (SNewFileSelectFrame::Update)");
   bool saveReady = x4_saveUI->GetUIType() == 0x10;
   if (saveReady != x10c_saveReady) {
     if (saveReady) {

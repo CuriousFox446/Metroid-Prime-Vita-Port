@@ -146,6 +146,13 @@ private:
 #ifdef TARGET_PC
   // Trilogy textSupport+0x30 (PAL x34_extraCharacterSpace); 0 unless a Trilogy caller sets it.
   int xPortExtraCharacterSpace = 0;
+  // 0.46.0 test 106: the typewriter's last pass that left every character fully shown (Update):
+  // its buffer, character count and time. A pass at that time or later on the same buffer writes the
+  // same colours, so it is skipped; ClearRenderBuffer (every rebuild's), SetPage and
+  // SetTypeWriteEffectOptions forget it.
+  const CTextRenderBuffer* xPortTypeDoneBuf = nullptr;
+  int xPortTypeDonePrims = 0;
+  float xPortTypeDoneTime = 0.f;
 
 public:
   void SetExtraCharacterSpace(int space) {

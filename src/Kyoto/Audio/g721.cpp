@@ -46,6 +46,20 @@ static short power2[15] = {1,     2,     4,     8,     0x10,   0x20,   0x40,  0x
  *
  * Using linear search for simple coding.
  */
+#ifdef TARGET_PC
+// 0.46.0 test 106: quan(val, power2, 15) without its search (power2[i] is 1 << i): the bit length of
+// val, 0 for val <= 0, 15 at most. The menus' music (CStaticAudioPlayer) decodes some 64,000
+// samples a second, ten of these each; their searches were most of its cost, some 5.6 ms of each
+// title frame at 222 MHz. The same values for every val (checked over all of them that can come).
+static inline int quan_pow2(int val) {
+  if (val <= 0) {
+    return 0;
+  }
+  const int bits = 32 - __builtin_clz(static_cast< unsigned int >(val));
+  return bits < 15 ? bits : 15;
+}
+#define QUAN_POW2(val) quan_pow2(val)
+#else
 static int quan(int val, short* table, int size) {
   int i;
 
@@ -54,6 +68,8 @@ static int quan(int val, short* table, int size) {
       break;
   return (i);
 }
+#define QUAN_POW2(val) quan(val, power2, 15)
+#endif
 
 /*
  * fmult()
@@ -67,7 +83,7 @@ static int fmult(int an, int srn) {
   short retval;
 
   anmag = (an > 0) ? an : ((-an) & 0x1FFF);
-  anexp = quan(anmag, power2, 15) - 6;
+  anexp = QUAN_POW2(anmag) - 6;
   anmant = (anmag == 0) ? 32 : (anexp >= 0) ? anmag >> anexp : anmag << -anexp;
   wanexp = anexp + ((srn >> 6) & 0xF) - 13;
 
@@ -325,7 +341,7 @@ static void update(int code_size,                /* distinguish 723_40 with othe
   if (mag == 0) {
     state_ptr->dq[0] = (dq >= 0) ? 0x20 : 0xFC20;
   } else {
-    exp = quan(mag, power2, 15);
+    exp = QUAN_POW2(mag);
     state_ptr->dq[0] =
         (dq >= 0) ? (exp << 6) + ((mag << 6) >> exp) : (exp << 6) + ((mag << 6) >> exp) - 0x400;
   }
@@ -335,11 +351,11 @@ static void update(int code_size,                /* distinguish 723_40 with othe
   if (sr == 0) {
     state_ptr->sr[0] = 0x20;
   } else if (sr > 0) {
-    exp = quan(sr, power2, 15);
+    exp = QUAN_POW2(sr);
     state_ptr->sr[0] = (exp << 6) + ((sr << 6) >> exp);
   } else if (sr > -32768) {
     mag = -sr;
-    exp = quan(mag, power2, 15);
+    exp = QUAN_POW2(mag);
     state_ptr->sr[0] = (exp << 6) + ((mag << 6) >> exp) - 0x400;
   } else
     state_ptr->sr[0] = 0xFC20;
