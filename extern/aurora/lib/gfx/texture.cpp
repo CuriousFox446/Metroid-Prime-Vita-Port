@@ -143,6 +143,51 @@ thread_local bool t_vitaCopies = false;
 VitaCopyScope::VitaCopyScope() noexcept { t_vitaCopies = true; }
 VitaCopyScope::~VitaCopyScope() { t_vitaCopies = false; }
 
+// 0.46.0 test 103: an I8 texture's first `levels` levels de-tiled straight into a byte a texel, back
+// to back (each level w by h, halved as DecodeTiled halves them), from GX's 8x4 tiles of 32 bytes
+// (each level's whole tiles after the last's): the texels the RGBA8 path below keeps the first byte
+// of. False when `data` is short of them.
+static bool detile_i8_levels(uint32_t width, uint32_t height, uint32_t levels, ArrayRef<uint8_t> data,
+                             std::vector<uint8_t>& out) noexcept {
+  size_t sourceBytes = 0;
+  size_t texels = 0;
+  for (uint32_t level = 0; level < levels; ++level) {
+    const uint32_t w = std::max(width >> level, 1u);
+    const uint32_t h = std::max(height >> level, 1u);
+    sourceBytes += size_t{(w + 7) / 8} * ((h + 3) / 4) * 32;
+    texels += size_t{w} * h;
+  }
+  if (texels == 0 || data.size() < sourceBytes) {
+    return false;
+  }
+  out.resize(texels);
+  const uint8_t* source = data.data();
+  uint8_t* target = out.data();
+  for (uint32_t level = 0; level < levels; ++level) {
+    const uint32_t w = std::max(width >> level, 1u);
+    const uint32_t h = std::max(height >> level, 1u);
+    const uint32_t tilesX = (w + 7) / 8;
+    const uint32_t tilesY = (h + 3) / 4;
+    const uint32_t fullTiles = w / 8;
+    for (uint32_t ty = 0; ty < tilesY; ++ty) {
+      const uint8_t* tileRow = source + size_t{ty} * tilesX * 32;
+      for (uint32_t row = 0; row < 4 && ty * 4 + row < h; ++row) {
+        uint8_t* line = target + size_t{ty * 4 + row} * w;
+        const uint8_t* from = tileRow + row * 8;
+        for (uint32_t tx = 0; tx < fullTiles; ++tx) {
+          std::memcpy(line + size_t{tx} * 8, from + size_t{tx} * 32, 8);
+        }
+        if (fullTiles < tilesX) {
+          std::memcpy(line + size_t{fullTiles} * 8, from + size_t{fullTiles} * 32, w - fullTiles * 8);
+        }
+      }
+    }
+    source += size_t{tilesX} * tilesY * 32;
+    target += size_t{w} * h;
+  }
+  return true;
+}
+
 std::shared_ptr<vita_gl::Texture> make_vita_texture(uint32_t width, uint32_t height, u32 format,
                                                     ArrayRef<uint8_t> data, uint32_t mips) noexcept {
   ZoneScoped;
@@ -166,6 +211,20 @@ std::shared_ptr<vita_gl::Texture> make_vita_texture(uint32_t width, uint32_t hei
       texelFormat = vita_gl::TexelFormat::BC1;
     } else {
       levels = 1;
+    }
+  }
+  if (format == GX_TF_I8) {
+    // 0.46.0 test 103: de-tiled straight into a byte a texel (detile_i8_levels), where it went to
+    // RGBA8 below (four bytes a texel, written and read back) to keep the first byte of each: the menu
+    // movies' frames, three I8 planes of 460 KB in all, cost the FIFO processor some 26 ms each at
+    // 222 MHz. The same levels as there (down to 16x16) and the same texels.
+    uint32_t wanted = 1;
+    while (wanted < mips && (width >> wanted) >= 16 && (height >> wanted) >= 16) {
+      ++wanted;
+    }
+    if (detile_i8_levels(width, height, wanted, data, level0)) {
+      levels = wanted;
+      texelFormat = vita_gl::TexelFormat::I8;
     }
   }
   if (level0.empty()) {

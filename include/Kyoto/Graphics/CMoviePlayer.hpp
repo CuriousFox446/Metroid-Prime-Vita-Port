@@ -12,6 +12,7 @@
 #include <dolphin/thp/THPFile.h>
 
 #ifdef TARGET_PC
+#include <dolphin/gx/GXStruct.h>
 #include <vector>
 #endif
 
@@ -96,6 +97,20 @@ public:
   bool GetIsMovieFinishedPlaying() const;
   void DisableLoop() { xf4_24_loop = false; }
   bool IsLooping() const { return xf4_24_loop; }
+#ifdef TARGET_PC
+  // 0.46.0 test 103: what the playing movies did since the last take (the log's [movie] line).
+  struct SPortStats {
+    uint shown;                // frames shown, each a new one
+    uint decoded;              // decodes begun
+    uint late;                 // updates with the next frame due before its decode was done
+    uint readLate;             // updates with a decode slot free before the next frame's read was done
+    uint slotsFull;            // updates with the read done and every slot taken
+    uint reads;                // reads used
+    unsigned long long readUs; // their time from post to use, in all
+    unsigned long long readMaxUs;
+  };
+  static void PortTakeStats(SPortStats& out);
+#endif
 
 private:
   struct SIndexLoad;
@@ -118,13 +133,29 @@ private:
     uint height = 0;
     uint job = 0;
   };
-  // 0.46.0 test 102: four texture slots (the game's three), so three frames decode at once.
-  enum { kPortSlots = 4 };
+  // 0.46.0 test 102: four texture slots (the game's three), so three frames decode at once. Test
+  // 103: five, three still decoding ahead, so a slot is decoded into again only once the frame
+  // after it has been shown too (its upload, at its first draw, long done).
+  enum { kPortSlots = 5, kPortAhead = 3 };
   SPortDecode xPortDecodes[kPortSlots];
+  // 0.46.0 test 103: each slot's planes' texture objects, made with the slot and kept. A draw
+  // loads them as they are, and aurora finds their textures by object without hashing the planes;
+  // a decode into the slot names its planes again (a new version), uploaded once at its first draw.
+  struct SPortSlotTextures {
+    GXTexObj y;
+    GXTexObj u;
+    GXTexObj v;
+    bool made = false;
+  };
+  SPortSlotTextures xPortTextures[kPortSlots];
+  unsigned long long xPortReadPostedUs = 0; // when the read in flight was posted (the [movie] line)
   bool xPortFieldLines = false; // PortSetFieldLines
   bool PortSlotDecoded(int slot);
   void PortWaitDecodes();
   static void PortDecodeJob(void* decode);
+  void PortMakeSlotTextures(int slot);
+  void PortRenameSlotTextures(int slot);
+  void PortDestroySlotTextures();
 #endif
   CDvdFile x0_dvdFile;
   THPHeader x28_header;

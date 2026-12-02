@@ -6895,3 +6895,42 @@ What to look for in test 102:
 - The menu movies at their speed (the title's, the file select's, the attract movies').
 - The [side jobs] lines for the background lane and the movie lanes.
 - The probe's [szone] lists with the material and list zones.
+
+## 0.46.0 test 103: the movie textures
+
+Test 102's front end (at 222 MHz): the three lanes decoded 15 to 19 of the menu movies' 30 frames a
+second (10 to 16 before), so the movies played at some 55 to 60% of their speed. The lanes sat idle
+a third of their time, and each decode took some 45 ms of a core. Two costs outside the decode came
+to some 10 ms of each menu frame on the FIFO processor (the third core, whose movie lane they held
+off):
+- Every draw of a movie made new texture objects for its three planes, so aurora found their
+  textures again by hashing the planes (460 KB) every frame: some 6 ms a menu frame.
+- Each new frame's planes went to RGBA8 (four bytes a texel, written and read back) to keep the
+  first byte of each for the Vita's I8 textures: some 26 ms a movie frame.
+
+This test:
+- **Each movie slot's texture objects are kept** (CMoviePlayer::PortMakeSlotTextures, made with the
+  slot). A draw loads them as they are, and aurora finds their textures by object, without hashing.
+  A decode into the slot names its planes again (a new version), so its first draw uploads them once.
+  They are destroyed with the slots.
+- **An I8 texture is de-tiled straight into a byte a texel** (make_vita_texture,
+  detile_i8_levels), its levels too: the same texels, without the RGBA8 round trip. The game's own I8
+  textures load faster too.
+- **Five slots a movie**, three frames still decoding ahead: a slot is decoded into again only once
+  the frame after it has been shown too, so its planes do not change while the FIFO processor uploads
+  them. About 460 KB more a 640 by 480 movie.
+- **A [movie] line** each second while a movie plays:
+  - the frames shown and decoded;
+  - how often the next frame was due before its decode was done;
+  - how often a decode slot was free before the frame's read was done;
+  - how often every slot was taken with the read done;
+  - the reads' time from post to use.
+- **Test 102's material timers are out** (they cost 3 to 8% of the frames in the heavy rooms).
+
+The frames are the same as test 102's; only where their texels are uploaded from changed.
+
+What to look for in test 103:
+- The menu movies at their speed.
+- The [movie] line's frames shown near 30 a second.
+- The FIFO processor's share in the front end lower.
+- The heavy rooms' frames back to test 101's.

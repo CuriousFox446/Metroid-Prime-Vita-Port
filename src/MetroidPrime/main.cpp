@@ -82,6 +82,7 @@ extern bool PortSmokeFrame(unsigned frame);
 #include "MetroidPrime/CParticleDatabase.hpp"
 #include "MetroidPrime/CGameCollision.hpp"
 #include "WorldFormat/CMetroidAreaCollider.hpp"
+#include "Kyoto/Graphics/CMoviePlayer.hpp"
 #include "MetroidPrime/ScriptObjects/CScriptEffect.hpp"
 #include "Weapons/CProjectileWeapon.hpp"
 #include <musyx/port_voices.h>
@@ -1464,6 +1465,25 @@ int CMain::RsMain(int argc, const char* const* argv) {
                              "%.1f others\n",
                              seen / frames, passed / frames, met / frames, clipped / frames, skipped / frames,
                              checked, violated, meshes / frames, others / frames);
+            }
+            {
+              // 0.46.0 test 103: the playing movies' frames shown and decoded, and what held them
+              // back (a frame due before its decode was done, a decode slot free before the frame's
+              // read was done, every slot taken with the read done), and the reads' time.
+              CMoviePlayer::SPortStats movie;
+              CMoviePlayer::PortTakeStats(movie);
+              if (movie.shown != 0 || movie.decoded != 0) {
+                const double secs = wallNs / 1e9;
+                PortLog::Write("[movie] per second: %.1f frames shown, %.1f decoded; the next frame due before "
+                               "its decode was done %.1f times, a decode slot free before the read was done "
+                               "%.1f, every slot taken with the read done %.1f; %.1f reads used, %.1f ms each "
+                               "from post to use on average, %.1f at most\n",
+                               movie.shown / secs, movie.decoded / secs, movie.late / secs,
+                               movie.readLate / secs, movie.slotsFull / secs, movie.reads / secs,
+                               movie.reads != 0 ? static_cast< double >(movie.readUs) / 1000.0 / movie.reads
+                                                : 0.0,
+                               static_cast< double >(movie.readMaxUs) / 1000.0);
+              }
             }
             {
               // 0.42.0 test 22: MusyX's lock, which the mixer held through its whole mix and every

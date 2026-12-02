@@ -16,14 +16,17 @@
 #include <rstl/math.hpp>
 #include <string.h>
 
-// The movie's texture slots: the frame shown and those decoded ahead of it. 0.46.0 test 102: four on
+// The movie's texture slots, and the frames decoded ahead of the one shown. 0.46.0 test 102: four on
 // the port, so three frames decode at once on the PS Vita's background and movie lanes. The game's
 // three (two ahead) were decoded one at a time there: 10 to 16 of the menu movies' 30 frames a
-// second at 222 MHz, which played them at a third to a half of their speed.
+// second at 222 MHz, which played them at a third to a half of their speed. Test 103: five, three
+// still ahead (CMoviePlayer::kPortSlots).
 #ifdef TARGET_PC
 #define MOVIE_SLOTS kPortSlots
+#define MOVIE_AHEAD kPortAhead
 #else
 #define MOVIE_SLOTS 3
+#define MOVIE_AHEAD 2
 #endif
 
 #ifdef TARGET_PC
@@ -39,6 +42,21 @@
 #include "dolphin/thp/THPAudio.h"
 #include "dolphin/thp/THPPlayer.h"
 #include "dolphin/thp/THPVideoDecode.h"
+
+#ifdef TARGET_PC
+#include <chrono>
+
+namespace {
+// 0.46.0 test 103: the [movie] line's counts (CMoviePlayer::PortTakeStats), the game thread's.
+CMoviePlayer::SPortStats sPortStats = {};
+
+unsigned long long PortNowUs() {
+  return static_cast< unsigned long long >(
+      std::chrono::duration_cast< std::chrono::microseconds >(std::chrono::steady_clock::now().time_since_epoch())
+          .count());
+}
+} // namespace
+#endif
 
 static int sNumReferences = 0;
 static CMoviePlayer* sAudioPlayer;
@@ -387,6 +405,7 @@ bool CMoviePlayer::PumpIndexLoad() {
 CMoviePlayer::~CMoviePlayer() {
 #ifdef TARGET_PC
   PortWaitDecodes(); // they write into the slots' planes, freed with this
+  PortDestroySlotTextures();
 #endif
   --sNumReferences;
   VerifyCallbackStatus();
@@ -418,6 +437,9 @@ void CMoviePlayer::InitializeTextures() {
     DCFlushRangeNoSync(v, uvSize);
     DCFlushRangeNoSync(audio, audioSize);
     x80_textures.push_back(CTHPTextureSet(y, u, v, audio));
+#ifdef TARGET_PC
+    PortMakeSlotTextures(i);
+#endif
   }
 
   PPCSync();
@@ -433,10 +455,24 @@ void CMoviePlayer::PostDVDReadRequestIfNeeded() {
         rstl::auto_ptr< uchar[] >(rs_new uchar[((xb0_nextReadSize + 31) & ~31) + 32]);
     x98_request = x0_dvdFile.AsyncSeekRead(x90_requestBuffer.get(), xb0_nextReadSize, kSO_Begin,
                                            xb4_nextReadOff);
+#ifdef TARGET_PC
+    xPortReadPostedUs = PortNowUs();
+#endif
   }
 }
 
 void CMoviePlayer::ReadCompleted() {
+#ifdef TARGET_PC
+  if (xe0_playMode == kPM_Playing && xPortReadPostedUs != 0) {
+    const unsigned long long took = PortNowUs() - xPortReadPostedUs;
+    ++sPortStats.reads;
+    sPortStats.readUs += took;
+    if (took > sPortStats.readMaxUs) {
+      sPortStats.readMaxUs = took;
+    }
+  }
+  xPortReadPostedUs = 0;
+#endif
   x98_request = nullptr;
   if (xc0_curLoadFrame == x9c_requestQueue.size() && xf0_preLoadFrames > xc0_curLoadFrame) {
     x9c_requestQueue.push_back(x90_requestBuffer);
@@ -492,6 +528,11 @@ void CMoviePlayer::DecodeFromRead(const void* ptr) {
         GXPortBackgroundJobWait(decode.job);
         decode.job = 0;
       }
+      // 0.46.0 test 103: the slot's planes named again before they change (a new version).
+      PortRenameSlotTextures(xcc_decodedTexSlot);
+      if (xe0_playMode == kPM_Playing) {
+        ++sPortStats.decoded;
+      }
       decode.bytes.assign(data, data + videoBytes);
       decode.bytes.resize(videoBytes + 32, 0);
       decode.size = videoBytes;
@@ -539,7 +580,18 @@ void CMoviePlayer::Update(float dt) {
         xc0_curLoadFrame >= x9c_requestQueue.size()) {
       canDecode = true;
     }
-    if (x98_request->IsComplete() && xd8_decodedTexCount < MOVIE_SLOTS - 1 && canDecode) {
+#ifdef TARGET_PC
+    if (canDecode && xe0_playMode == kPM_Playing) {
+      // 0.46.0 test 103: what held the next decode back (the [movie] line).
+      const bool readDone = x98_request->IsComplete();
+      if (!readDone && xd8_decodedTexCount < MOVIE_AHEAD) {
+        ++sPortStats.readLate;
+      } else if (readDone && xd8_decodedTexCount >= MOVIE_AHEAD) {
+        ++sPortStats.slotsFull;
+      }
+    }
+#endif
+    if (x98_request->IsComplete() && xd8_decodedTexCount < MOVIE_AHEAD && canDecode) {
       DecodeFromRead(x90_requestBuffer.get());
       ReadCompleted();
       PostDVDReadRequestIfNeeded();
@@ -554,7 +606,7 @@ void CMoviePlayer::Update(float dt) {
       x9c_requestQueue.size() < x28_header.mNumFrames) {
     PostDVDReadRequestIfNeeded();
   }
-  if (xd8_decodedTexCount < MOVIE_SLOTS - 1 && xe0_playMode == kPM_Playing &&
+  if (xd8_decodedTexCount < MOVIE_AHEAD && xe0_playMode == kPM_Playing &&
       xc4_requestFrameWrapped < xf0_preLoadFrames) {
     const int frame = rstl::min_val(xc4_requestFrameWrapped, x9c_requestQueue.size() - 1);
     if (frame == -1) {
@@ -582,6 +634,7 @@ void CMoviePlayer::Update(float dt) {
       // when a decode here fell behind), and its time is owed (the remainder stays spent).
       const int portNext = xd0_drawTexSlot + 1 >= static_cast< int >(x80_textures.size()) ? 0 : xd0_drawTexSlot + 1;
       if (!xf4_27_fieldFlip && !PortSlotDecoded(portNext)) {
+        ++sPortStats.late;
         xdc_frameRem = remainder;
         return;
       }
@@ -590,6 +643,9 @@ void CMoviePlayer::Update(float dt) {
         if (++xd0_drawTexSlot >= x80_textures.size()) {
           xd0_drawTexSlot = 0;
         }
+#ifdef TARGET_PC
+        ++sPortStats.shown;
+#endif
         const BOOL interrupts = OSDisableInterrupts();
         if (xd4_audioSlot == -1) {
           xd4_audioSlot = 0;
@@ -628,8 +684,26 @@ void CMoviePlayer::DrawFrame(const CVector3f& v1, const CVector3f& v2, const CVe
 #else
   MyTHPGXYuv2RgbSetup(field, deinterlace, false);
 #endif
+#ifdef TARGET_PC
+  // 0.46.0 test 103: the slot's own texture objects (PortMakeSlotTextures), where each draw made
+  // new ones and aurora hashed the three planes again every frame to find their textures (some 6 ms
+  // of the FIFO processor's menu frame at 222 MHz).
+  if (xPortTextures[xd0_drawTexSlot].made) {
+    SPortSlotTextures& slotTextures = xPortTextures[xd0_drawTexSlot];
+    GXLoadTexObj(&slotTextures.y, GX_TEXMAP0);
+    GXLoadTexObj(&slotTextures.u, GX_TEXMAP1);
+    GXLoadTexObj(&slotTextures.v, GX_TEXMAP2);
+    CTexture::InvalidateTexmap(GX_TEXMAP0);
+    CTexture::InvalidateTexmap(GX_TEXMAP1);
+    CTexture::InvalidateTexmap(GX_TEXMAP2);
+  } else {
+    MyTHPYuv2RgbTextureSetup(texture.Y(), texture.U(), texture.V(), x6c_videoInfo.mXSize,
+                             x6c_videoInfo.mYSize);
+  }
+#else
   MyTHPYuv2RgbTextureSetup(texture.Y(), texture.U(), texture.V(), x6c_videoInfo.mXSize,
                            x6c_videoInfo.mYSize);
+#endif
   CGX::Begin(GX_TRIANGLEFAN, GX_VTXFMT7, 4);
   GXPosition3f32(v1.GetX(), v1.GetY(), v1.GetZ());
   GXTexCoord2u16(0, 0);
@@ -681,6 +755,7 @@ void CMoviePlayer::Rewind() {
   xe8_curSeconds = 0.f;
 #ifdef TARGET_PC
   PortWaitDecodes(); // before the planes they write are freed
+  PortDestroySlotTextures();
 #endif
   x80_textures.clear();
 }
@@ -701,6 +776,59 @@ void CMoviePlayer::PortWaitDecodes() {
       decode.job = 0;
     }
   }
+}
+
+void CMoviePlayer::PortMakeSlotTextures(int slot) {
+  SPortSlotTextures& t = xPortTextures[slot];
+  if (t.made) {
+    GXDestroyTexObj(&t.y);
+    GXDestroyTexObj(&t.u);
+    GXDestroyTexObj(&t.v);
+  }
+  CTHPTextureSet& texture = x80_textures[slot];
+  const ushort width = x6c_videoInfo.mXSize;
+  const ushort height = x6c_videoInfo.mYSize;
+  // As MyTHPYuv2RgbTextureSetup's.
+  GXInitTexObj(&t.y, texture.Y(), width, height, GX_TF_I8, GX_CLAMP, GX_CLAMP, FALSE);
+  GXInitTexObjLOD(&t.y, GX_NEAR, GX_NEAR, 0.f, 0.f, 0.f, FALSE, FALSE, GX_ANISO_1);
+  GXInitTexObj(&t.u, texture.U(), width / 2, height / 2, GX_TF_I8, GX_CLAMP, GX_CLAMP, FALSE);
+  GXInitTexObjLOD(&t.u, GX_NEAR, GX_NEAR, 0.f, 0.f, 0.f, FALSE, FALSE, GX_ANISO_1);
+  GXInitTexObj(&t.v, texture.V(), static_cast< s16 >(width / 2), height / 2, GX_TF_I8, GX_CLAMP, GX_CLAMP,
+               FALSE);
+  GXInitTexObjLOD(&t.v, GX_NEAR, GX_NEAR, 0.f, 0.f, 0.f, FALSE, FALSE, GX_ANISO_1);
+  t.made = true;
+}
+
+void CMoviePlayer::PortRenameSlotTextures(int slot) {
+  SPortSlotTextures& t = xPortTextures[slot];
+  if (!t.made) {
+    return;
+  }
+  // GXInitTexObjData makes a new version for a pointer other than the last: none, then the plane.
+  CTHPTextureSet& texture = x80_textures[slot];
+  GXInitTexObjData(&t.y, nullptr);
+  GXInitTexObjData(&t.y, texture.Y());
+  GXInitTexObjData(&t.u, nullptr);
+  GXInitTexObjData(&t.u, texture.U());
+  GXInitTexObjData(&t.v, nullptr);
+  GXInitTexObjData(&t.v, texture.V());
+}
+
+void CMoviePlayer::PortDestroySlotTextures() {
+  for (int i = 0; i < kPortSlots; ++i) {
+    SPortSlotTextures& t = xPortTextures[i];
+    if (t.made) {
+      GXDestroyTexObj(&t.y);
+      GXDestroyTexObj(&t.u);
+      GXDestroyTexObj(&t.v);
+      t.made = false;
+    }
+  }
+}
+
+void CMoviePlayer::PortTakeStats(SPortStats& out) {
+  out = sPortStats;
+  sPortStats = SPortStats();
 }
 
 void CMoviePlayer::PortDecodeJob(void* data) {
