@@ -28,11 +28,17 @@ static const SSphereJointInfo skSpineJoints[] = {
     {"spine1", 0.75f}, {"spine3", 0.75f}, {"spine5", 0.75f}, {"spine7", 0.75f}, {"spine9", 0.75f},
 };
 
+#ifdef TARGET_PC
+namespace { // CNewIntroBoss.cpp has a different SOBBJointInfo: each its file's own (LTO)
+#endif
 struct SOBBJointInfo {
   const char* from;
   const char* to;
   float bounds[3];
 };
+#ifdef TARGET_PC
+} // namespace
+#endif
 
 static SOBBJointInfo skHeadJoints[] = {
     {"head", skTopLocator, {1.f, 0.15f, 0.5f}},

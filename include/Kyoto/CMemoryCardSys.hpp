@@ -130,6 +130,9 @@ public:
   // back to the default card for "". Only safe while no card operation runs.
   // True when the card changed.
   static bool PortSwitchCard(const char* directory);
+  // Port (0.46.0 test 107): the next IsMemoryCardInserted probes the card afresh, where it may take
+  // a card found within the last half second as still there (a card switched or remounted).
+  static void PortForgetProbes();
   // Port: true while the port's own (default) card is mounted.
   static bool PortOnDefaultCard();
   // Port: the mounted card's identity, for the map side files (port_map_side.h).

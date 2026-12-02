@@ -7023,3 +7023,45 @@ What to look for in test 106:
 - The file select menu near 60 frames a second, and a tick there near the title's.
 - "ARQPoll + AIPortPoll" about half its time.
 - The new timers, for whatever remains.
+
+## 0.46.0 test 107: link-time optimization, and the card check
+
+Test 106's probe (at 222 MHz):
+- The game thread was 95 to 98% busy in the heavy rooms.
+- A tick took 10 to 15 ms: Lava Lake 15.1, the Phazon Processing Center 12.8, Ice Ruins West 12.1,
+  Hydra 12.0, the Main Quarry 10.3, the Shorelines 9.6. There were five or six ticks a frame, and
+  drawing took another 25 to 35 ms a frame.
+- The costs are spread across systems: the touches 7 to 16 ms a frame, the enemies' moves and
+  thinks, and the player's think in the Processing Center (10 ms).
+
+The game compiled at -O3 a file at a time. The decompiled code keeps its small functions in their own
+files (the math types', the lists', the actors' accessors), and Aurora's GX calls sit in its own
+libraries, so no call to them from another file could be inlined. This test:
+- **Link-time optimization for the PS Vita build** (CMakeLists.txt: MP_VITA_LTO, on).
+  - CMake compiles with -flto=auto -fno-fat-lto-objects and builds the archives through gcc-ar. GCC
+    sees the whole program at the link, and inlines and optimizes across files and libraries.
+  - The Vita's VFPv3 has no fused multiply-add, so no float result can change.
+  - The ELF is 27.5 MB (30.4 before), the VPK 13.7 MB (14.6).
+  - The link takes some minutes more.
+- **What LTO needed:**
+  - **The --wrap targets** (the printf family's C99 format rewrite, vitaGL's splash screen and shader
+    compiles) are kept by `__attribute__((used))`. LTO sees no call to them by name, since the linker
+    makes those after it, and had dropped `__wrap_snprintf`.
+  - **TCastTo.cpp** declares stand-ins of the game's classes for the cast visitor (STUB). LTO would
+    take them for the real classes (the One Definition Rule), so the file is compiled outside it
+    (-fno-lto).
+  - **Magdolite's and the intro boss's SOBBJointInfo**, two different structs of one name, are each
+    their file's own (an anonymous namespace).
+- **The card check** (the user's go-ahead after test 106).
+  - Before: the save screens' card driver asked every tick whether the card was in, with two file
+    system look-ups of its folder, some 5 ms of a file select tick.
+  - Now: a card found is taken as still there for half a second
+    (CMemoryCardSys::IsMemoryCardInserted).
+  - A missing card is looked for at every probe. A card switched or remounted, or a driver started
+    again, is looked at afresh.
+
+What to look for in test 107:
+- Every section's frames and ticks against test 106, with a tick's ms as the measure.
+- The file select near 60 frames a second.
+- Anything that behaves differently at all, from the start-up on. LTO can bring out a latent bug in
+  code that was only right by luck.

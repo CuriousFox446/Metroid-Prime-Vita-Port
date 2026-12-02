@@ -22,6 +22,9 @@
 #include "port_synthetic_effect.h"
 #endif
 
+#ifdef TARGET_PC
+namespace { // CMagdolite.cpp has a different SOBBJointInfo: each its file's own (LTO)
+#endif
 struct SOBBJointInfo {
   const char* from;
   const char* to;
@@ -29,6 +32,9 @@ struct SOBBJointInfo {
   float bY;
   float bZ;
 };
+#ifdef TARGET_PC
+} // namespace
+#endif
 
 const SOBBJointInfo skOOBJoints[] = {
     {"Pelvis", "Spine_3", 4.f, 1.f, 4.f},

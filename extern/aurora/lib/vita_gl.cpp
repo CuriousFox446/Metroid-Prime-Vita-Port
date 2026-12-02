@@ -5015,7 +5015,7 @@ void frame_end() noexcept {
 // its own until the first frame's scene. Not started (the linker wraps its start, CMakeLists): its
 // flag stays off, so that scene and the swaps take their usual paths, as in vitaGL's system app
 // mode, which skips it too.
-extern "C" void __wrap_invoke_splashscreen() {}
+extern "C" __attribute__((used)) void __wrap_invoke_splashscreen() {}
 
 // vitashark keeps a compile's input, options and output in statics of its own, so two compiles
 // must not overlap: the compiler thread's and vitaGL's (a fixed-function shader its cache lacks, on
@@ -5049,7 +5049,7 @@ SceGxmProgram* __real_shark_compile_shader_extended(const char* src, uint32_t* s
                                                     int32_t useFastmath, int32_t useFastprecision, int32_t useFastint);
 void __real_shark_clear_output();
 
-SceGxmProgram* __wrap_shark_compile_shader_extended(const char* src, uint32_t* size, shark_type type, shark_opt opt,
+__attribute__((used)) SceGxmProgram* __wrap_shark_compile_shader_extended(const char* src, uint32_t* size, shark_type type, shark_opt opt,
                                                     int32_t useFastmath, int32_t useFastprecision, int32_t useFastint) {
   using aurora::vita_gl::kCompileStack;
   shark_lock().lock();
@@ -5092,7 +5092,7 @@ SceGxmProgram* __wrap_shark_compile_shader_extended(const char* src, uint32_t* s
   return call.program;
 }
 
-void __wrap_shark_clear_output() {
+__attribute__((used)) void __wrap_shark_clear_output() {
   __real_shark_clear_output();
   shark_lock().unlock();
 }

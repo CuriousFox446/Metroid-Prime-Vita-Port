@@ -297,6 +297,9 @@ CSaveGameScreen::CSaveGameScreen(ESaveContext saveCtx, u64 serial)
 CSaveGameScreen::~CSaveGameScreen() {}
 
 void CSaveGameScreen::ResetCardDriver() {
+#ifdef TARGET_PC
+  CMemoryCardSys::PortForgetProbes(); // a driver started again probes the card afresh
+#endif
   x92_savingDisabled = false;
   x6c_cardDriver = nullptr;
   bool importState = (x0_saveCtx == kSC_FrontEnd && !x90_needsDriverReset);

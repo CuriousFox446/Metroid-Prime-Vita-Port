@@ -21,6 +21,7 @@
 #include "port_paths.h"
 
 #include <aurora/card.h>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <string>
@@ -482,6 +483,7 @@ bool CMemoryCardSys::PortSwitchCard(const char* directory) {
   std::error_code error;
   std::filesystem::create_directories(target, error);
   const bool mounted = aurora_card_set_base_path(target.c_str());
+  PortForgetProbes();
   // Taken even when it did not mount, so a bad directory is not retried every
   // frame; the front end then shows no card, which is the truth.
   sCardBase = target;
@@ -505,10 +507,48 @@ CMemoryCardSys::~CMemoryCardSys() {
   FreeCardWorkArea(kCS_SlotB);
 }
 
+#ifdef TARGET_PC
+namespace {
+// 0.46.0 test 107: a card found inserted is taken as still there for half a second. The save screens'
+// card driver asks every tick (CMemoryCardDriver::Update), and on the port the card is a folder:
+// each probe looked it up twice in the file system (aurora's probeCardFile), some 5 ms of each file
+// select tick at 222 MHz in test 106. A missing card is looked for again at every probe, so one made
+// or put back is found at once; a card switched or remounted, or a driver started again
+// (CSaveGameScreen::ResetCardDriver), is probed afresh (PortForgetProbes).
+struct SPortProbe {
+  bool valid = false;
+  std::chrono::steady_clock::time_point at;
+  ProbeResults result;
+};
+SPortProbe sPortProbes[2];
+const std::chrono::milliseconds kPortProbeKeep(500);
+} // namespace
+
+void CMemoryCardSys::PortForgetProbes() {
+  for (SPortProbe& probe : sPortProbes) {
+    probe.valid = false;
+  }
+}
+#endif
+
 ProbeResults CMemoryCardSys::IsMemoryCardInserted(EMemoryCardPort port) {
+#ifdef TARGET_PC
+  const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+  SPortProbe* const cached = port == kCS_SlotA || port == kCS_SlotB ? &sPortProbes[port] : nullptr;
+  if (cached != nullptr && cached->valid && now - cached->at < kPortProbeKeep) {
+    return cached->result;
+  }
+#endif
   ProbeResults result;
   result.x0_error =
       static_cast< ECardResult >(CARDProbeEx(port, &result.x4_cardSize, &result.x8_sectorSize));
+#ifdef TARGET_PC
+  if (cached != nullptr) {
+    cached->valid = result.x0_error == kCR_READY;
+    cached->at = now;
+    cached->result = result;
+  }
+#endif
   return result;
 }
 

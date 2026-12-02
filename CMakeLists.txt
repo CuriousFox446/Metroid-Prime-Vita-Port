@@ -45,6 +45,19 @@ if(VITA)
     # port, SDL_AudioSpec among them) and the libraries MP_BUNDLED_DEPS covers.
     set(AURORA_SDL3_PROVIDER vendor CACHE STRING "How to provide SDL3")
     set(_mp_vita_bundled ON)
+    # 0.46.0 test 107: link-time optimization. The game compiles at -O3 a file at a time, and the
+    # decompiled code keeps its small functions in their own files (the math types', the lists', the
+    # actors' accessors), out of reach of their callers elsewhere; with LTO GCC inlines across files,
+    # and across the game and Aurora (the GX calls). The Vita's VFPv3 has no fused multiply-add, so no
+    # float result can change. CMake builds the archives with gcc-ar then (CMAKE_<LANG>_COMPILER_AR).
+    # Off for a faster build, or to compare.
+    option(MP_VITA_LTO "Link-time optimization for the PS Vita build" ON)
+    if(MP_VITA_LTO)
+        set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
+        # TCastTo.cpp declares stand-ins of the game's classes for the cast visitor (STUB), which LTO
+        # would take for the real ones (the One Definition Rule): compiled outside it.
+        set_source_files_properties(src/MetroidPrime/TCastTo.cpp PROPERTIES COMPILE_OPTIONS -fno-lto)
+    endif()
 endif()
 
 # Build speed, used only when the tools are installed. ccache makes recompiling
