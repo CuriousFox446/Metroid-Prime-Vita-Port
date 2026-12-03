@@ -586,6 +586,10 @@ public:
   // checked against a near list and those that disagreed.
   static void PortTakeNearSetStats(uint& known, uint& changed, uint& reacting, uint& checked,
                                    uint& mismatched);
+  // 0.46.0 test 115: the pre-think and think passes' objects since the last call (main.cpp's
+  // [passes] line), and those of them passed over as their class's function is CEntity's (empty).
+  static void PortTakePassStats(uint& preThinkObjects, uint& preThinkSkipped, uint& thinkObjects,
+                                uint& thinkSkipped);
 
 private:
   // 0.46.0 test 111: CrossTouchActors' shortcut for an inert actor's pass: 0 when the pass can only

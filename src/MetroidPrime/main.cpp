@@ -1476,6 +1476,16 @@ int CMain::RsMain(int argc, const char* const* argv) {
                              tested / frames, skipped / frames, checked, violated);
             }
             {
+              // 0.46.0 test 115: the pre-think and think passes' objects, and those passed over as
+              // their class's function is CEntity's (CStateManager::PortTakePassStats).
+              uint preThinkObjects, preThinkSkipped, thinkObjects, thinkSkipped;
+              CStateManager::PortTakePassStats(preThinkObjects, preThinkSkipped, thinkObjects, thinkSkipped);
+              PortLog::Write("[passes] per frame: the pre-think pass went by %.1f objects and passed over %.1f "
+                             "(their class's PreThink is CEntity's, empty), the think pass %.1f and %.1f (Think)\n",
+                             preThinkObjects / frames, preThinkSkipped / frames, thinkObjects / frames,
+                             thinkSkipped / frames);
+            }
+            {
               // 0.46.0 test 103: the playing movies' frames shown and decoded, and what held them
               // back (a frame due before its decode was done, a decode slot free before the frame's
               // read was done, every slot taken with the read done), and the reads' time.

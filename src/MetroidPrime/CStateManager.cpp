@@ -907,6 +907,89 @@ const bool CStateManager::RayCollideWorldInternal(const CVector3f& start, const 
 
 bool CStateManager::HasWorld() const { return x850_world.get(); }
 
+#if defined(TARGET_PC) && defined(__GNUC__) && !defined(__clang__)
+#define PORT_EMPTY_PASSES 1
+#endif
+
+#ifdef TARGET_PC
+// 0.46.0 test 115: the empty passes (the user: "do the empty passes").
+//
+// Every tick PreThinkObjects and Think go by every object, about 400 in the heavy rooms: at 222 MHz
+// the pre-think pass took 2.9 to 5.8 ms a frame in test 114, about 2 us an object. Most objects'
+// classes leave PreThink as CEntity's, and many leave Think so, and those do nothing. Such a call is
+// passed over before its object is touched. Which of the two functions an object's class has as its
+// own is read from its vtable once (GCC's bound member function extension gives the function a call
+// would run, compared with CEntity's) and kept by the object's slot in the all list with the entity
+// it was read from; adding or removing an object drops its slot's flags.
+//
+// Exact: what is passed over is a call to an empty function (the camera list's check before it,
+// and the occlusion check a CPatterned gets in Think, change nothing, and a CPatterned's Think is
+// never CEntity's). The other calls are made in the same order after the same checks. A class with
+// an empty function of its own is called as before. Off, every object called, unless the player's
+// two functions read as its own (CPlayer has both).
+static uint sPortPassStats[4]; // pre-think: objects, passed over; think: objects, passed over
+#endif
+#ifdef PORT_EMPTY_PASSES
+namespace {
+enum {
+  kPortPassPreThinks = 1 << 0,
+  kPortPassThinks = 1 << 1,
+};
+typedef void (*PortPassFn)(CEntity*, float, CStateManager&);
+const CEntity* sPortPassEntity[kMaxObjects];
+uchar sPortPassFlags[kMaxObjects];
+int sPortPassState = -1; // -1 not checked yet, 0 off, 1 on
+} // namespace
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wpmf-conversions"
+// Which of PreThink and Think the entity's class has as its own (kPortPass*): the function a call
+// would run (its vtable's) is not CEntity's.
+static uchar PortPassFlagsOf(CEntity& ent) {
+  uchar flags = 0;
+  if ((PortPassFn)(ent.*(&CEntity::PreThink)) != (PortPassFn)(&CEntity::PreThink)) {
+    flags |= kPortPassPreThinks;
+  }
+  if ((PortPassFn)(ent.*(&CEntity::Think)) != (PortPassFn)(&CEntity::Think)) {
+    flags |= kPortPassThinks;
+  }
+  return flags;
+}
+#pragma GCC diagnostic pop
+
+// On when the player's two functions read as its own; checked once, and logged.
+static bool PortPassesOn(CEntity& player) {
+  if (sPortPassState < 0) {
+    const uchar flags = PortPassFlagsOf(player);
+    sPortPassState = flags == (kPortPassPreThinks | kPortPassThinks) ? 1 : 0;
+    PortLog::Write("port: the empty passes are %s (the player's PreThink read as its own: %d, its "
+                   "Think: %d)\n",
+                   sPortPassState != 0 ? "on" : "off", (flags & kPortPassPreThinks) != 0 ? 1 : 0,
+                   (flags & kPortPassThinks) != 0 ? 1 : 0);
+  }
+  return sPortPassState != 0;
+}
+
+// The flags of the object at slot `i` of the all list, read from it when the slot's entity is not
+// the one they were read from (both functions for an empty slot).
+static inline uchar PortPassFlagsAt(const CObjectList& list, int i) {
+  const CEntity* const ent = list.GetObjectByIndex(i);
+  if (sPortPassEntity[i] != ent || ent == nullptr) {
+    sPortPassEntity[i] = ent;
+    sPortPassFlags[i] = ent != nullptr ? PortPassFlagsOf(const_cast< CEntity& >(*ent))
+                                       : static_cast< uchar >(kPortPassPreThinks | kPortPassThinks);
+  }
+  return sPortPassFlags[i];
+}
+
+// An object added or removed at the slot: its flags are read again.
+static inline void PortPassForget(uint slot) {
+  if (slot < kMaxObjects) {
+    sPortPassEntity[slot] = nullptr;
+  }
+}
+#endif
+
 void CStateManager::AddObject(CEntity* obj) {
   if (!obj) {
     return;
@@ -925,6 +1008,9 @@ void CStateManager::AddObject(CEntity& obj) {
   for (; listIt != x808_objectLists.end(); ++listIt) {
     (*listIt)->AddObject(obj);
   }
+#ifdef PORT_EMPTY_PASSES
+  PortPassForget(obj.GetUniqueId().Value());
+#endif
 
   if (obj.x4_areaId == kInvalidAreaId && x84c_player != nullptr &&
       obj.GetUniqueId() != x84c_player->GetUniqueId()) {
@@ -1189,6 +1275,9 @@ void CStateManager::RemoveObject(TUniqueId id) {
   for (int i = 0; i < x808_objectLists.size(); ++i) {
     x808_objectLists[i]->RemoveObject(id);
   }
+#ifdef PORT_EMPTY_PASSES
+  PortPassForget(id.Value());
+#endif
 #ifdef TARGET_PC
   PortSaveState::NoteRemoved(*this, id.value);
 #endif
@@ -1494,6 +1583,15 @@ void CStateManager::PortTakeNearSetStats(uint& known, uint& changed, uint& react
   sPortNearSetChecked = sPortNearSetMismatched = 0;
 }
 
+void CStateManager::PortTakePassStats(uint& preThinkObjects, uint& preThinkSkipped, uint& thinkObjects,
+                                      uint& thinkSkipped) {
+  preThinkObjects = sPortPassStats[0];
+  preThinkSkipped = sPortPassStats[1];
+  thinkObjects = sPortPassStats[2];
+  thinkSkipped = sPortPassStats[3];
+  sPortPassStats[0] = sPortPassStats[1] = sPortPassStats[2] = sPortPassStats[3] = 0;
+}
+
 // 0.46.0 test 112: the pass from the kept near set. Its members are the near list's (no node's box
 // changed in the bounds' cells since it was built, the bounds are the same, no NaN in the lists), so
 // the pass would visit (set visits[actor]) when one of them is found by id, active, with touch
@@ -1785,7 +1883,20 @@ void CStateManager::Think(float dt) {
     }
   } else {
     CObjectList* const camList = x808_objectLists[kOL_GameCamera].get();
+#ifdef PORT_EMPTY_PASSES
+    const bool skipEmpty = PortPassesOn(*x84c_player);
+#endif
     for (int i = allList->GetFirstObjectIndex(); i != -1; i = allList->GetNextObjectIndex(i)) {
+#ifdef TARGET_PC
+      ++sPortPassStats[2];
+#endif
+#ifdef PORT_EMPTY_PASSES
+      // 0.46.0 test 115: an object whose class's Think is CEntity's (empty) is passed over.
+      if (skipEmpty && (PortPassFlagsAt(*allList, i) & kPortPassThinks) == 0) {
+        ++sPortPassStats[3];
+        continue;
+      }
+#endif
       CEntity* ent = (*allList)[i];
       if (ent != nullptr) {
         CPatterned* patterned = TCastToPtr< CPatterned >(ent);
@@ -1839,7 +1950,20 @@ void CStateManager::PreThinkObjects(float dt) {
     }
   } else {
     CObjectList* const camList = x808_objectLists[kOL_GameCamera].get();
+#ifdef PORT_EMPTY_PASSES
+    const bool skipEmpty = PortPassesOn(*x84c_player);
+#endif
     for (int i = allList->GetFirstObjectIndex(); i != -1; i = allList->GetNextObjectIndex(i)) {
+#ifdef TARGET_PC
+      ++sPortPassStats[0];
+#endif
+#ifdef PORT_EMPTY_PASSES
+      // 0.46.0 test 115: an object whose class's PreThink is CEntity's (empty) is passed over.
+      if (skipEmpty && (PortPassFlagsAt(*allList, i) & kPortPassPreThinks) == 0) {
+        ++sPortPassStats[1];
+        continue;
+      }
+#endif
       CEntity* ent = (*allList)[i];
       if (ent != nullptr && camList->GetObjectById(ent->GetUniqueId()) == nullptr) {
         PORT_THINK_SCOPE(*ent, kPreThink);

@@ -7308,3 +7308,41 @@ This test, all exact:
 What to look for in test 114:
 - Think CPlayer in the Processing Center, Lava Lake, the Frigate and the Ice Ruins against test 113.
 - The [rays] and [collision] self-checks at 0.
+
+## 0.46.0 test 115: the empty passes
+
+Test 114's zones, at 222 MHz, per frame: the pre-think pass (PreThinkObjects) took 2.9 to 5.8 ms
+in every room:
+
+| Room | The pre-think pass |
+|---|---|
+| Landing Site | 2.9 ms |
+| Phendrana Shorelines | 3.3 ms |
+| Main Plaza | 4.6 ms |
+| Ice Ruins West | 5.2 ms |
+| Phazon Processing Center | 5.4 ms |
+| Research Lab Hydra | 5.5 ms |
+| Lava Lake | 5.8 ms |
+
+- That is about 2 µs an object, for some 400 objects a tick in the heavy rooms.
+- Only a few classes do anything in it: the player, platforms, sounds, the enemies (CPatterned) and
+  the fire flea's death effect. Every other class's PreThink is CEntity's, which is empty.
+- The think pass (Think) likewise calls CEntity's empty Think for the classes without one: spider
+  ball waypoints, camera waypoints and hints, collision actors and others.
+
+This test, exact:
+- **Both passes pass over an object whose class's function is CEntity's,** before touching it.
+  - Which of the two functions an object's class has as its own is read once from its vtable. GCC's
+    bound member function extension gives the function a call would run, compared with CEntity's.
+  - The result is kept by the object's slot in the all list, with the entity it was read from.
+    Adding or removing an object there drops it.
+- **The other objects are called as before,** in the same order, after the same checks. A class
+  with an empty function of its own is still called.
+- **It is on only when the player's two functions read as its own.** The log says so once: "port:
+  the empty passes are on".
+- **A [passes] line:** per frame, the objects each pass went by and those it passed over.
+
+What to look for in test 115:
+- "SM: PreThinkObjects" and "SM: Think (all entities)" against test 114.
+- The FPS and a tick's ms in every room.
+- "port: the empty passes are on" in the log.
