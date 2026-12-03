@@ -590,13 +590,19 @@ public:
   // [passes] line), and those of them passed over as their class's function is CEntity's (empty).
   static void PortTakePassStats(uint& preThinkObjects, uint& preThinkSkipped, uint& thinkObjects,
                                 uint& thinkSkipped);
-  // 0.46.0 test 116: the sorted lists' passes since the last call (main.cpp's [sorted] line): the
-  // actors gone by, the marked ones updated, those still marked after; the self-check's actors and
-  // those of them that needed an update without a mark.
-  static void PortTakeSortedStats(uint& actors, uint& marked, uint& kept, uint& checked,
-                                  uint& unmarked);
+  // 0.46.0 test 116 (117: the boundless actors): the sorted lists' passes since the last call
+  // (main.cpp's [sorted] line), eight counts: the actors gone by, the marked ones, those still marked
+  // after; the self-check's actors and those of them that needed an update without a mark; the
+  // marked ones passed over as boundless; the self-check's boundless readings and those that did not
+  // hold.
+  static void PortTakeSortedStats(uint* stats);
+  // 0.46.0 test 117: the classes of the actors still marked after their update, counted one pass in
+  // 64, the most first ("" when none: main.cpp's [sorted classes] line).
+  static void PortTakeSortedClasses(char* out, uint size);
 
 private:
+  // 0.46.0 test 117: the sorted lists' self-check, one pass in 64 (CStateManager.cpp).
+  void PortCheckSortedMarks(const CObjectList& actorList, bool boundless);
   // 0.46.0 test 111: CrossTouchActors' shortcut for an inert actor's pass: 0 when the pass can only
   // set the actor's visit and a witness shows it would, else why not (1 a reactor, 2 the witness, 3
   // the bounds or lists).

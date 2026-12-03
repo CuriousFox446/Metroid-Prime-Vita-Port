@@ -1486,14 +1486,21 @@ int CMain::RsMain(int argc, const char* const* argv) {
                              thinkSkipped / frames);
             }
             {
-              // 0.46.0 test 116: the sorted lists' passes: the actors gone by, the marked ones
-              // updated and those still marked after, and the self-check (CStateManager::PortTakeSortedStats).
-              uint actors, marked, kept, checked, unmarked;
-              CStateManager::PortTakeSortedStats(actors, marked, kept, checked, unmarked);
-              PortLog::Write("[sorted] per frame: the sorted lists' passes went by %.1f actors and updated %.1f "
-                             "marked ones, %.1f still marked after (self-check: %u actors checked, %u needing an "
-                             "update without a mark)\n",
-                             actors / frames, marked / frames, kept / frames, checked, unmarked);
+              // 0.46.0 test 116 (117: the boundless actors): the sorted lists' passes: the actors gone
+              // by, the marked ones, those of them passed over as boundless, those still marked after,
+              // and the self-check (CStateManager::PortTakeSortedStats); then the classes still marked.
+              uint s[8];
+              CStateManager::PortTakeSortedStats(s);
+              PortLog::Write("[sorted] per frame: the sorted lists' passes went by %.1f actors and %.1f marked "
+                             "ones, passed over %.1f of those as boundless, %.1f still marked after (self-check: "
+                             "%u actors checked, %u needing an update without a mark; %u boundless readings "
+                             "checked, %u that did not hold)\n",
+                             s[0] / frames, s[1] / frames, s[5] / frames, s[2] / frames, s[3], s[4], s[6], s[7]);
+              char classes[320];
+              CStateManager::PortTakeSortedClasses(classes, sizeof(classes));
+              if (classes[0] != '\0') {
+                PortLog::Write("[sorted classes] still marked after their update, one pass in 64: %s\n", classes);
+              }
             }
             {
               // 0.46.0 test 103: the playing movies' frames shown and decoded, and what held them

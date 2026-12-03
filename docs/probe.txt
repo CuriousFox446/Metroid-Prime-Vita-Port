@@ -33,6 +33,10 @@ MP_FRAME_LIMIT=0
 MP_FRAME_LIMIT_30=0
 MP_FPS_CAP=0
 
+# The map as a new game shows it, whatever the Reveal map setting (0.46.0 test 117: tests 114 and 116
+# ran with it switched on, so their minimap and map screen drew every area). For this run only.
+reveal 0
+
 # The game's first room, until it plays.
 settle
 

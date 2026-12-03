@@ -939,6 +939,10 @@ typedef void (*PortPassFn)(CEntity*, float, CStateManager&);
 const CEntity* sPortPassEntity[kMaxObjects];
 uchar sPortPassFlags[kMaxObjects];
 int sPortPassState = -1; // -1 not checked yet, 0 off, 1 on
+// 0.46.0 test 117: the boundless readings (UpdateSortedLists), by slot, with the actor read from.
+const CActor* sPortBoundsActor[kMaxObjects];
+bool sPortBoundless[kMaxObjects];
+int sPortBoundlessState = -1; // -1 not checked yet, 0 off, 1 on
 } // namespace
 
 #pragma GCC diagnostic push
@@ -982,10 +986,12 @@ static inline uchar PortPassFlagsAt(const CObjectList& list, int i) {
   return sPortPassFlags[i];
 }
 
-// An object added or removed at the slot: its flags are read again.
+// An object added or removed at the slot: its flags (and its boundless reading, test 117) are read
+// again.
 static inline void PortPassForget(uint slot) {
   if (slot < kMaxObjects) {
     sPortPassEntity[slot] = nullptr;
+    sPortBoundsActor[slot] = nullptr;
   }
 }
 #endif
@@ -1078,43 +1084,177 @@ rstl::optional_object< CAABox > CStateManager::CalculateObjectBounds(const CActo
 // Exact: an unmarked actor's update would do nothing, and the marked ones are updated in the same
 // order. One pass in 64 first checks every actor in the list: one with both flags set and no mark
 // is a disagreement, logged once, and from then on every actor is gone through as before.
+//
+// 0.46.0 test 117: the boundless actors (the user: "The boundless actors"). Test 116's marked actors
+// were 97-98% actors still marked after their update: never put in the lists, as CalculateObjectBounds
+// gives them none (no touch bounds, not a physics actor), so the update clears nothing and the next
+// pass asks again, about 2 us each, 830 to 2050 a frame. An actor whose class keeps CActor's
+// GetTouchBounds (none, always; read from its vtable as test 115 reads PreThink) and is not a
+// CPhysicsActor can never have bounds, so outside the lists its update does nothing: the pass passes
+// over it and clears its mark (set again as before, the next pass passes over it again). Exact: the
+// update passed over would neither insert nor remove; one in the lists is updated as before (removed).
+// The reading is kept by the actor's slot with the actor it was read from, dropped when an object is
+// added or removed there (PortPassForget). On only when the player's GetTouchBounds reads as its own
+// (CPlayer has one). The self-check reads every boundless actor again and asks CalculateObjectBounds,
+// and an actor passed over needs no mark; a disagreement turns the marks off as before.
 static bool sPortSortedMarksOff = false;
 static uint sPortSortedPasses = 0;
-// actors gone by, marked ones updated, still marked after; self-check: actors, unmarked needing one
-static uint sPortSortedStats[5];
+// actors gone by, marked ones, still marked after; self-check: actors, unmarked needing one; marked
+// ones passed over as boundless; self-check: boundless readings, readings that did not hold
+static uint sPortSortedStats[8];
 
 static bool PortSortedMarked(int slot) {
   return (gPortSortedListMarks[slot >> 5] & (1u << (slot & 31))) != 0;
 }
 
-// The self-check: every actor in the list with both flags set is marked.
-static void PortCheckSortedMarks(const CObjectList& actorList) {
+static void PortSortedDisagree(const CActor& actor, const char* what) {
+  if (!sPortSortedMarksOff) {
+    sPortSortedMarksOff = true;
+    PortLog::Write("[sorted] the marks disagreed with actor %04X (%s): %s; every actor is gone through "
+                   "from now on\n",
+                   actor.GetUniqueId().value, typeid(actor).name(), what);
+  }
+}
+
+#ifdef PORT_EMPTY_PASSES
+typedef void (*PortBoundsFn)(const CActor*);
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wpmf-conversions"
+// The actor's class keeps CActor's GetTouchBounds: the function a call would run (its vtable's) is
+// CActor's, which gives none.
+static bool PortKeepsActorTouchBounds(const CActor& actor) {
+  CActor& a = const_cast< CActor& >(actor);
+  return (PortBoundsFn)(a.*(&CActor::GetTouchBounds)) == (PortBoundsFn)(&CActor::GetTouchBounds);
+}
+#pragma GCC diagnostic pop
+
+// No bounds, ever: CalculateObjectBounds' two sources, the touch bounds and a physics actor's box.
+static bool PortBoundlessOf(const CActor& actor) {
+  const CPhysicsActor* const physAct = TCastToConstPtr< CPhysicsActor >(actor);
+  return physAct == nullptr && PortKeepsActorTouchBounds(actor);
+}
+
+// On when the player's GetTouchBounds reads as its own; checked once, and logged.
+static bool PortBoundlessOn(const CActor& player) {
+  if (sPortBoundlessState < 0) {
+    const bool own = !PortKeepsActorTouchBounds(player);
+    sPortBoundlessState = own ? 1 : 0;
+    PortLog::Write("port: the boundless actors are %s (the player's GetTouchBounds read as its own: "
+                   "%d)\n",
+                   own ? "on" : "off", own ? 1 : 0);
+  }
+  return sPortBoundlessState != 0;
+}
+
+// The reading of the actor at `slot` of the actor list, read from it when the slot's actor is not the
+// one it was read from.
+static inline bool PortBoundlessAt(int slot, const CActor& actor) {
+  if (sPortBoundsActor[slot] != &actor) {
+    sPortBoundsActor[slot] = &actor;
+    sPortBoundless[slot] = PortBoundlessOf(actor);
+  }
+  return sPortBoundless[slot];
+}
+#endif
+
+// The classes still marked after their update (one pass in 64), by type_info name.
+namespace {
+struct PortSortedClass {
+  const char* name;
+  uint count;
+};
+PortSortedClass sPortSortedClasses[32];
+uint sPortSortedClassesOther = 0;
+} // namespace
+
+static void PortSortedClassAdd(const char* name) {
+  for (int k = 0; k < 32; ++k) {
+    if (sPortSortedClasses[k].name == name) {
+      ++sPortSortedClasses[k].count;
+      return;
+    }
+    if (sPortSortedClasses[k].name == nullptr) {
+      sPortSortedClasses[k].name = name;
+      sPortSortedClasses[k].count = 1;
+      return;
+    }
+  }
+  ++sPortSortedClassesOther;
+}
+
+void CStateManager::PortTakeSortedClasses(char* out, uint size) {
+  uint used = 0;
+  out[0] = '\0';
+  for (int n = 0; n < 8; ++n) {
+    int best = -1;
+    for (int k = 0; k < 32; ++k) {
+      if (sPortSortedClasses[k].name != nullptr && sPortSortedClasses[k].count != 0 &&
+          (best < 0 || sPortSortedClasses[k].count > sPortSortedClasses[best].count)) {
+        best = k;
+      }
+    }
+    if (best < 0) {
+      break;
+    }
+    const char* name = sPortSortedClasses[best].name;
+    while (*name >= '0' && *name <= '9') {
+      ++name; // the mangled name's length
+    }
+    if (used < size) {
+      const int wrote = snprintf(out + used, size - used, "%s%u %s", used != 0 ? ", " : "",
+                                 sPortSortedClasses[best].count, name);
+      used = wrote > 0 ? used + static_cast< uint >(wrote) : used;
+    }
+    sPortSortedClasses[best].count = 0;
+  }
+  if (sPortSortedClassesOther != 0 && used < size) {
+    snprintf(out + used, size - used, "%s%u of other classes", used != 0 ? ", " : "",
+             sPortSortedClassesOther);
+  }
+  for (int k = 0; k < 32; ++k) {
+    sPortSortedClasses[k].name = nullptr;
+    sPortSortedClasses[k].count = 0;
+  }
+  sPortSortedClassesOther = 0;
+}
+
+// The self-check: every actor in the list whose update would do something is marked (both flags
+// set, unless a boundless actor outside the lists), and each boundless reading holds (read again,
+// and CalculateObjectBounds gives none).
+void CStateManager::PortCheckSortedMarks(const CObjectList& actorList, bool boundless) {
+  (void)boundless;
   for (int i = actorList.GetFirstObjectIndex(); i != -1; i = actorList.GetNextObjectIndex(i)) {
     const CActor* const actor = static_cast< const CActor* >(actorList.GetObjectByIndex(i));
     if (actor == nullptr) {
       continue;
     }
     ++sPortSortedStats[3];
-    if (actor->GetUseInSortedLists() && actor->GetTransformDirty() && !PortSortedMarked(i)) {
-      ++sPortSortedStats[4];
-      if (!sPortSortedMarksOff) {
-        sPortSortedMarksOff = true;
-        PortLog::Write("[sorted] the marks disagreed with actor %04X (%s): it needed a sorted-lists "
-                       "update without a mark; every actor is gone through from now on\n",
-                       actor->GetUniqueId().value, typeid(*actor).name());
+    bool passedOver = false;
+#ifdef PORT_EMPTY_PASSES
+    if (boundless) {
+      const bool reading = PortBoundlessAt(i, *actor);
+      if (reading) {
+        ++sPortSortedStats[6];
       }
+      if (reading != PortBoundlessOf(*actor) || (reading && CalculateObjectBounds(*actor).valid())) {
+        ++sPortSortedStats[7];
+        PortSortedDisagree(*actor, "its boundless reading did not hold (read again, or its bounds)");
+      }
+      passedOver = reading && !x874_sortedListManager->ActorInLists(actor);
+    }
+#endif
+    if (actor->GetUseInSortedLists() && actor->GetTransformDirty() && !PortSortedMarked(i) &&
+        !passedOver) {
+      ++sPortSortedStats[4];
+      PortSortedDisagree(*actor, "it needed a sorted-lists update without a mark");
     }
   }
 }
 
-void CStateManager::PortTakeSortedStats(uint& actors, uint& marked, uint& kept, uint& checked,
-                                        uint& unmarked) {
-  actors = sPortSortedStats[0];
-  marked = sPortSortedStats[1];
-  kept = sPortSortedStats[2];
-  checked = sPortSortedStats[3];
-  unmarked = sPortSortedStats[4];
-  for (int i = 0; i < 5; ++i) {
+void CStateManager::PortTakeSortedStats(uint* stats) {
+  for (int i = 0; i < 8; ++i) {
+    stats[i] = sPortSortedStats[i];
     sPortSortedStats[i] = 0;
   }
 }
@@ -1127,8 +1267,15 @@ void CStateManager::UpdateSortedLists() {
 
   CObjectList* actorList = x808_objectLists[kOL_Actor].get();
 #ifdef TARGET_PC
+#ifdef PORT_EMPTY_PASSES
+  const bool boundless = x84c_player != nullptr && PortBoundlessOn(*x84c_player);
+#else
+  const bool boundless = false;
+#endif
+  bool census = false;
   if (!sPortSortedMarksOff && (++sPortSortedPasses & 63) == 0) {
-    PortCheckSortedMarks(*actorList);
+    PortCheckSortedMarks(*actorList, boundless);
+    census = true;
   }
   if (!sPortSortedMarksOff) {
     for (int i = actorList->GetFirstObjectIndex(); i != -1; i = actorList->GetNextObjectIndex(i)) {
@@ -1139,10 +1286,21 @@ void CStateManager::UpdateSortedLists() {
       ++sPortSortedStats[1];
       CActor* actor = static_cast< CActor* >((*actorList)[i]);
       if (actor != nullptr) {
+#ifdef PORT_EMPTY_PASSES
+        // 0.46.0 test 117: no bounds ever and not in the lists, its update would do nothing.
+        if (boundless && PortBoundlessAt(i, *actor) && !x874_sortedListManager->ActorInLists(actor)) {
+          ++sPortSortedStats[5];
+          gPortSortedListMarks[i >> 5] &= ~(1u << (i & 31));
+          continue;
+        }
+#endif
         UpdateActorInSortedLists(*actor);
       }
       if (PortSortedMarked(i)) {
         ++sPortSortedStats[2];
+        if (census && actor != nullptr) {
+          PortSortedClassAdd(typeid(*actor).name());
+        }
       }
     }
     return;

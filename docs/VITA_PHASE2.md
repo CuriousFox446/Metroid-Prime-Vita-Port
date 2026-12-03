@@ -7382,3 +7382,42 @@ What to look for in test 116:
 - "SM: UpdateSortedLists" and "SM: UpdateSortedLists (after the move)" against test 115.
 - The [sorted] self-check at 0, and no "disagreed" line.
 - The FPS and a tick's ms in every room.
+
+## 0.46.0 test 117: the boundless actors
+
+Test 116's probe (5fec0dd):
+- Exact: 301,516 actors were checked and none needed an update without a mark.
+- The sorted lists' two passes fell only a little, in ms a frame: Landing Site 1.51 → 1.16, Main
+  Plaza 2.48 → 2.05, Research Lab Hydra 2.53 → 2.14, Lava Lake 3.61 → 3.51, Phazon Processing
+  Center 3.22 → 3.16.
+- The passes now skipped 50-70% of the actors, but those visits were already cheap.
+- 97-98% of the marked actors were still marked after their update. These actors are never put in
+  the lists: CalculateObjectBounds gives them none (no touch bounds, not a physics actor), so the
+  update clears nothing and the next pass asks again. That is about 2 µs each, 830-2050 a frame.
+- Reveal map was switched on at the title (with Skippable cutscenes), as in test 114 and not in
+  tests 113 and 115. The minimap and the map screen then draw every area: 2,383 draws a frame on the
+  map screen vs 354, 12 FPS vs 55. Compare FPS only between runs with the same setting.
+
+This test, exact:
+- **Boundless actors are passed over.** An actor whose class keeps CActor's GetTouchBounds (none,
+  always) and isn't a CPhysicsActor can never have bounds.
+  - The class is read from the vtable, the way test 115 reads PreThink.
+  - Outside the lists, such an actor's update does nothing, so the pass passes over it and clears
+    its mark. One in the lists is updated as before.
+  - The reading is kept by the actor's slot with the actor it was read from, and dropped when an
+    object is added or removed there.
+  - It is on only when the player's GetTouchBounds reads as its own, logged once as "port: the
+    boundless actors are on".
+- **The self-check (one pass in 64)** reads every boundless actor again and asks
+  CalculateObjectBounds. An actor that is passed over needs no mark. A disagreement turns the marks
+  off, as before.
+- **The [sorted] line** adds the marked actors passed over as boundless and the self-check's readings.
+  A new **[sorted classes]** line names the classes still marked after their update.
+- **probe.txt** runs `reveal 0` before its route, for that run only, so every run measures the map
+  the same way.
+
+What to look for in test 117:
+- "port: the boundless actors are on", both of the [sorted] self-check's counts at 0, and no
+  "disagreed" line.
+- "SM: UpdateSortedLists" and "SM: UpdateSortedLists (after the move)" against test 116.
+- FPS against test 115 (both with Reveal map off), with ticks a second and a tick's ms.
