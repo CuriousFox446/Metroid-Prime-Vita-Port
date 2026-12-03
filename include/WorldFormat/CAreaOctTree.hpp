@@ -124,6 +124,10 @@ public:
     return b[0] > q.max[0] || b[3] < q.min[0] || b[1] > q.max[1] || b[4] < q.min[1] || b[2] > q.max[2] ||
            b[5] < q.min[2];
   }
+  // 0.46.0 test 114: the rays' leaf triangles (LineTest, LineTestEx): those tested, those skipped by
+  // their bounds (the ray's piece in the leaf missing them), and the probe's self-check of the skipped
+  // (one in 64 put to the ray's own test, which must miss it).
+  static void PortTakeRayStats(uint& tested, uint& skipped, uint& checked, uint& violated);
 #endif
   const CCollisionEdge& GetEdge(int idx) const { return x3c_edges[idx]; }
   uint GetVertMaterial(int idx) const { return x28_materials[x2c_vertMats[idx]]; }

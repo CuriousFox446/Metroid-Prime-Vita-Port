@@ -7272,3 +7272,39 @@ What to look for in test 113:
   cut.
 - SM: CrossTouchActors in the Shorelines and the Main Plaza back under test 111's, Hydra at test
   112's or under.
+
+## 0.46.0 test 114: the player's think cut
+
+Test 113's zones, at 222 MHz, per frame:
+
+| Room | The aim target's search | Its check | The phazon check (the room's part) |
+|---|---|---|---|
+| Phazon Processing Center | 3.2 ms | 2.1 ms (twice a tick) | 2.1 ms (1.8) |
+| Lava Lake | 4.0 ms | | |
+| Frigate Crash Site | 3.3 ms | 2.2 ms (some windows) | |
+| Ice Ruins West | 3.2 ms | | |
+| Research Lab Hydra | 2.3 ms | | |
+
+- **The search's cost is its lines of sight:** an occluder near list and the room's ray for each
+  target that could become the aim.
+- **The phazon check** (an area with phazon, no Phazon Suit) tests a 4.25-unit sphere against the
+  room every tick, building each nearby triangle before it looks at its material.
+
+This test, all exact:
+- **The phazon sphere check** (SphereCollisionCheckBoolean) skips a triangle whose bounds miss the
+  query's box and looks at the material before the triangle is built, as the cached checks have
+  since tests 98 and 99 (their [collision] self-check covers it).
+- **The room's rays** (CAreaOctTree's LineTest and LineTestEx leaves: every ray in the game) do the
+  same, with the ray's piece in the leaf as the box. It is grown by 2 cm and rounded outward: a
+  triangle hit in that piece holds the hit point, which the box holds.
+- **The aim's lines of sight** test the actors' shapes first and the room's ray only when none is
+  hit. RayWorldIntersection's result is valid when either is.
+- **The aim target's second check in a tick** is skipped when the first passed for the same target.
+  Nothing it reads changes between the two (the orbit's check there is const).
+- **A [rays] line:** the room's rays' triangles tested and skipped. On a probe run, one skipped
+  triangle in 64 is put to the ray's own test, which must miss it. The aim's lines of sight are
+  timed ("player aim: a line of sight's rays").
+
+What to look for in test 114:
+- Think CPlayer in the Processing Center, Lava Lake, the Frigate and the Ice Ruins against test 113.
+- The [rays] and [collision] self-checks at 0.

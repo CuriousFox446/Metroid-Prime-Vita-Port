@@ -6,6 +6,74 @@
 #include "math.h"
 #include "rstl/algorithm.hpp"
 
+#ifdef TARGET_PC
+#include "port_probe.h"
+
+// 0.46.0 test 114: the rays' leaf triangles (CAreaOctTree::PortTakeRayStats).
+static uint sPortRayTested = 0;
+static uint sPortRaySkipped = 0;
+static uint sPortRayChecks = 0;
+static uint sPortRayViolations = 0;
+static uint sPortRayTick = 0;
+
+void CAreaOctTree::PortTakeRayStats(uint& tested, uint& skipped, uint& checked, uint& violated) {
+  tested = sPortRayTested;
+  skipped = sPortRaySkipped;
+  checked = sPortRayChecks;
+  violated = sPortRayViolations;
+  sPortRayTested = sPortRaySkipped = sPortRayChecks = sPortRayViolations = 0;
+}
+
+// The ray's piece [lowT, highT] in a leaf as a box on the room's triangle grid (PortMakeTriQuery grows
+// it by 2 cm and rounds outward): a triangle the ray hits at t in that piece holds the hit point, which
+// the box holds too, so a triangle whose bounds miss the box is one the leaf's own test turns away.
+static void PortRayQuery(const CAreaOctTree& owner, const CLine& line, float lowT, float highT,
+                         CAreaOctTree::PortTriQuery& query) {
+  const CVector3f a = line.GetRefPoint() + lowT * line.GetNormal();
+  const CVector3f b = line.GetRefPoint() + highT * line.GetNormal();
+  const CAABox box(CVector3f(a.GetX() < b.GetX() ? a.GetX() : b.GetX(), a.GetY() < b.GetY() ? a.GetY() : b.GetY(),
+                             a.GetZ() < b.GetZ() ? a.GetZ() : b.GetZ()),
+                   CVector3f(a.GetX() < b.GetX() ? b.GetX() : a.GetX(), a.GetY() < b.GetY() ? b.GetY() : a.GetY(),
+                             a.GetZ() < b.GetZ() ? b.GetZ() : a.GetZ()));
+  owner.PortMakeTriQuery(box, query);
+}
+
+// A triangle skipped by its bounds, counted; on a probe run one in 64 is put to the leaf's own ray
+// test (both faces, t in [lowT, highT)), which must miss it.
+static void PortRaySkipped(const CAreaOctTree& owner, ushort tri, const CLine& line, float lowT,
+                           float highT) {
+  ++sPortRaySkipped;
+  if ((++sPortRayTick & 63) != 0 || !PortProbe::Active()) {
+    return;
+  }
+  ++sPortRayChecks;
+  const CCollisionSurface triangle = owner.GetMasterListTriangle(tri);
+  const CVector3f edge0 = triangle.GetVert(1) - triangle.GetVert(0);
+  const CVector3f edge1 = triangle.GetVert(2) - triangle.GetVert(0);
+  const CVector3f p = CVector3f::Cross(line.GetNormal(), edge1);
+  const float determinant = CVector3f::Dot(edge0, p);
+  if (CMath::AbsF(determinant) < FLT_EPSILON * 10.f) {
+    return;
+  }
+  const float invDet = 1.f / determinant;
+  const CVector3f relativeOrigin = line.GetRefPoint() - triangle.GetVert(0);
+  const float u = invDet * CVector3f::Dot(relativeOrigin, p);
+  if (u < 0.f || u > 1.f) {
+    return;
+  }
+  const CVector3f q = CVector3f::Cross(relativeOrigin, edge0);
+  const float t = invDet * CVector3f::Dot(q, edge1);
+  if (t >= highT || t < lowT) {
+    return;
+  }
+  const float v = invDet * CVector3f::Dot(q, line.GetNormal());
+  if (v < 0.f || u + v > 1.f) {
+    return;
+  }
+  ++sPortRayViolations;
+}
+#endif
+
 struct SSubdivision {
   int count;
   CVector3i axes;
@@ -117,8 +185,31 @@ bool CAreaOctTree::Node::LineTestInternal(const CLine& line, const CMaterialFilt
   if (GetTreeType() == kTT_Leaf) {
     TriListReference triangles = GetTriangleArray();
     const int count = triangles.GetSize();
+#ifdef TARGET_PC
+    // 0.46.0 test 114: a triangle whose bounds miss the ray's piece here skipped first (PortRayQuery),
+    // then the material, before the triangle is built and the hit's sums done.
+    const CAreaOctTree& owner = GetOwner();
+    const bool bounded = owner.PortHasTriangleBounds();
+    CAreaOctTree::PortTriQuery query;
+    if (bounded) {
+      PortRayQuery(owner, line, lowT, highT, query);
+    }
+#endif
     for (int i = 0; i < count; ++i) {
+#ifdef TARGET_PC
+      const ushort tri = triangles.GetAt(i);
+      if (bounded && owner.PortTriangleMissed(tri, query)) {
+        PortRaySkipped(owner, tri, line, lowT, highT);
+        continue;
+      }
+      ++sPortRayTested;
+      if (!filter.Passes(CMaterialList(owner.GetTriangleMaterial(tri)))) {
+        continue;
+      }
+      CCollisionSurface triangle = owner.GetMasterListTriangle(tri);
+#else
       CCollisionSurface triangle = GetOwner().GetMasterListTriangle(triangles.GetAt(i));
+#endif
       CVector3f edge0 = triangle.GetVert(1) - triangle.GetVert(0);
       CVector3f edge1 = triangle.GetVert(2) - triangle.GetVert(0);
       CVector3f p = CVector3f::Cross(line.GetNormal(), edge1);
@@ -258,8 +349,30 @@ void CAreaOctTree::Node::LineTestExInternal(const CLine& line, const CMaterialFi
     bool foundTriangle = false;
     SRayResult candidate;
     const int count = triangles.GetSize();
+#ifdef TARGET_PC
+    // 0.46.0 test 114: as LineTestInternal's leaves (a hit nearer than bestT is in [lowT, highT] too).
+    const CAreaOctTree& owner = GetOwner();
+    const bool bounded = owner.PortHasTriangleBounds();
+    CAreaOctTree::PortTriQuery query;
+    if (bounded) {
+      PortRayQuery(owner, line, lowT, highT, query);
+    }
+#endif
     for (int i = 0; i < count; ++i) {
+#ifdef TARGET_PC
+      const ushort tri = triangles.GetAt(i);
+      if (bounded && owner.PortTriangleMissed(tri, query)) {
+        PortRaySkipped(owner, tri, line, lowT, highT);
+        continue;
+      }
+      ++sPortRayTested;
+      if (!filter.Passes(CMaterialList(owner.GetTriangleMaterial(tri)))) {
+        continue;
+      }
+      CCollisionSurface triangle = owner.GetMasterListTriangle(tri);
+#else
       CCollisionSurface triangle = GetOwner().GetMasterListTriangle(triangles.GetAt(i));
+#endif
       CVector3f edge0 = triangle.GetVert(1) - triangle.GetVert(0);
       CVector3f edge1 = triangle.GetVert(2) - triangle.GetVert(0);
       CVector3f p = CVector3f::Cross(line.GetNormal(), edge1);

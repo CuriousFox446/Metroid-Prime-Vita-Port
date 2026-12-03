@@ -57,6 +57,22 @@ static const CMaterialFilter kOccluderFilter =
     CMaterialFilter::MakeIncludeExclude(kOccluderIncludeList, kOccluderExcludeList);
 static CAABox staticBox(CVector3f(0.f, 0.f, 0.f), CVector3f(1.f, 1.f, 1.f));
 
+#ifdef TARGET_PC
+// 0.46.0 test 114: RayWorldIntersection(...).IsValid() for an aim's line of sight, by the same two calls
+// in the other order: the actors' shapes (RayDynamicIntersection) first, the room's ray
+// (RayStaticIntersection) only when none is hit. RayWorldIntersection's result is valid when either
+// is, and both are queries, so the room's ray is not needed after an actor's hit.
+static bool PortSightBlocked(CStateManager& mgr, TUniqueId& idOut, const CVector3f& pos,
+                             const CVector3f& dir, float mag, const TEntityList& nearList) {
+  PORT_ZONE_TIMED("player aim: a line of sight's rays");
+  if (CGameCollision::RayDynamicIntersection(mgr, idOut, pos, dir, mag, kLineOfSightFilter, nearList)
+          .IsValid()) {
+    return true;
+  }
+  return CGameCollision::RayStaticIntersection(mgr, pos, dir, mag, kLineOfSightFilter).IsValid();
+}
+#endif
+
 static CAABox BuildNearListBox(bool cropBottom, const CTransform4f& xf, float x, float z, float y) {
   const CAABox bounds(-x, cropBottom ? 0.f : -y, -z, x, y, z);
   return bounds.GetTransformedAABox(xf);
@@ -1145,10 +1161,15 @@ TUniqueId CPlayer::CheckEnemiesAgainstOrbitZone(const rstl::reserved_vector< TUn
             TUniqueId intersectId = kInvalidUniqueId;
             mgr.BuildNearList(nearList, eyePosition, eyeToAim.Normalize(), distance,
                               kOccluderFilter, act);
+#ifdef TARGET_PC
+            if (!PortSightBlocked(mgr, intersectId, eyePosition, eyeToAim.Normalize(), distance,
+                                  nearList)) {
+#else
             const CRayCastResult result =
                 mgr.RayWorldIntersection(intersectId, eyePosition, eyeToAim.Normalize(), distance,
                                          kLineOfSightFilter, nearList);
             if (result.IsInvalid()) {
+#endif
               bestId = act->GetUniqueId();
               const float screenX = positionInBox.GetX() - boxLeft;
               const float screenY = positionInBox.GetY() - boxTop;
@@ -1169,10 +1190,15 @@ TUniqueId CPlayer::CheckEnemiesAgainstOrbitZone(const rstl::reserved_vector< TUn
               TUniqueId intersectId = kInvalidUniqueId;
               mgr.BuildNearList(nearList, eyePosition, eyeToAim.Normalize(), distance,
                                 kOccluderFilter, act);
+#ifdef TARGET_PC
+              if (!PortSightBlocked(mgr, intersectId, eyePosition, eyeToAim.Normalize(), distance,
+                                    nearList)) {
+#else
               const CRayCastResult result =
                   mgr.RayWorldIntersection(intersectId, eyePosition, eyeToAim.Normalize(), distance,
                                            kLineOfSightFilter, nearList);
               if (result.IsInvalid()) {
+#endif
                 bestId = act->GetUniqueId();
                 minScreenDistanceSq = screenDistanceSq;
                 minDistance = distance;
@@ -1293,9 +1319,14 @@ bool CPlayer::ValidateAimTargetId(const TUniqueId id, CStateManager& mgr) {
         TUniqueId intersectId = kInvalidUniqueId;
         mgr.BuildNearList(nearList, eyePosition, eyeToAim.Normalize(), distance, kOccluderFilter,
                           nullptr);
+#ifdef TARGET_PC
+        if (!PortSightBlocked(mgr, intersectId, eyePosition, eyeToAim.Normalize(), distance,
+                              nearList)) {
+#else
         const CRayCastResult result = mgr.RayWorldIntersection(
             intersectId, eyePosition, eyeToAim.Normalize(), distance, kLineOfSightFilter, nearList);
         if (result.IsInvalid()) {
+#endif
           x48c_aimTargetTimer = gpTweakPlayer->GetAimTargetTimer();
           return true;
         }
@@ -1320,9 +1351,18 @@ void CPlayer::UpdateAimTargetTimer(float dt) {
 }
 
 void CPlayer::UpdateAimTarget(CStateManager& mgr) {
+#ifdef TARGET_PC
+  // 0.46.0 test 114: the target as checked here, kept for the check below (needsReset).
+  const TUniqueId checkedId = GetAimTargetId();
+  const bool checked = ValidateAimTargetId(checkedId, mgr);
+  if (!checked) {
+    SetAimTargetId(kInvalidUniqueId);
+  }
+#else
   if (!ValidateAimTargetId(GetAimTargetId(), mgr)) {
     SetAimTargetId(kInvalidUniqueId);
   }
+#endif
   if (!GetCombatMode()) {
     SetAimTargetId(kInvalidUniqueId);
     x48c_aimTargetTimer = 0.f;
@@ -1361,7 +1401,16 @@ void CPlayer::UpdateAimTarget(CStateManager& mgr) {
   } else if (x304_orbitState == kOS_NoOrbit) {
     needsReset = true;
   }
+#ifdef TARGET_PC
+  // 0.46.0 test 114: the same target checked again would pass again when it passed above: nothing the
+  // check reads changed since (the orbit's check between is const, and a changed target is a
+  // different one), its line of sight is the same query, and its success left the timer as a second
+  // success would. In the Phazon Processing Center the second check was half of 2.1 ms a frame.
+  if (needsReset && !(checked && GetAimTargetId() == checkedId) &&
+      !ValidateAimTargetId(GetAimTargetId(), mgr)) {
+#else
   if (needsReset && !ValidateAimTargetId(GetAimTargetId(), mgr)) {
+#endif
     if (act && ValidateObjectForMode(GetAimTargetId(), mgr)) {
       SetAimTargetId(kInvalidUniqueId);
     } else {

@@ -86,6 +86,13 @@ private:
   const CAABox& x0_aabb;
   const CSphere& x4_sphere;
   const CMaterialFilter& x8_filter;
+#ifdef TARGET_PC
+  // 0.46.0 test 114: the query's box on the room's triangle grid (SphereCollisionCheckBoolean), for
+  // the tree it was made for.
+  const CAreaOctTree* xPortTree = nullptr;
+  CAreaOctTree::PortTriQuery xPortQuery;
+  bool xPortProbe = false;
+#endif
 };
 
 CHECK_SIZEOF(CBooleanSphereAreaCache, 0xc)

@@ -2,6 +2,7 @@
 #include "port_env.h"
 #include "MetroidPrime/CMain.hpp"
 #include "MetroidPrime/CStateManager.hpp"
+#include "WorldFormat/CAreaOctTree.hpp"
 #include "MetroidPrime/Player/CPlayer.hpp"
 
 // Port: Aurora owns the application/window/GPU loop; the game entry is renamed
@@ -1465,6 +1466,14 @@ int CMain::RsMain(int argc, const char* const* argv) {
                              "%.1f others\n",
                              seen / frames, passed / frames, met / frames, clipped / frames, skipped / frames,
                              checked, violated, meshes / frames, others / frames);
+            }
+            {
+              // 0.46.0 test 114: the rays' leaf triangles (CAreaOctTree::PortTakeRayStats).
+              uint tested, skipped, checked, violated;
+              CAreaOctTree::PortTakeRayStats(tested, skipped, checked, violated);
+              PortLog::Write("[rays] per frame: the room's rays tested %.1f triangles and skipped %.1f by their "
+                             "bounds (self-check: %u of those put to the ray's test, %u hit)\n",
+                             tested / frames, skipped / frames, checked, violated);
             }
             {
               // 0.46.0 test 103: the playing movies' frames shown and decoded, and what held them

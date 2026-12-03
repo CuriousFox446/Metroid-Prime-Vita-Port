@@ -683,12 +683,32 @@ bool CMetroidAreaCollider::SphereCollisionCheckBoolean_Internal(
           int size = list.GetSize();
           for (int j = 0; j < size; ++j) {
             ++gTrianglesProcessed;
+#ifdef TARGET_PC
+            // 0.46.0 test 114: as the cached checks since tests 98 and 99 (the player's phazon check
+            // in the Phazon Processing Center, 1.8 ms a frame at 222 MHz in test 113): a triangle
+            // whose bounds miss the query's box skipped first, then the material, before the
+            // triangle is built.
+            const ushort triIdx = list.GetAt(j);
+            if (cache.xPortTree == &owner && owner.PortTriangleMissed(triIdx, cache.xPortQuery)) {
+              PortSkipped(cache.xPortProbe, owner, triIdx, CVector3f::Zero(), CVector3f::Zero(),
+                          &cache.x4_sphere);
+              continue;
+            }
+            if (!cache.x8_filter.Passes(CMaterialList(owner.GetTriangleMaterial(triIdx)))) {
+              continue;
+            }
+            const CCollisionSurface surf = owner.GetMasterListTriangle(triIdx);
+            if (CollisionUtil::TriSphereOverlap(cache.x4_sphere, surf.GetVert(0), surf.GetVert(1),
+                                                surf.GetVert(2)) == true)
+              return true;
+#else
             const CCollisionSurface& surf = owner.GetMasterListTriangle(list.GetAt(j));
             if (cache.x8_filter.Passes(CMaterialList(surf.GetSurfaceFlags()))) {
               if (CollisionUtil::TriSphereOverlap(cache.x4_sphere, surf.GetVert(0), surf.GetVert(1),
                                                   surf.GetVert(2)) == true)
                 return true;
             }
+#endif
           }
         } else {
           if (SphereCollisionCheckBoolean_Internal(ch, cache) == true)
@@ -759,6 +779,13 @@ bool CMetroidAreaCollider::SphereCollisionCheckBoolean(const CAreaOctTree& octTr
                                                        const CAABox& aabb, const CSphere& sphere,
                                                        const CMaterialFilter& filter) {
   CBooleanSphereAreaCache cache(aabb, sphere, filter);
+#ifdef TARGET_PC
+  if (octTree.PortHasTriangleBounds()) {
+    octTree.PortMakeTriQuery(aabb, cache.xPortQuery);
+    cache.xPortTree = &octTree;
+    cache.xPortProbe = PortProbe::Active();
+  }
+#endif
   CAreaOctTree::Node node(octTree.GetTreeMemory(), octTree.GetBoundingBox(), octTree,
                           octTree.GetTreeType());
   return SphereCollisionCheckBoolean_Internal(node, cache);
