@@ -35,6 +35,19 @@ class CScriptWater;
 class CWeaponMode;
 class CInt32POINode;
 
+#ifdef TARGET_PC
+// 0.46.0 test 116: the actors whose sorted-lists update (CStateManager::UpdateActorInSortedLists)
+// may do something, both of the flags it reads set (xe5_27_useInSortedLists and
+// xe4_27_notInSortedLists), by slot (TUniqueId::Value). A mark is set wherever either flag is set
+// (CActor's constructor, SetTransformDirty, SetUseInSortedLists, a save state's fields) and cleared
+// only where an update leaves the slot's actor without both.
+extern uint gPortSortedListMarks[kMaxObjects / 32];
+inline void PortMarkSortedLists(const TUniqueId uid) {
+  const uint slot = uid.Value();
+  gPortSortedListMarks[slot >> 5] |= 1u << (slot & 31);
+}
+#endif
+
 class CActor : public CEntity {
   friend struct PortEntitySchema; // save-state field schema (platform/include/port_entity_schema.h)
 public:
@@ -208,7 +221,17 @@ public:
   bool GetDoTargetDistanceTest() const { return xe7_30_doTargetDistanceTest; }
   bool GetTargetable() const { return xe7_31_targetable; }
 
+#ifdef TARGET_PC
+  // 0.46.0 test 116: set, the actor is marked for the sorted lists' pass (PortMarkSortedLists).
+  void SetTransformDirty(bool b) {
+    xe4_27_notInSortedLists = b;
+    if (b) {
+      PortMarkSortedLists(GetUniqueId());
+    }
+  }
+#else
   void SetTransformDirty(bool b) { xe4_27_notInSortedLists = b; }
+#endif
   void SetTransformDirtySpare(bool b) { xe4_28_transformDirty = b; }
   void SetPreRenderHasMoved(bool b) { xe4_29_actorLightsDirty = b; }
   void SetWorldLightingDirty(bool b) { xe7_28_worldLightingDirty = b; }

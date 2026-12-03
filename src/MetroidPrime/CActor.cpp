@@ -116,6 +116,10 @@ CActor::CActor(const TUniqueId uid, const bool active, const rstl::string& name,
 , xPortTouchReacts(0)
 #endif
 {
+#ifdef TARGET_PC
+  // 0.46.0 test 116: both of the sorted lists' flags start set (xe4_27, xe5_27).
+  PortMarkSortedLists(uid);
+#endif
   if (!x64_modelData.null()) {
     if (params.GetXRay().first != 0) {
       x64_modelData->SetXRayModel(params.GetXRay());
@@ -632,7 +636,19 @@ void CActor::Touch(CActor&, CStateManager&) {}
 
 bool CActor::GetUseInSortedLists() const { return xe5_27_useInSortedLists; }
 
+#ifdef TARGET_PC
+uint gPortSortedListMarks[kMaxObjects / 32];
+
+// 0.46.0 test 116: set, the actor is marked for the sorted lists' pass (PortMarkSortedLists).
+void CActor::SetUseInSortedLists(bool use) {
+  xe5_27_useInSortedLists = use;
+  if (use) {
+    PortMarkSortedLists(GetUniqueId());
+  }
+}
+#else
 void CActor::SetUseInSortedLists(bool use) { xe5_27_useInSortedLists = use; }
+#endif
 
 bool CActor::GetCallTouch() const { return xe5_28_callTouch; }
 

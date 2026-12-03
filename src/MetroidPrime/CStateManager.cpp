@@ -1063,12 +1063,91 @@ rstl::optional_object< CAABox > CStateManager::CalculateObjectBounds(const CActo
   return rstl::optional_object_null();
 }
 
+#ifdef TARGET_PC
+// 0.46.0 test 116: the sorted lists (the user: "The sorted lists").
+//
+// UpdateSortedLists runs twice a tick (before and after the moves) and went to every actor, about
+// 400 in the heavy rooms, for 1.5 to 3.6 ms a frame at 222 MHz in test 115, though an actor's update
+// does nothing unless both of the flags it reads are set (xe5_27_useInSortedLists and
+// xe4_27_notInSortedLists): most actors don't move. Now it goes only to the marked actors
+// (gPortSortedListMarks), still in the list's order. A mark is set wherever either flag is set: the
+// constructor, SetTransformDirty, SetUseInSortedLists, and a save state's fields (GetField); nothing
+// else writes them. It is cleared only by an update that leaves the slot's actor without both
+// (UpdateActorInSortedLists, for the actor the list holds at that slot).
+//
+// Exact: an unmarked actor's update would do nothing, and the marked ones are updated in the same
+// order. One pass in 64 first checks every actor in the list: one with both flags set and no mark
+// is a disagreement, logged once, and from then on every actor is gone through as before.
+static bool sPortSortedMarksOff = false;
+static uint sPortSortedPasses = 0;
+// actors gone by, marked ones updated, still marked after; self-check: actors, unmarked needing one
+static uint sPortSortedStats[5];
+
+static bool PortSortedMarked(int slot) {
+  return (gPortSortedListMarks[slot >> 5] & (1u << (slot & 31))) != 0;
+}
+
+// The self-check: every actor in the list with both flags set is marked.
+static void PortCheckSortedMarks(const CObjectList& actorList) {
+  for (int i = actorList.GetFirstObjectIndex(); i != -1; i = actorList.GetNextObjectIndex(i)) {
+    const CActor* const actor = static_cast< const CActor* >(actorList.GetObjectByIndex(i));
+    if (actor == nullptr) {
+      continue;
+    }
+    ++sPortSortedStats[3];
+    if (actor->GetUseInSortedLists() && actor->GetTransformDirty() && !PortSortedMarked(i)) {
+      ++sPortSortedStats[4];
+      if (!sPortSortedMarksOff) {
+        sPortSortedMarksOff = true;
+        PortLog::Write("[sorted] the marks disagreed with actor %04X (%s): it needed a sorted-lists "
+                       "update without a mark; every actor is gone through from now on\n",
+                       actor->GetUniqueId().value, typeid(*actor).name());
+      }
+    }
+  }
+}
+
+void CStateManager::PortTakeSortedStats(uint& actors, uint& marked, uint& kept, uint& checked,
+                                        uint& unmarked) {
+  actors = sPortSortedStats[0];
+  marked = sPortSortedStats[1];
+  kept = sPortSortedStats[2];
+  checked = sPortSortedStats[3];
+  unmarked = sPortSortedStats[4];
+  for (int i = 0; i < 5; ++i) {
+    sPortSortedStats[i] = 0;
+  }
+}
+#endif
+
 void CStateManager::UpdateSortedLists() {
   if (x850_world.get() == nullptr) {
     return;
   }
 
   CObjectList* actorList = x808_objectLists[kOL_Actor].get();
+#ifdef TARGET_PC
+  if (!sPortSortedMarksOff && (++sPortSortedPasses & 63) == 0) {
+    PortCheckSortedMarks(*actorList);
+  }
+  if (!sPortSortedMarksOff) {
+    for (int i = actorList->GetFirstObjectIndex(); i != -1; i = actorList->GetNextObjectIndex(i)) {
+      ++sPortSortedStats[0];
+      if (!PortSortedMarked(i)) {
+        continue;
+      }
+      ++sPortSortedStats[1];
+      CActor* actor = static_cast< CActor* >((*actorList)[i]);
+      if (actor != nullptr) {
+        UpdateActorInSortedLists(*actor);
+      }
+      if (PortSortedMarked(i)) {
+        ++sPortSortedStats[2];
+      }
+    }
+    return;
+  }
+#endif
   for (int i = actorList->GetFirstObjectIndex(); i != -1; i = actorList->GetNextObjectIndex(i)) {
     CActor* actor = static_cast< CActor* >((*actorList)[i]);
     if (actor != nullptr) {
@@ -1095,6 +1174,15 @@ void CStateManager::UpdateActorInSortedLists(CActor& actor) {
       }
     }
   }
+#ifdef TARGET_PC
+  // 0.46.0 test 116: left without both flags, the actor the list holds at its slot loses its mark.
+  if (!(actor.GetUseInSortedLists() && actor.GetTransformDirty())) {
+    const uint slot = actor.GetUniqueId().Value();
+    if (x808_objectLists[kOL_Actor]->GetObjectByIndex(slot) == &actor) {
+      gPortSortedListMarks[slot >> 5] &= ~(1u << (slot & 31));
+    }
+  }
+#endif
 }
 
 void CStateManager::BuildNearList(TEntityList& nearList, const CAABox& aabb,

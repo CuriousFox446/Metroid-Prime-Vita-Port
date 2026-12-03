@@ -7346,3 +7346,39 @@ What to look for in test 115:
 - "SM: PreThinkObjects" and "SM: Think (all entities)" against test 114.
 - The FPS and a tick's ms in every room.
 - "port: the empty passes are on" in the log.
+
+## 0.46.0 test 116: the sorted lists
+
+Test 115's zones, at 222 MHz, per frame: the sorted lists' two passes (UpdateSortedLists, before
+and after the moves each tick) took 1.5 to 3.6 ms in every room:
+
+| Room | The two passes |
+|---|---|
+| Landing Site | 1.5 ms |
+| Phendrana Shorelines | 1.6 ms |
+| Frigate Crash Site | 1.9 ms |
+| Ice Ruins West | 2.4 ms |
+| Main Plaza, Research Lab Hydra, Main Quarry | 2.5 ms |
+| Phazon Processing Center | 3.2 ms |
+| Lava Lake | 3.6 ms |
+
+- Each pass went to every actor, about 400 in the heavy rooms.
+- An actor's update does nothing unless both of the flags it reads are set: that it is kept in the
+  sorted lists (xe5_27) and that it moved since its last update (xe4_27). Most actors don't move.
+
+This test, exact:
+- **The passes go only to marked actors,** still in the list's order.
+  - A mark is set wherever either flag is set: the actor's constructor, SetTransformDirty,
+    SetUseInSortedLists, and a save state's fields. Nothing else writes them.
+  - A mark is cleared only by an update that leaves the actor without both flags, and only for the
+    actor the list holds at that slot.
+- **A self-check every 64th pass** first goes through every actor. One with both flags set and no
+  mark is a disagreement: it is logged once ("[sorted] the marks disagreed ..."), and from then on
+  every actor is gone through, as before.
+- **A [sorted] line:** per frame, the actors the passes went by, the marked ones updated, those still
+  marked after, and the self-check's counts.
+
+What to look for in test 116:
+- "SM: UpdateSortedLists" and "SM: UpdateSortedLists (after the move)" against test 115.
+- The [sorted] self-check at 0, and no "disagreed" line.
+- The FPS and a tick's ms in every room.

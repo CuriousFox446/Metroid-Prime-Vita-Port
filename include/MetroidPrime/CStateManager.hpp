@@ -590,6 +590,11 @@ public:
   // [passes] line), and those of them passed over as their class's function is CEntity's (empty).
   static void PortTakePassStats(uint& preThinkObjects, uint& preThinkSkipped, uint& thinkObjects,
                                 uint& thinkSkipped);
+  // 0.46.0 test 116: the sorted lists' passes since the last call (main.cpp's [sorted] line): the
+  // actors gone by, the marked ones updated, those still marked after; the self-check's actors and
+  // those of them that needed an update without a mark.
+  static void PortTakeSortedStats(uint& actors, uint& marked, uint& kept, uint& checked,
+                                  uint& unmarked);
 
 private:
   // 0.46.0 test 111: CrossTouchActors' shortcut for an inert actor's pass: 0 when the pass can only

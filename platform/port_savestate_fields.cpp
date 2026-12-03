@@ -733,6 +733,9 @@ void SkipField(const PortSchemaField& f, BlockReader& r) {
 // still true is a field skipped or unchanged.
 // Only a field of the given pass is set (FieldPass); the rest are read past.
 bool GetField(CStateManager& mgr, CEntity& ent, const PortSchemaField& f, BlockReader& r, int pass) {
+  // 0.46.0 test 116: a field set here may be one of the sorted lists' flags (CActor's xe4_27 and
+  // xe5_27, written as they are): the object is marked for the sorted lists' next pass.
+  PortMarkSortedLists(ent.GetUniqueId());
   if (FieldPass(f.kind) != pass) {
     SkipField(f, r);
     return false;

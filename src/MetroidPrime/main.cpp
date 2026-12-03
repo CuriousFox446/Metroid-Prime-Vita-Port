@@ -1486,6 +1486,16 @@ int CMain::RsMain(int argc, const char* const* argv) {
                              thinkSkipped / frames);
             }
             {
+              // 0.46.0 test 116: the sorted lists' passes: the actors gone by, the marked ones
+              // updated and those still marked after, and the self-check (CStateManager::PortTakeSortedStats).
+              uint actors, marked, kept, checked, unmarked;
+              CStateManager::PortTakeSortedStats(actors, marked, kept, checked, unmarked);
+              PortLog::Write("[sorted] per frame: the sorted lists' passes went by %.1f actors and updated %.1f "
+                             "marked ones, %.1f still marked after (self-check: %u actors checked, %u needing an "
+                             "update without a mark)\n",
+                             actors / frames, marked / frames, kept / frames, checked, unmarked);
+            }
+            {
               // 0.46.0 test 103: the playing movies' frames shown and decoded, and what held them
               // back (a frame due before its decode was done, a decode slot free before the frame's
               // read was done, every slot taken with the read done), and the reads' time.
