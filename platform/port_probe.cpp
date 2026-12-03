@@ -6,7 +6,9 @@
 //   # a comment                    (a line whose first non-blank character is #)
 //   MP_NAME=value                  an environment variable for this run (MP_ and AURORA_ names only),
 //                                  set before anything reads it: so the settings' MP_ overrides
-//                                  (MP_GODMODE, MP_FPS_CAP...), and MP_PROBE_CONTINUE=<slot>
+//                                  (MP_GODMODE, MP_FPS_CAP...), and MP_PROBE_CONTINUE=<slot>,
+//                                  MP_PROBE_WORLD=<MLVL>,<MREA> and MP_PROBE_REVEAL=<0|1> (Reveal map
+//                                  held off or on for the whole run; without it, left as it is)
 //   [at <n> | after <n>] <step>    a step of the route, run in file order: `at` once the main loop has
 //                                  run n ticks since the game began playing (60 a second, through the
 //                                  map screen and loads too), `after` n ticks after the step before it
@@ -203,7 +205,11 @@ unsigned sPlayingStreak = 0;
 uint64_t sLastUpdates = 0;
 uint64_t sLastUpdateNs = 0; // when the update count last moved
 bool sNudged = false;
-// 0.46.0 test 118: the times Reveal map was found on and switched off (Frame).
+// 0.46.0 test 119: Reveal map as MP_PROBE_REVEAL holds it for the run (Frame): -1 (no setting)
+// leaves it as it is, 0 holds it off, 1 on; whether the first look was logged, and the times it was
+// found otherwise and switched back.
+int sRevealHold = -1;
+bool sRevealNoted = false;
 unsigned sRevealSwitches = 0;
 // Where the game is (the last update's).
 uint32_t sWorld = 0;
@@ -573,6 +579,12 @@ void Load(const std::string& userDir) {
       } else {
         say("MP_PROBE_WORLD wants <MLVL>,<MREA> in hex; left out");
       }
+    } else if (s.name == "MP_PROBE_REVEAL") {
+      // 0.46.0 test 119: 1 holds Reveal map on for the whole run, 0 off (Frame).
+      if (s.value == "0" || s.value == "1")
+        sRevealHold = s.value == "1" ? 1 : 0;
+      else
+        say("MP_PROBE_REVEAL wants 0 or 1; left out");
     }
   }
 }
@@ -619,14 +631,33 @@ void Frame(const FrameTimes& times) {
       Log(line);
   }
   sTicks += times.ticks;
-  // 0.46.0 test 118: Reveal map held off for the whole run (test 117's came back on in its fifth
-  // section with nothing in the route to do it, and its map drew every area from there on):
-  // switched off whenever it is found on, logged the first 8 times.
-  if (PortDebug::RevealMap()) {
-    PortDebug::SetRevealMap(false);
-    if (++sRevealSwitches <= 8)
-      Log(Fmt("tick %llu: Reveal map was on; switched off for the run (%u)",
-              static_cast< unsigned long long >(sTicks - sStartTick), sRevealSwitches));
+  // 0.46.0 test 119: Reveal map held as MP_PROBE_REVEAL says for the whole run. docs/probe.txt holds
+  // it on, so the map screen and the minimap draw every area as a well-explored game's do; off, the
+  // run's new game's map holds only the rooms it warped to and costs less than a player's (test 118
+  // held it off, wrongly). Switched back whenever it is found otherwise; the first look and the first
+  // 8 switches logged. Original Experience keeps Reveal map off whatever its setting, so with that on
+  // it isn't held on (logged once). Without the setting the run leaves it as it is.
+  if (sRevealHold >= 0) {
+    const bool want = sRevealHold != 0;
+    const unsigned long long tick = static_cast< unsigned long long >(sTicks - sStartTick);
+    if (want && PortDebug::OriginalExperience()) {
+      if (!sRevealNoted) {
+        sRevealNoted = true;
+        Log(Fmt("tick %llu: Original Experience is on, which keeps Reveal map off; not held on", tick));
+      }
+    } else {
+      const bool was = PortDebug::RevealMap();
+      if (was != want)
+        PortDebug::SetRevealMap(want);
+      if (!sRevealNoted) {
+        sRevealNoted = true;
+        Log(Fmt("tick %llu: Reveal map held %s for the run (MP_PROBE_REVEAL); it was %s", tick,
+                want ? "on" : "off", was ? "on" : "off"));
+      } else if (was != want && ++sRevealSwitches <= 8) {
+        Log(Fmt("tick %llu: Reveal map was %s; switched %s for the run (%u)", tick, was ? "on" : "off",
+                want ? "on" : "off", sRevealSwitches));
+      }
+    }
   }
   // A frame that ran ticks the game didn't update in (a load, a pause, the menus) breaks the streak.
   if (times.ticks > sUpdatesThisFrame)

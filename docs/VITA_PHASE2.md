@@ -7457,3 +7457,23 @@ This test, exact:
   the target itself blocked.
 - **The probe holds Reveal map off** for the whole run. It switches it back off whenever it finds
   it on and logs "Reveal map was on; switched off for the run".
+
+## 0.46.0 test 119: Reveal map on for the probe
+
+Test 118 (4912084) was never run. Its probe held Reveal map off for the whole run, as test 117's
+`reveal 0` had switched it off before its route. That was wrong: with Reveal map off, the map screen
+of the probe's new game shows only the rooms the run warped to, so it costs less than a player's map
+and doesn't show how the map screen runs. Tests 114 and 116 ran with it on, and in test 117 it came
+back on in the fifth section.
+
+This test is test 118 with that undone:
+- **The probe holds Reveal map on** for the whole run when probe.txt says `MP_PROBE_REVEAL=1` (`0`
+  holds it off; without the line the run leaves the setting as it is). The log notes the first look
+  ("Reveal map held on for the run (MP_PROBE_REVEAL); it was on"). Whenever the probe finds it
+  otherwise it switches it back, logging the first 8 times. Original Experience keeps Reveal map off
+  whatever its setting, so with that on the probe doesn't hold it (logged once).
+- **docs/probe.txt** sets `MP_PROBE_REVEAL=1` in place of `reveal 0`.
+- **Everything else is test 118's:** the orbit search placing each near actor once and its
+  self-checks, the aim and locator-pose zones, and the [lockon] line.
+- **Comparing:** this log compares with test 117's from its sixth section on, where Reveal map was
+  back on, and with test 116's before that.

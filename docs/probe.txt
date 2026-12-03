@@ -33,9 +33,11 @@ MP_FRAME_LIMIT=0
 MP_FRAME_LIMIT_30=0
 MP_FPS_CAP=0
 
-# The map as a new game shows it, whatever the Reveal map setting (0.46.0 test 117: tests 114 and 116
-# ran with it switched on, so their minimap and map screen drew every area). For this run only.
-reveal 0
+# Reveal map held on for the whole run, so the map screen and the minimap draw every area, as a
+# well-explored game's do (0.46.0 test 119; a new game's map holds only the rooms the run warps to and
+# costs less than a player's: tests 117 and 118 switched it off, wrongly). For this run only: 0 holds it
+# off, and without the line the run leaves your own setting as it is.
+MP_PROBE_REVEAL=1
 
 # The game's first room, until it plays.
 settle
