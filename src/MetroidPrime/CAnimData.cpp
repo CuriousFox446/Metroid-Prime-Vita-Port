@@ -897,6 +897,9 @@ CTransform4f CAnimData::GetLocatorTransform(CSegId seg, const CCharAnimTime* tim
 
   if (seg.val() != 0xFF) {
     if (time != nullptr || !x220_31_poseCached) {
+      // 0.46.0 test 118: what a locator's first ask after the animation moved costs (the whole
+      // skeleton's pose).
+      PORT_ZONE_TIMED("animation: a locator's pose (RecalcPoseBuilder)");
       CAnimData* self = const_cast< CAnimData* >(this);
       self->RecalcPoseBuilder(time);
       self->x220_31_poseCached = !time;

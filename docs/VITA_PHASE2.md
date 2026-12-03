@@ -7421,3 +7421,39 @@ What to look for in test 117:
   "disagreed" line.
 - "SM: UpdateSortedLists" and "SM: UpdateSortedLists (after the move)" against test 116.
 - FPS against test 115 (both with Reveal map off), with ticks a second and a tick's ms.
+
+## 0.46.0 test 118: the lock-on
+
+Test 117's probe (dc09fd6):
+- Exact: 299,545 actors and 130,787 boundless readings were checked, with no disagreement.
+- The sorted lists' two passes, ms a frame (test 115 → 117): Landing Site 1.51 → 0.75, Main
+  Plaza 2.48 → 1.01, Lava Lake 3.61 → 1.99, Research Lab Hydra 2.53 → 1.27, Phazon Processing
+  Center 3.22 → 1.97. Ticks were 0.1-0.6 ms shorter.
+- FPS against test 116 (both with Reveal map on): Lava Lake 9.5 → 9.8, Ice Ruins West 11.6 →
+  12.5, Shorelines 13.1 → 13.6, Monitor Station 12.6 → 13.2, Hydra 11.8 → 12.2.
+- Reveal map came back on in the fifth section, with nothing in the route to switch it on.
+- The lock-on is now the bigger cost. The orbit search (lock-on targets) and the aim target took,
+  in ms a frame: Lava Lake 5.1 + 4.1, Phazon Processing Center 2.5 + 4.1, Ice Ruins West 2.9 +
+  2.8, Frigate Crash Site 1.3 + 4.1.
+
+This test, exact:
+- **The orbit search places each near actor once.** Its three passes (nearby, on-screen,
+  off-screen) each checked every near actor and worked out its orbit position twice, once for the
+  check and once for its own use. That is six positions an actor a tick, and an enemy's position is
+  a string lookup and a walk up its locator's bones. Nothing changes between the passes, so each
+  actor is now checked and placed once, in the same order, and put on the lists the passes put it
+  on.
+- **The best target takes those positions.** Without a lock, FindBestOrbitableObject runs right
+  after the search on its on-screen list and takes the positions just worked out. Locked on,
+  ValidateCurrentOrbitTargetId takes its check's position in the two places that asked again.
+- **Self-checks.** Every 32nd search, the three passes run again after it, their lists are the
+  ones kept, and the search's lists are compared with them. Every 32nd position taken is worked out
+  again and compared. A disagreement is logged once ("[lockon] the orbit search's positions ...
+  disagreed"), and everything runs as before from then on.
+- **Measured for the next round.** New zones time the aim search's near box, each candidate's aim
+  position, its lines of sight's near lists, the aim check's, and a locator's pose
+  (RecalcPoseBuilder: the whole skeleton, on the first ask after the animation moved). A [lockon]
+  line counts the searches, candidates and lines of sight, and the aim check's lines of sight that
+  the target itself blocked.
+- **The probe holds Reveal map off** for the whole run. It switches it back off whenever it finds
+  it on and logs "Reveal map was on; switched off for the run".

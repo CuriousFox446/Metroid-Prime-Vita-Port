@@ -29,6 +29,7 @@
 #include "port_probe.h"
 
 #include "port_console.h"
+#include "port_debug.h"
 #include "port_log.h"
 #include "port_profile.h"
 
@@ -202,6 +203,8 @@ unsigned sPlayingStreak = 0;
 uint64_t sLastUpdates = 0;
 uint64_t sLastUpdateNs = 0; // when the update count last moved
 bool sNudged = false;
+// 0.46.0 test 118: the times Reveal map was found on and switched off (Frame).
+unsigned sRevealSwitches = 0;
 // Where the game is (the last update's).
 uint32_t sWorld = 0;
 int sArea = -1;
@@ -616,6 +619,15 @@ void Frame(const FrameTimes& times) {
       Log(line);
   }
   sTicks += times.ticks;
+  // 0.46.0 test 118: Reveal map held off for the whole run (test 117's came back on in its fifth
+  // section with nothing in the route to do it, and its map drew every area from there on):
+  // switched off whenever it is found on, logged the first 8 times.
+  if (PortDebug::RevealMap()) {
+    PortDebug::SetRevealMap(false);
+    if (++sRevealSwitches <= 8)
+      Log(Fmt("tick %llu: Reveal map was on; switched off for the run (%u)",
+              static_cast< unsigned long long >(sTicks - sStartTick), sRevealSwitches));
+  }
   // A frame that ran ticks the game didn't update in (a load, a pause, the menus) breaks the streak.
   if (times.ticks > sUpdatesThisFrame)
     sPlayingStreak = 0;

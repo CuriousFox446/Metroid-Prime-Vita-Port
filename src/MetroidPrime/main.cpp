@@ -1503,6 +1503,24 @@ int CMain::RsMain(int argc, const char* const* argv) {
               }
             }
             {
+              // 0.46.0 test 118: the lock-on (CPlayer::PortTakeLockOnStats): the orbit search's near
+              // actors, those passing its check (each checked and placed once; the three passes did
+              // both three times), the orbit positions taken instead of asked for again, and the
+              // self-check's counts; the aim search's candidates, those for the mode, those in the zone
+              // within reach, its lines of sight; the aim check's, and those blocked by the target.
+              uint s[14];
+              CPlayer::PortTakeLockOnStats(s);
+              PortLog::Write("[lockon] per frame: the orbit search ran %.1f times over %.1f near actors, %.1f "
+                             "passing its check (each placed once), %.1f orbit positions taken instead of "
+                             "asked for again (self-check: %u searches' lists compared, %u taken positions); "
+                             "the aim search ran %.1f times over %.1f candidates, %.1f for the mode, %.1f in "
+                             "the zone within reach, %.1f lines of sight; the aim check placed its target "
+                             "%.1f times, %.1f lines of sight, %.1f blocked by the target itself\n",
+                             s[0] / frames, s[1] / frames, s[2] / frames, s[3] / frames, s[4], s[5],
+                             s[6] / frames, s[7] / frames, s[8] / frames, s[9] / frames, s[10] / frames,
+                             s[11] / frames, s[12] / frames, s[13] / frames);
+            }
+            {
               // 0.46.0 test 103: the playing movies' frames shown and decoded, and what held them
               // back (a frame due before its decode was done, a decode slot free before the frame's
               // read was done, every slot taken with the read done), and the reads' time.

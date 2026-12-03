@@ -42,7 +42,9 @@
 #include "port_third_person.h"
 #ifdef TARGET_PC
 #include "port_disc.h"
+#include "port_log.h"
 #include "port_tri_orbit.h"
+#include <cstring>
 #endif
 
 static const CMaterialList kLineOfSightIncludeList = CMaterialList(kMT_Solid);
@@ -108,6 +110,158 @@ static bool PortOrbitLineOfSight(CStateManager& mgr, const CVector3f& eyePositio
 }
 #endif
 
+#ifdef TARGET_PC
+// 0.46.0 test 118, the lock-on's counts since the last report (CPlayer::PortTakeLockOnStats, the
+// [lockon] line): 0 orbit searches (UpdateOrbitableObjects past its disable check), 1 their near
+// actors, 2 those passing its check (each placed once), 3 orbit positions taken from a check or the
+// search instead of asked for again, 4 searches whose lists the self-check compared, 5 taken
+// positions it compared, 6 aim searches (FindAimTargetId), 7 their candidates, 8 those for the mode
+// (ValidateObjectForMode), 9 those in the zone within reach, 10 the lines of sight they checked, 11
+// aim checks that placed their target (ValidateAimTargetId), 12 the lines of sight those checked, 13
+// those blocked by the target itself (the ray's first hit).
+static uint sPortLockOnStats[14];
+// A self-check found an orbit position worked out once disagreeing with one asked for again: the
+// three passes run, and every position is asked for, as before from then on.
+static bool sPortOrbitOnceOff = false;
+static uint sPortOrbitSearches = 0;
+static uint sPortOrbitTaken = 0;
+// The on-screen list's orbit positions as the search placed them, by the list's index, for the
+// FindBestOrbitableObject call right after the search (UpdateOrbitInput without an orbit: nothing
+// runs between); sPortOnScreenCount is -1 when they are not the list's.
+static CVector3f sPortOnScreenPositions[64];
+static int sPortOnScreenCount = -1;
+static bool sPortOnScreenReady = false;
+// The search's lists, for its self-check.
+static rstl::reserved_vector< TUniqueId, 64 > sPortCheckNearby;
+static rstl::reserved_vector< TUniqueId, 64 > sPortCheckOnScreen;
+static rstl::reserved_vector< TUniqueId, 64 > sPortCheckOffScreen;
+
+void CPlayer::PortTakeLockOnStats(uint* stats) {
+  for (int i = 0; i < 14; ++i) {
+    stats[i] = sPortLockOnStats[i];
+    sPortLockOnStats[i] = 0;
+  }
+}
+
+static void PortOrbitOnceDisagreed(const char* what) {
+  if (!sPortOrbitOnceOff) {
+    sPortOrbitOnceOff = true;
+    sPortOnScreenCount = -1;
+    PortLog::Write("[lockon] the orbit search's positions worked out once disagreed with the passes "
+                   "(%s); the passes run and every position is asked for as before from now on\n",
+                   what);
+  }
+}
+
+static bool PortSameBits(const CVector3f& a, const CVector3f& b) {
+  const float av[3] = {a.GetX(), a.GetY(), a.GetZ()};
+  const float bv[3] = {b.GetX(), b.GetY(), b.GetZ()};
+  return std::memcmp(av, bv, sizeof(av)) == 0;
+}
+
+static void PortCopyIds(const rstl::vector< TUniqueId >& from,
+                        rstl::reserved_vector< TUniqueId, 64 >& to) {
+  to.clear();
+  for (AUTO(it, from.begin()); it != from.end(); ++it) {
+    to.push_back(*it);
+  }
+}
+
+static bool PortSameIds(const rstl::reserved_vector< TUniqueId, 64 >& a,
+                        const rstl::vector< TUniqueId >& b) {
+  if (a.size() != b.size()) {
+    return false;
+  }
+  for (int i = 0; i < a.size(); ++i) {
+    if (a[i] != b[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// An orbit position worked out a moment ago by a check or the search, nothing between changing it;
+// every 32nd taken is asked for again and compared.
+static CVector3f PortKeptOrbitPosition(const CActor& act, const CVector3f& kept, CStateManager& mgr) {
+  if (sPortOrbitOnceOff) {
+    return act.GetOrbitPosition(mgr);
+  }
+  ++sPortLockOnStats[3];
+  if ((++sPortOrbitTaken & 31) == 0) {
+    ++sPortLockOnStats[5];
+    const CVector3f again = act.GetOrbitPosition(mgr);
+    if (!PortSameBits(again, kept)) {
+      PortOrbitOnceDisagreed("a position taken from a check or the search");
+      return again;
+    }
+  }
+  return kept;
+}
+
+// FindOrbitableObjects' screen position of an orbit position (the first-person camera's, in the
+// viewport's pixels), for it and the search.
+static CVector3f PortOrbitScreenPosition(const CFirstPersonCamera& camera,
+                                         const CVector3f& orbitPosition) {
+  CVector3f screenPosition = camera.ConvertToScreenSpace(orbitPosition);
+  screenPosition.SetX(screenPosition.GetX() * CCast::LtoF(CGraphics::GetViewportWidth()) / 2.f +
+                      CCast::LtoF(CGraphics::GetViewportWidth()) / 2.f);
+  screenPosition.SetY(screenPosition.GetY() * CCast::LtoF(CGraphics::GetViewportHeight()) / 2.f +
+                      CCast::LtoF(CGraphics::GetViewportHeight()) / 2.f);
+  return screenPosition;
+}
+
+// ValidateOrbitTargetId, unchanged, handing out the orbit position it worked out (always for
+// kOVR_OK).
+static CPlayer::EOrbitValidationResult PortValidateOrbitTarget(const CPlayer& player,
+                                                              const TUniqueId id,
+                                                              CStateManager& mgr,
+                                                              CVector3f& orbitPositionOut) {
+  if (id == kInvalidUniqueId) {
+    return CPlayer::kOVR_InvalidTarget;
+  }
+  const CActor* const act = TCastToConstPtr< CActor >(mgr.GetObjectById(id));
+  if (!act || !act->GetTargetable() || !act->GetActive()) {
+    return CPlayer::kOVR_InvalidTarget;
+  }
+  if (player.GetStaticTimer()) {
+    return CPlayer::kOVR_PlayerNotReadyToTarget;
+  }
+  const CVector3f orbitPosition = act->GetOrbitPosition(mgr);
+  orbitPositionOut = orbitPosition;
+  const CVector3f eyeToOrbit = orbitPosition - player.GetEyePosition();
+  CVector3f eyeToOrbitFlat = eyeToOrbit;
+  eyeToOrbitFlat.SetZ(0.f);
+  if (eyeToOrbitFlat.CanBeNormalized() && eyeToOrbitFlat.Magnitude() > 1.f) {
+    const float angle = static_cast< float >(
+        asin(CMath::Limit(CMath::AbsF(eyeToOrbit.GetZ()) / eyeToOrbit.Magnitude(), 1.f)));
+    if ((eyeToOrbit.GetZ() >= 0.f && angle >= gpTweakPlayer->GetOrbitUpperAngle()) ||
+        (eyeToOrbit.GetZ() < 0.f && angle >= gpTweakPlayer->GetOrbitLowerAngle())) {
+      return CPlayer::kOVR_ExtremeHorizonAngle;
+    }
+  } else {
+    return CPlayer::kOVR_ExtremeHorizonAngle;
+  }
+  const uchar flags = act->GetTargetableVisorFlags();
+  if (mgr.GetPlayerState()->GetCurrentVisor() == CPlayerState::kPV_Combat && (flags & 1) == 0) {
+    return CPlayer::kOVR_PlayerNotReadyToTarget;
+  }
+  if (mgr.GetPlayerState()->GetCurrentVisor() == CPlayerState::kPV_Scan && (flags & 2) == 0) {
+    return CPlayer::kOVR_PlayerNotReadyToTarget;
+  }
+  if (mgr.GetPlayerState()->GetCurrentVisor() == CPlayerState::kPV_Thermal && (flags & 4) == 0) {
+    return CPlayer::kOVR_PlayerNotReadyToTarget;
+  }
+  if (mgr.GetPlayerState()->GetCurrentVisor() == CPlayerState::kPV_XRay && (flags & 8) == 0) {
+    return CPlayer::kOVR_PlayerNotReadyToTarget;
+  }
+  if (mgr.GetPlayerState()->GetCurrentVisor() == CPlayerState::kPV_Scan &&
+      act->GetCurrentAreaId() != player.GetCurrentAreaId()) {
+    return CPlayer::kOVR_TargetingThroughDoor;
+  }
+  return CPlayer::kOVR_OK;
+}
+#endif
+
 bool CPlayer::ValidateOrbitTargetIdAndPointer(const TUniqueId id, CStateManager& mgr) const {
   if (id == kInvalidUniqueId) {
     return false;
@@ -128,7 +282,15 @@ CPlayer::EOrbitValidationResult CPlayer::ValidateCurrentOrbitTargetId(CStateMana
       return kOVR_NonTargetableTarget;
     }
   }
+#ifdef TARGET_PC
+  // 0.46.0 test 118: the orbit position the check worked out, taken below where this asked for it
+  // twice again (nothing between changes it; PortKeptOrbitPosition).
+  CVector3f checkedOrbitPosition = CVector3f::Zero();
+  const EOrbitValidationResult result =
+      PortValidateOrbitTarget(*this, GetOrbitTargetId(), mgr, checkedOrbitPosition);
+#else
   const EOrbitValidationResult result = ValidateOrbitTargetId(GetOrbitTargetId(), mgr);
+#endif
   if (result != kOVR_OK) {
     return result;
   }
@@ -144,7 +306,12 @@ CPlayer::EOrbitValidationResult CPlayer::ValidateCurrentOrbitTargetId(CStateMana
     const CVector3f eyePosition = GetEyePosition();
     TEntityList nearList;
     TUniqueId bestId = kInvalidUniqueId;
+#ifdef TARGET_PC
+    const CVector3f eyeToOrbit =
+        PortKeptOrbitPosition(*act, checkedOrbitPosition, mgr) - eyePosition;
+#else
     const CVector3f eyeToOrbit = act->GetOrbitPosition(mgr) - eyePosition;
+#endif
     if (eyeToOrbit.CanBeNormalized()) {
       mgr.BuildNearList(nearList, eyePosition, eyeToOrbit.AsNormalized(), eyeToOrbit.Magnitude(),
                         kOccluderFilter, act);
@@ -170,7 +337,11 @@ CPlayer::EOrbitValidationResult CPlayer::ValidateCurrentOrbitTargetId(CStateMana
       }
     }
   }
+#ifdef TARGET_PC
+  const CVector3f orbitPosition = PortKeptOrbitPosition(*act, checkedOrbitPosition, mgr);
+#else
   const CVector3f orbitPosition = act->GetOrbitPosition(mgr);
+#endif
   CVector3f eyeToOrbitFlat = orbitPosition - GetEyePosition();
   eyeToOrbitFlat.SetZ(0.f);
   if (eyeToOrbitFlat.CanBeNormalized()) {
@@ -193,6 +364,11 @@ CPlayer::EOrbitValidationResult CPlayer::ValidateCurrentOrbitTargetId(CStateMana
 
 CPlayer::EOrbitValidationResult CPlayer::ValidateOrbitTargetId(const TUniqueId id,
                                                                CStateManager& mgr) const {
+#ifdef TARGET_PC
+  // 0.46.0 test 118: one body with the orbit search's (PortValidateOrbitTarget).
+  CVector3f orbitPosition = CVector3f::Zero();
+  return PortValidateOrbitTarget(*this, id, mgr, orbitPosition);
+#else
   if (id == kInvalidUniqueId) {
     return kOVR_InvalidTarget;
   }
@@ -235,6 +411,7 @@ CPlayer::EOrbitValidationResult CPlayer::ValidateOrbitTargetId(const TUniqueId i
     return kOVR_TargetingThroughDoor;
   }
   return kOVR_OK;
+#endif
 }
 
 float CPlayer::GetOrbitMaxTargetDistance(const CStateManager& mgr) const {
@@ -427,7 +604,16 @@ void CPlayer::UpdateOrbitInput(const CFinalInput& input, CStateManager& mgr) {
   }
   UpdateOrbitableObjects(mgr);
   if (x304_orbitState == kOS_NoOrbit) {
+#ifdef TARGET_PC
+    // 0.46.0 test 118: FindBestOrbitableObject takes the on-screen targets' orbit positions from the
+    // search just made (nothing runs between; PortKeptOrbitPosition).
+    PORT_ZONE_TIMED("player orbit: the best target (FindBestOrbitableObject)");
+    sPortOnScreenReady = true;
     SetOrbitNextTargetId(FindOrbitTargetId(mgr));
+    sPortOnScreenReady = false;
+#else
+    SetOrbitNextTargetId(FindOrbitTargetId(mgr));
+#endif
   }
   if (ControlMapper::GetDigitalInput(ControlMapper::kC_OrbitClose, input) ||
       ControlMapper::GetDigitalInput(ControlMapper::kC_OrbitFar, input) ||
@@ -846,12 +1032,16 @@ void CPlayer::FindOrbitableObjects(const rstl::reserved_vector< TUniqueId, kMaxO
         continue;
       }
       const CVector3f orbitPosition = act->GetOrbitPosition(mgr);
+#ifdef TARGET_PC
+      const CVector3f screenPosition = PortOrbitScreenPosition(*fpCamera, orbitPosition);
+#else
       CVector3f screenPosition = fpCamera->ConvertToScreenSpace(orbitPosition);
       screenPosition.SetX(screenPosition.GetX() * CCast::LtoF(CGraphics::GetViewportWidth()) / 2.f +
                           CCast::LtoF(CGraphics::GetViewportWidth()) / 2.f);
       screenPosition.SetY(screenPosition.GetY() * CCast::LtoF(CGraphics::GetViewportHeight()) /
                               2.f +
                           CCast::LtoF(CGraphics::GetViewportHeight()) / 2.f);
+#endif
       bool pass = false;
       if (onScreenTest && WithinOrbitScreenBox(screenPosition, zone, type)) {
         pass = true;
@@ -902,10 +1092,22 @@ TUniqueId CPlayer::FindBestOrbitableObject(const rstl::vector< TUniqueId >& ids,
   const float boxTop = OrbitZoneIdealNdcY(zone);
 #endif
   const CFirstPersonCamera* const fpCamera = mgr.GetCameraManager()->GetFirstPersonCamera();
+#ifdef TARGET_PC
+  // 0.46.0 test 118: the orbit positions the search placed this list's actors at, when called right
+  // after it on its on-screen list (UpdateOrbitInput without an orbit).
+  const bool searched = sPortOnScreenReady && &ids == &x354_onScreenOrbitObjects &&
+                        sPortOnScreenCount == ids.size();
+#endif
   for (AUTO(it, ids.begin()); it != ids.end(); ++it) {
     const CActor* const act = TCastToConstPtr< CActor >(mgr.GetObjectById(*it));
     if (act) {
+#ifdef TARGET_PC
+      const CVector3f orbitPosition =
+          searched ? PortKeptOrbitPosition(*act, sPortOnScreenPositions[it - ids.begin()], mgr)
+                   : act->GetOrbitPosition(mgr);
+#else
       const CVector3f orbitPosition = act->GetOrbitPosition(mgr);
+#endif
       CVector3f eyeToOrbit = orbitPosition - eyePosition;
       const float distance = eyeToOrbit.Magnitude();
       const CVector3f screenPosition = fpCamera->ConvertToScreenSpace(orbitPosition);
@@ -1044,6 +1246,9 @@ void CPlayer::UpdateOrbitableObjects(CStateManager& mgr) {
   x354_onScreenOrbitObjects.clear();
   x344_nearbyOrbitObjects.clear();
   x364_offScreenOrbitObjects.clear();
+#ifdef TARGET_PC
+  sPortOnScreenCount = -1;
+#endif
   if (CheckOrbitDisableSourceList(mgr)) {
     return;
   }
@@ -1065,7 +1270,91 @@ void CPlayer::UpdateOrbitableObjects(CStateManager& mgr) {
     filter = CMaterialFilter::MakeInclude(CMaterialList(kMT_Scannable));
   }
   TEntityList nearList;
+#ifdef TARGET_PC
+  {
+    PORT_ZONE_TIMED("player orbit: the near box (BuildNearList)");
+    mgr.BuildNearList(nearList, nearBounds, filter, nullptr);
+  }
+  ++sPortLockOnStats[0];
+  sPortLockOnStats[1] += nearList.size();
+  if (!sPortOrbitOnceOff) {
+    // 0.46.0 test 118: the three passes below go over the same near actors, each checking every
+    // one (ValidateOrbitTargetId, which works out its orbit position) and working its orbit
+    // position and screen position out again: six orbit positions an actor that passes, an
+    // enemy's each a string lookup and its locator's bone chain. Nothing changes between the
+    // passes (they and all they call are const), so each actor is now checked and placed once, in
+    // the near list's order, and put on the lists the passes put it on: the nearby list when on
+    // screen at all (kZT_Always), the on-screen list when in the zone, the off-screen list when
+    // not, each within the distance and the list's capacity as before. Every 32nd search the three
+    // passes run again after it, their lists the ones kept, and the search's are compared with them.
+    {
+      PORT_ZONE_TIMED("player orbit: the lists (each near actor checked and placed once)");
+      const CVector3f eyePosition = GetEyePosition();
+      const CFirstPersonCamera* const fpCamera = mgr.GetCameraManager()->GetFirstPersonCamera();
+      const bool keepPositions = x354_onScreenOrbitObjects.capacity() <= 64;
+      for (AUTO(it, nearList.begin()); it != nearList.end(); ++it) {
+        const CActor* const act = TCastToConstPtr< CActor >(mgr.GetObjectById(*it));
+        if (!act || act->GetUniqueId() == GetUniqueId()) {
+          continue;
+        }
+        CVector3f orbitPosition = CVector3f::Zero();
+        if (PortValidateOrbitTarget(*this, act->GetUniqueId(), mgr, orbitPosition) != kOVR_OK) {
+          continue;
+        }
+        ++sPortLockOnStats[2];
+        const CVector3f screenPosition = PortOrbitScreenPosition(*fpCamera, orbitPosition);
+        const CVector3f eyeToOrbit = orbitPosition - eyePosition;
+        const float distance = eyeToOrbit.Magnitude();
+        if (act->GetDoTargetDistanceTest() && !(distance <= GetOrbitMaxTargetDistance(mgr))) {
+          continue;
+        }
+        if (WithinOrbitScreenBox(screenPosition, x330_orbitZoneMode, kZT_Always) &&
+            x344_nearbyOrbitObjects.size() != x344_nearbyOrbitObjects.capacity()) {
+          x344_nearbyOrbitObjects.push_back(act->GetUniqueId());
+        }
+        if (WithinOrbitScreenBox(screenPosition, x330_orbitZoneMode, x334_orbitType)) {
+          if (x354_onScreenOrbitObjects.size() != x354_onScreenOrbitObjects.capacity()) {
+            if (keepPositions) {
+              sPortOnScreenPositions[x354_onScreenOrbitObjects.size()] = orbitPosition;
+            }
+            x354_onScreenOrbitObjects.push_back(act->GetUniqueId());
+          }
+        } else if (x364_offScreenOrbitObjects.size() != x364_offScreenOrbitObjects.capacity()) {
+          x364_offScreenOrbitObjects.push_back(act->GetUniqueId());
+        }
+      }
+      if (keepPositions) {
+        sPortOnScreenCount = x354_onScreenOrbitObjects.size();
+      }
+    }
+    if ((++sPortOrbitSearches & 31) == 0) {
+      PORT_ZONE_TIMED("player orbit: the self-check (the three passes, every 32nd search)");
+      ++sPortLockOnStats[4];
+      PortCopyIds(x344_nearbyOrbitObjects, sPortCheckNearby);
+      PortCopyIds(x354_onScreenOrbitObjects, sPortCheckOnScreen);
+      PortCopyIds(x364_offScreenOrbitObjects, sPortCheckOffScreen);
+      x344_nearbyOrbitObjects.clear();
+      x354_onScreenOrbitObjects.clear();
+      x364_offScreenOrbitObjects.clear();
+      FindOrbitableObjects(nearList, x344_nearbyOrbitObjects, x330_orbitZoneMode, kZT_Always, mgr,
+                           true);
+      FindOrbitableObjects(nearList, x354_onScreenOrbitObjects, x330_orbitZoneMode, x334_orbitType,
+                           mgr, true);
+      FindOrbitableObjects(nearList, x364_offScreenOrbitObjects, x330_orbitZoneMode, x334_orbitType,
+                           mgr, false);
+      if (!PortSameIds(sPortCheckNearby, x344_nearbyOrbitObjects)) {
+        PortOrbitOnceDisagreed("the nearby list");
+      } else if (!PortSameIds(sPortCheckOnScreen, x354_onScreenOrbitObjects)) {
+        PortOrbitOnceDisagreed("the on-screen list");
+      } else if (!PortSameIds(sPortCheckOffScreen, x364_offScreenOrbitObjects)) {
+        PortOrbitOnceDisagreed("the off-screen list");
+      }
+    }
+    return;
+  }
+#else
   mgr.BuildNearList(nearList, nearBounds, filter, nullptr);
+#endif
   FindOrbitableObjects(nearList, x344_nearbyOrbitObjects, x330_orbitZoneMode, kZT_Always, mgr,
                        true);
   FindOrbitableObjects(nearList, x354_onScreenOrbitObjects, x330_orbitZoneMode, x334_orbitType, mgr,
@@ -1146,7 +1435,16 @@ TUniqueId CPlayer::CheckEnemiesAgainstOrbitZone(const rstl::reserved_vector< TUn
     const CActor* act = static_cast< const CActor* >(mgr.GetObjectById(*it));
     if (act && act->GetUniqueId() != GetUniqueId() &&
         ValidateObjectForMode(act->GetUniqueId(), mgr)) {
+#ifdef TARGET_PC
+      ++sPortLockOnStats[8];
+      CVector3f aimPosition;
+      {
+        PORT_ZONE_TIMED("player aim: a candidate's aim position (GetAimPosition)");
+        aimPosition = act->GetAimPosition(mgr, 0.f);
+      }
+#else
       const CVector3f aimPosition = act->GetAimPosition(mgr, 0.f);
+#endif
       CVector3f positionInBox = fpCamera->ConvertToScreenSpace(aimPosition);
       positionInBox.SetX(positionInBox.GetX() * CCast::LtoF(CGraphics::GetViewportWidth()) / 2.f +
                          CCast::LtoF(CGraphics::GetViewportWidth()) / 2.f);
@@ -1156,11 +1454,23 @@ TUniqueId CPlayer::CheckEnemiesAgainstOrbitZone(const rstl::reserved_vector< TUn
         CVector3f eyeToAim = aimPosition - eyePosition;
         const float distance = eyeToAim.Magnitude();
         if (distance <= gpTweakPlayer->GetAimMaxDistance()) {
+#ifdef TARGET_PC
+          ++sPortLockOnStats[9];
+#endif
           if (minDistance - distance > gpTweakPlayer->GetAimThresholdDistance()) {
             TEntityList nearList;
             TUniqueId intersectId = kInvalidUniqueId;
+#ifdef TARGET_PC
+            ++sPortLockOnStats[10];
+            {
+              PORT_ZONE_TIMED("player aim: a line of sight's near list (a nearer candidate)");
+              mgr.BuildNearList(nearList, eyePosition, eyeToAim.Normalize(), distance,
+                                kOccluderFilter, act);
+            }
+#else
             mgr.BuildNearList(nearList, eyePosition, eyeToAim.Normalize(), distance,
                               kOccluderFilter, act);
+#endif
 #ifdef TARGET_PC
             if (!PortSightBlocked(mgr, intersectId, eyePosition, eyeToAim.Normalize(), distance,
                                   nearList)) {
@@ -1188,8 +1498,17 @@ TUniqueId CPlayer::CheckEnemiesAgainstOrbitZone(const rstl::reserved_vector< TUn
             if (screenDistanceSq < minScreenDistanceSq) {
               TEntityList nearList;
               TUniqueId intersectId = kInvalidUniqueId;
+#ifdef TARGET_PC
+              ++sPortLockOnStats[10];
+              {
+                PORT_ZONE_TIMED("player aim: a line of sight's near list (a candidate nearer the centre)");
+                mgr.BuildNearList(nearList, eyePosition, eyeToAim.Normalize(), distance,
+                                  kOccluderFilter, act);
+              }
+#else
               mgr.BuildNearList(nearList, eyePosition, eyeToAim.Normalize(), distance,
                                 kOccluderFilter, act);
+#endif
 #ifdef TARGET_PC
               if (!PortSightBlocked(mgr, intersectId, eyePosition, eyeToAim.Normalize(), distance,
                                     nearList)) {
@@ -1228,7 +1547,16 @@ TUniqueId CPlayer::FindAimTargetId(CStateManager& mgr) {
                                          gpTweakPlayer->GetAimBoxHeight(), distance);
   const CMaterialFilter filter = CMaterialFilter::MakeInclude(CMaterialList(kMT_Target));
   TEntityList nearList;
+#ifdef TARGET_PC
+  {
+    PORT_ZONE_TIMED("player aim: the near box (BuildNearList)");
+    mgr.BuildNearList(nearList, bounds, filter, this);
+  }
+  ++sPortLockOnStats[6];
+  sPortLockOnStats[7] += nearList.size();
+#else
   mgr.BuildNearList(nearList, bounds, filter, this);
+#endif
   return CheckEnemiesAgainstOrbitZone(nearList, kZI_Targeting, kZT_Ellipse, mgr);
 }
 
@@ -1300,6 +1628,9 @@ bool CPlayer::ValidateAimTargetId(const TUniqueId id, CStateManager& mgr) {
   }
   if (act->GetMaterialList().HasMaterial(kMT_Target) && id != kInvalidUniqueId &&
       ValidateObjectForMode(id, mgr)) {
+#ifdef TARGET_PC
+    ++sPortLockOnStats[11];
+#endif
     const CVector3f aimPosition = act->GetAimPosition(mgr, 0.f);
     const CVector3f eyePosition = GetEyePosition();
     CVector3f eyeToAim = aimPosition - eyePosition;
@@ -1317,12 +1648,18 @@ bool CPlayer::ValidateAimTargetId(const TUniqueId id, CStateManager& mgr) {
       if (distance <= gpTweakPlayer->GetAimMaxDistance()) {
         TEntityList nearList;
         TUniqueId intersectId = kInvalidUniqueId;
-        mgr.BuildNearList(nearList, eyePosition, eyeToAim.Normalize(), distance, kOccluderFilter,
-                          nullptr);
 #ifdef TARGET_PC
+        ++sPortLockOnStats[12];
+        {
+          PORT_ZONE_TIMED("player aim: the target's line of sight near list (ValidateAimTargetId)");
+          mgr.BuildNearList(nearList, eyePosition, eyeToAim.Normalize(), distance, kOccluderFilter,
+                            nullptr);
+        }
         if (!PortSightBlocked(mgr, intersectId, eyePosition, eyeToAim.Normalize(), distance,
                               nearList)) {
 #else
+        mgr.BuildNearList(nearList, eyePosition, eyeToAim.Normalize(), distance, kOccluderFilter,
+                          nullptr);
         const CRayCastResult result = mgr.RayWorldIntersection(
             intersectId, eyePosition, eyeToAim.Normalize(), distance, kLineOfSightFilter, nearList);
         if (result.IsInvalid()) {
@@ -1330,6 +1667,11 @@ bool CPlayer::ValidateAimTargetId(const TUniqueId id, CStateManager& mgr) {
           x48c_aimTargetTimer = gpTweakPlayer->GetAimTargetTimer();
           return true;
         }
+#ifdef TARGET_PC
+        if (intersectId == id) {
+          ++sPortLockOnStats[13];
+        }
+#endif
       }
     }
     if (x48c_aimTargetTimer > 0.f) {

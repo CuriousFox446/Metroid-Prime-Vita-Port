@@ -403,6 +403,9 @@ public:
   float PortTriOrbitFade() const;
   // Issue #243: the lock-on target beside the current one on screen (dir > 0 right).
   TUniqueId PortCycleOrbitTarget(int dir, CStateManager& mgr) const;
+  // 0.46.0 test 118: the lock-on's 14 counts since the last call, reset (CPlayerOrbit.cpp; the
+  // [lockon] line).
+  static void PortTakeLockOnStats(uint* stats);
 #endif
   void UpdateOrbitPreventionTimer(float dt);
   void UpdateGunAlpha();
