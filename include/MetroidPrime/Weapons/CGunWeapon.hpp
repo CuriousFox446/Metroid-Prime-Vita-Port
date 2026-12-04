@@ -184,6 +184,16 @@ public:
   bool PortDrawsMarineRifle() const { return mPortDreadCannon && mPortMarineRifle; }
   // How far the marine's left hand is on the rifle's grip (0 away, 1 on it; CPlayerGun, every tick).
   void PortSetLeftGrip(float blend) { mPortGripBlend = blend; }
+  // The third-person body's cannon (port_third_person_body.cpp): the solid gun as Draw's cold draw
+  // draws it (the beam's material set and glow), posed as in first person, at `xf` with its model's
+  // scale on top (CModelData::Render), its textures touched (third person leaves out the gun's own
+  // TouchModel). False, drawing nothing, while it isn't loaded or another model stands for it (the
+  // Dread or marine cannon).
+  bool PortDrawThirdPersonCannon(const CStateManager& mgr, const CTransform4f& xf, const CModelFlags& flags,
+                                 const CActorLights* lights) const;
+  // That gun's elbow (skElbowLocator) as posed, in the model's scaled space (where Draw puts the
+  // suit arm), and the model's scale; false where PortDrawThirdPersonCannon would be.
+  bool PortThirdPersonCannonPose(CTransform4f& elbow, float& scale) const;
 #endif
   void ReturnToDefault(CStateManager& mgr);
   bool ComboFireOver() const;

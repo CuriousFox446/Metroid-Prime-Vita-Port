@@ -723,6 +723,35 @@ void CGunWeapon::PortDrawDepth(const bool drawSuitArm, const CStateManager& mgr,
         nullptr, CModelFlags::Normal());
   }
 }
+
+bool CGunWeapon::PortThirdPersonCannonPose(CTransform4f& elbow, float& scale) const {
+  if (!x218_26_loaded || mPortDreadCannon || !x10_solidModelData || !x10_solidModelData->HasAnimation()) {
+    return false;
+  }
+  elbow = x10_solidModelData->GetScaledLocatorTransform(rstl::string_l(skElbowLocator));
+  scale = x10_solidModelData->GetScale().GetX();
+  return true;
+}
+
+bool CGunWeapon::PortDrawThirdPersonCannon(const CStateManager& mgr, const CTransform4f& xf,
+                                           const CModelFlags& flags, const CActorLights* lights) const {
+  if (!x218_26_loaded || mPortDreadCannon || !x10_solidModelData || !x10_solidModelData->HasAnimation()) {
+    return false;
+  }
+  x10_solidModelData->Touch(mgr, x20c_shaderIdx);
+  // As Draw's cold draw: the picked beam colour on the glow, never the body.
+  const CModel* gunModel = PortRenderedModel(*x10_solidModelData, mgr);
+  const bool tint = gunModel != nullptr && mgr.GetThermalDrawFlag() == kTD_Bypass;
+  if (tint) {
+    CCubeModel::PortSetBeamGlow(gunModel->GetCubeModel(), x200_beamId, gunModel->PortBeamGlowMask());
+  }
+  x10_solidModelData->Render(mgr, xf, lights, flags.UseShaderSet(x20c_shaderIdx));
+  if (tint) {
+    CCubeModel::PortSetBeamGlow(nullptr, -1, 0);
+    PortBeamColours::Reapply();
+  }
+  return true;
+}
 #endif
 
 void CGunWeapon::DrawHologram(const CStateManager& mgr, const CTransform4f& xf,

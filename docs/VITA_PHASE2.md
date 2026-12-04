@@ -7561,3 +7561,31 @@ This test:
   changed nothing but the time. The texture now comes from the area's token itself, the same object
   through the same call. The same applies when an area's textures are moved back from ARAM or out to
   it.
+
+## 0.46.0 test 122: the third-person cannon moves (ped-suit round 2)
+
+The user's ped-suit mod (Corruption's PED suit, a drop-in folder from their own disc; never the
+GitHub release) asked for "the arm cannon … like Echoes' arm cannon when it shoots a rocket", and
+the user chose "Both": Corruption's cannon in first and third person, opening for missiles in both,
+with Corruption's own missile anims (they are Echoes', re-exported: the opening and closing match
+within 3 mm; the shot's kick is 89-93% of Echoes' and the reload holds 45° steady).
+
+This test:
+- **A later mod may serve the Echoes cannon variants' models.** The import's cannon variants (each
+  beam's ANCS, Cannon(id)) were only used when both models they name came from echoes-suits; now
+  any mod's CMDL counts (logged: `mods: <mod> serves the Echoes <beam>'s model <id>`), the ANCS
+  still the import's. ped-suit serves Corruption's first-person cannon (on Prime's gun skeleton,
+  with the variants' material sets) under those ids, and its converted missile anims under the
+  import's anim ids (folders load in name order; a later name wins per type and id).
+- **The third-person cannon moves** (Video > "Third-person cannon moves", key
+  third_person_cannon_moves, on by default). The body's cannon at GUN_LCTR is the current beam's
+  first-person gun, posed as it is in first person: drawn at
+  `gun × FirstPersonToGun × Scale(1/model scale) × inverse(posed elbow, scaled)`. The elbow's bind
+  is the model's origin, unrotated, so the cannon's own parts move (the barrel opening for missiles,
+  each beam's shape) and the arm's recoil and sway (root, shoulder, elbow) are left out.
+  FirstPersonToGun was fitted on Corruption's PED pair, its first-person cannon onto its logbook
+  one at GUN_LCTR (1.3 cm rms); Prime's own first-person gun sits as well under it. It is drawn as
+  Draw's cold draw (the beam's material set and glow) with the body's lights and flags, its
+  textures touched (third person leaves out the gun's TouchModel). While the gun isn't loaded, or
+  another model stands for it (Dread or marine cannon), or with the setting off, the cutscene
+  cannon is drawn as before; its box still gives the bore (BoreTip).

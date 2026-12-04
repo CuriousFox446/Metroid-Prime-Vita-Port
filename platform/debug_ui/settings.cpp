@@ -298,6 +298,7 @@ const SettingKey kSettingKeys[] = {
     BoolKey< &sHideHelmet >("hide_helmet"),
     {"third_person", [](const std::string& value) { PortThirdPerson::SetEnabled(ParseBool(value)); },
      [](std::ostream& out) { WriteBool(out, PortThirdPerson::Enabled()); }, false, "1", "0"},
+    BoolKey< &sThirdPersonCannonMoves >("third_person_cannon_moves"),
     {"third_person_distance",
      [](const std::string& value) { PortThirdPerson::SetDistance(std::strtof(value.c_str(), nullptr)); },
      [](std::ostream& out) { out << PortThirdPerson::GetParams().distance; }, false, "2.5", "4"},

@@ -127,6 +127,7 @@ float sCrosshairColor[3] = {1.f, 1.f, 1.f};
 bool sCrosshairTargetCustomColor = false;
 float sCrosshairTargetColor[3] = {1.f, 0.f, 0.f};
 bool sHideHelmet = false;
+bool sThirdPersonCannonMoves = true;
 bool sHideVisorEffects = false;
 bool sRevealMap = false;
 int sMapPickups = PortDebug::kMapPickups_Off;

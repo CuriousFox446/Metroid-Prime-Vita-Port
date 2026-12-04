@@ -359,6 +359,10 @@ void SetPointerMenus(bool enabled); // the pointer_menus setting; read with Port
 // Hide the helmet frame (the visor rim and its glow and lights).
 bool HideHelmet();
 void SetHideHelmet(bool enabled);
+// The third-person body's arm cannon is the first-person gun, moving as it does there (the barrel
+// opening for missiles, each beam's own shape); off, the still cutscene cannon. On by default.
+bool ThirdPersonCannonMoves();
+void SetThirdPersonCannonMoves(bool enabled);
 // Hide visor effects: steam, Samus's face reflection, and rain, water, goo and
 // hit splashes on the visor.
 bool HideVisorEffects();

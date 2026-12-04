@@ -1489,14 +1489,22 @@ void Initialize() {
       PortLog::Write("mods: %s serves %zu Samus body model(s):%s\n", PortEchoesSuits::kModName, sEchoesBodies.size(),
                      ids.c_str());
     }
-    // A beam's cannon variant: its ANCS and both models it names, all the mod's.
+    // A beam's cannon variant: its ANCS the mod's, and both models it names served. A later mod may
+    // serve those models over the import's (ped-suit's arm cannon, on Prime's gun skeleton with the
+    // variant's material sets), and the variant's anims too, by file name as any resource.
     const auto echoes = [&](uint32_t type, uint32_t id) {
       const auto it = loose.find({type, id});
       return it != loose.end() && it->second.mod == PortEchoesSuits::kModName;
     };
     bool gunModels = true;
     for (const auto& gun : PortEchoesSuits::kGuns) {
-      gunModels = gunModels && echoes(0x434D444Cu, PortEchoesSuits::Cannon(gun.cmdl));  // 'CMDL'
+      const uint32_t model = PortEchoesSuits::Cannon(gun.cmdl);
+      const auto it = loose.find({0x434D444Cu, model});  // 'CMDL'
+      gunModels = gunModels && it != loose.end();
+      if (it != loose.end() && it->second.mod != PortEchoesSuits::kModName) {
+        PortLog::Write("mods: %s serves the Echoes %s's model %08X\n",
+                       it->second.mod.empty() ? "a generated layer" : it->second.mod.c_str(), gun.what, model);
+      }
     }
     for (const uint32_t ancs : PortEchoesSuits::kBeamAncs) {
       if (gunModels && echoes(0x414E4353u, PortEchoesSuits::Cannon(ancs))) sEchoesGuns.insert(ancs);  // 'ANCS'

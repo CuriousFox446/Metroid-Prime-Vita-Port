@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "port_debug.h"
 #include "port_dread_samus_mod.h"
 #include "port_federation_marine_mod.h"
 #include "port_profile.h"
@@ -41,6 +42,7 @@
 #include "MetroidPrime/Player/CPlayer.hpp"
 #include "MetroidPrime/Player/CPlayerState.hpp"
 #include "MetroidPrime/Tweaks/CTweakPlayerRes.hpp"
+#include "MetroidPrime/Weapons/CGunWeapon.hpp"
 
 #include <dolphin/gx.h>
 
@@ -2029,6 +2031,56 @@ CTransform4f Muzzle(const CTransform4f& xf) {
   return CTransform4f::LookAt(tip, tip + dir);
 }
 
+namespace {
+
+// The first-person gun's model space -> GUN_LCTR's at the body's scale, where the cutscene cannon (the
+// cinematic beam) sits: fitted on Corruption's PED pair, its first-person cannon onto its logbook one at
+// GUN_LCTR (1.3 cm rms; Prime's own first-person gun sits as well under it). The gun's +Y, its barrel,
+// runs along GUN_LCTR's +X, its +Z along +Y, its +X along +Z; 1.92 its scale.
+CTransform4f FirstPersonToGun() {
+  return CTransform4f(0.0028572f, 1.9205095f, -0.0671423f, -0.1711159f,
+                      0.0014753f, 0.0671402f, 1.9205111f, -0.0075155f,
+                      1.9216823f, -0.0029070f, -0.0013746f, 0.0045395f);
+}
+
+// The third-person cannon moving (PortDebug::ThirdPersonCannonMoves): the current beam's
+// first-person gun, posed as it is there, at `gun` (GUN_LCTR) as the fit places it, taken from its
+// posed elbow's frame. The elbow's bind is the model's origin, unrotated, so the cannon's own parts
+// move as in first person (the barrel opening for missiles, a beam's shape) and the arm's recoil and
+// sway there (the root, shoulder and elbow moving) are left to the body. Null when it isn't loaded
+// or another model stands for it: the cutscene cannon is drawn then.
+const CGunWeapon* LiveCannon(const CStateManager& mgr, const CTransform4f& gun, CTransform4f& out) {
+  if (!PortDebug::ThirdPersonCannonMoves()) {
+    return nullptr;
+  }
+  const CPlayer* player = mgr.GetPlayer();
+  const CPlayerGun* playerGun = player != nullptr ? player->GetPlayerGun() : nullptr;
+  const CGunWeapon* beam = playerGun != nullptr ? playerGun->PortCurrentBeam() : nullptr;
+  CTransform4f elbow = CTransform4f::Identity();
+  float scale = 0.f;
+  if (beam == nullptr || !beam->PortThirdPersonCannonPose(elbow, scale) || !(scale > 0.f)) {
+    return nullptr;
+  }
+  out = gun * FirstPersonToGun() * CTransform4f::Scale(1.f / scale) * elbow.GetQuickInverse();
+  return beam;
+}
+
+// The cannon at GUN_LCTR (`gun`): the moving one, else the cutscene cannon.
+void DrawCannon(const CStateManager& mgr, const CTransform4f& gun, const CActorLights* lights,
+                const CModelFlags& flags) {
+  CTransform4f liveXf = gun;
+  const CGunWeapon* live = LiveCannon(mgr, gun, liveXf);
+  if (live != nullptr && live->PortDrawThirdPersonCannon(mgr, liveXf, flags, lights)) {
+    return;
+  }
+  if (s.beamData) {
+    s.beamData->Touch(mgr, 0);
+    s.beamData->Render(mgr, gun, lights, flags);
+  }
+}
+
+} // namespace
+
 bool Render(const CStateManager& mgr, const CTransform4f& feet, const CActorLights* lights) {
   if (!Ready()) {
     return false;
@@ -2055,12 +2107,13 @@ bool Render(const CStateManager& mgr, const CTransform4f& feet, const CActorLigh
   const CModelFlags flags = fade < 1.f ? CModelFlags(CModelFlags::kT_Blend, fade) : CModelFlags::Normal();
   s.body->Touch(mgr, 0);
   s.body->Render(mgr, xf, lights, flags);
-  // Prime's cannon at the hand locator, unless a mod's body carries its own.
+  // Prime's cannon at the hand locator, unless a mod's body carries its own: the first-person gun
+  // moving, or the cutscene cannon (DrawCannon). The cutscene cannon's box still gives the bore
+  // (BoreTip), which the moving cannon shares.
   const bool drawGun = s.beamData && !PortDreadSamus::HasOwnCannon(PortDreadSamus::CutsceneBody(s.loadedChar));
   const CTransform4f gun = drawGun ? xf * s.body->GetScaledLocatorTransform("GUN_LCTR") : xf;
   if (drawGun) {
-    s.beamData->Touch(mgr, 0);
-    s.beamData->Render(mgr, gun, lights, flags);
+    DrawCannon(mgr, gun, lights, flags);
   }
   s.muzzle = Muzzle(xf);
   s.muzzleDrawn = true;
@@ -2074,9 +2127,7 @@ bool Render(const CStateManager& mgr, const CTransform4f& feet, const CActorLigh
     });
     if (drawGun) {
       PortShell::Defer(PortShell::kBody, s.beamData->GetBounds(gun), [pmgr, gun, lights, flags] {
-        if (s.beamData) {
-          s.beamData->Render(*pmgr, gun, lights, flags);
-        }
+        DrawCannon(*pmgr, gun, lights, flags);
       });
     }
   } else if (phazon) {

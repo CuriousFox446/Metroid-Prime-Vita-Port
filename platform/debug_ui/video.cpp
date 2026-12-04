@@ -346,6 +346,14 @@ void DrawVideoDisplay() {
       "Plays from behind Samus's shoulder (not the morph ball or cutscenes), showing her\n"
       "body and hiding the arm cannon and helmet. Distance, shoulder and height:\n"
       "console `thirdperson`, or third_person_* in the settings file.");
+  bool cannonMoves = sThirdPersonCannonMoves;
+  if (ImGui::Checkbox("Third-person cannon moves", &cannonMoves)) {
+    SetThirdPersonCannonMoves(cannonMoves);
+  }
+  ImGui::SetItemTooltip(
+      "In third person, Samus's arm cannon is the first-person one, moving as it does\n"
+      "there: the barrel opening for missiles, each beam's own shape. Off: the still\n"
+      "cutscene cannon.");
   bool hideVisorFx = sHideVisorEffects;
   if (ImGui::Checkbox("Hide visor effects", &hideVisorFx)) {
     SetHideVisorEffects(hideVisorFx);

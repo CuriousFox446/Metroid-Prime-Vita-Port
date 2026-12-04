@@ -182,6 +182,9 @@ public:
   // Port: the time scale of a beam change (PortDebug::BeamSwitchSpeed) while one runs
   // (weapon state 0x8), else 1.
   float PortBeamSwitchScale() const;
+  // Port: the beam whose gun the first-person view draws (the third-person body's cannon draws
+  // it too, port_third_person_body.cpp).
+  const CGunWeapon* PortCurrentBeam() const { return x72c_currentBeam; }
 #endif
   void SetPhazonBeamMorph(bool);
   void HandlePhazonBeamChange(CStateManager&);

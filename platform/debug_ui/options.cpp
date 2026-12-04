@@ -731,6 +731,13 @@ bool HideHelmet() {
 
 void SetHideHelmet(bool enabled) { StoreSetting(sHideHelmet, enabled); }
 
+bool ThirdPersonCannonMoves() {
+  EnsureInitialized();
+  return sThirdPersonCannonMoves;
+}
+
+void SetThirdPersonCannonMoves(bool enabled) { StoreSetting(sThirdPersonCannonMoves, enabled); }
+
 bool HideVisorEffects() {
   EnsureInitialized();
   return (sHideVisorEffects || PortPhoto::Active()) && !sOriginalExperience;
