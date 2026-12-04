@@ -276,6 +276,11 @@ public:
   void SetOcclusionState(EOcclusionState state);
   void RemoveStaticGeometry();
   void StartStreamIn(CStateManager& mgr);
+#ifdef TARGET_PC
+  // Port (0.46.0 test 120): the streaming's counts since the last call, for main.cpp's [stream]
+  // line (12 entries; CGameArea.cpp's sPortStreamStats says what each counts). Game thread only.
+  static void PortTakeStreamStats(uint* stats);
+#endif
   int SetChain(CGameArea* next, int chain);
   void AddStaticGeometry();
   bool TransferTokensToARAM();

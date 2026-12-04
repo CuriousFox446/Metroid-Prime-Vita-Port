@@ -765,3 +765,35 @@ CPakFile* CResLoader::GetPakFile(const int idx) const {
   }
   return it->get();
 }
+
+#ifdef TARGET_PC
+void CResLoader::PortTakeLookupState(PortLookupState& out) {
+  out.curPak = x48_curPak != x18_pakLoadedList.end() ? x48_curPak->get() : nullptr;
+  out.cachedId = x4c_cachedResId;
+  out.cachedInfo = x50_cachedResInfo;
+  out.forwardSeek = x54_forwardSeek;
+  out.ok = true;
+  out.pakCount = 0;
+  for (AUTO(it, x18_pakLoadedList.begin()); it != x18_pakLoadedList.end(); ++it) {
+    if (out.pakCount == static_cast< int >(sizeof(out.seeks) / sizeof(out.seeks[0]))) {
+      out.ok = false;
+      break;
+    }
+    out.seeks[out.pakCount++] = it->get()->PortCurrentSeek();
+  }
+}
+
+bool CResLoader::PortLookupState::Same(const PortLookupState& other) const {
+  if (!ok || !other.ok || curPak != other.curPak || cachedId != other.cachedId ||
+      cachedInfo != other.cachedInfo || forwardSeek != other.forwardSeek ||
+      pakCount != other.pakCount) {
+    return false;
+  }
+  for (int i = 0; i < pakCount; ++i) {
+    if (seeks[i] != other.seeks[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+#endif

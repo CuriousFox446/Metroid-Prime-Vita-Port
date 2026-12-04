@@ -59,6 +59,23 @@ public:
   // Port: whether a load of asset finds it, in a loaded PAK or (copied from it) in any PAK on
   // the disc, as PortCustomResource answers loads no loaded PAK can.
   bool PortLoadable(CAssetId asset) { return PortPakResourceExists(asset) || PortCustomResource(asset) != nullptr; }
+  // Port (0.46.0 test 120): all a lookup (FindResource, FindResourceForLoad) can change: the
+  // loaded pak it last found something in, the cached id and entry, the forward-seek flag, and
+  // each loaded pak's seek (an ARAM pak's lookup changes only the cached id and entry). A lookup is
+  // a function of this state and of the paks' tables, so when nothing but lookups of one tag runs
+  // on the loader, one that leaves the state as the one before it left it is a fixed point: the
+  // next leaves it the same again (CGameArea::StartStreamIn).
+  struct PortLookupState {
+    const CPakFile* curPak;
+    CAssetId cachedId;
+    const CPakFile::SResInfo* cachedInfo;
+    bool forwardSeek;
+    bool ok; // false: more loaded paks than `seeks` holds; then the same as no other
+    int pakCount;
+    int seeks[64];
+    bool Same(const PortLookupState& other) const;
+  };
+  void PortTakeLookupState(PortLookupState& out);
 #endif
 
   int GetPakCount() const;

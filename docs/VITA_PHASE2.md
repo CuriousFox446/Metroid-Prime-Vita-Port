@@ -7477,3 +7477,38 @@ This test is test 118 with that undone:
   self-checks, the aim and locator-pose zones, and the [lockon] line.
 - **Comparing:** this log compares with test 117's from its sixth section on, where Reveal map was
   back on, and with test 116's before that.
+
+## 0.46.0 test 120: the streaming
+
+Test 119's probe (243a68d):
+- Exact: 878 orbit searches' lists and 798 kept positions were compared, with no disagreement.
+  Reveal map was on for the whole run.
+- The orbit search, ms a frame (test 117 → 119): Lava Lake 5.07 → 3.39, Phazon Processing Center
+  2.53 → 2.04, Frigate Crash Site 1.31 → 0.79, Hydra 1.54 → 1.32, Monitor Station 1.28 → 1.08.
+  FPS stayed within run-to-run noise.
+- The area streaming showed up. For 15-20 s after entering a room, the step that streams in the
+  next area (CGameArea::StartStreamIn, every tick until that area is loaded) took 1.3-1.7 ms a
+  tick in Lava Lake (5-10 ms a frame), about 5 ms a frame in Ice Ruins West, and 2-4.6 in Main
+  Plaza. The section summaries average it over the whole section, which hid it.
+
+This test, exact:
+- **The area lookups are left out while the loader holds still.** Each tick until an area's
+  dependencies are all loaded, its token loop asked the loader for the area's own resource once for
+  every token still missing, and threw the answer away. Each lookup searches every ARAM pak's
+  table and then the loaded paks', and leaves the loader's state (the current pak, the cached entry,
+  the pak's seek) at the area's entry. Between two missing tokens nothing else touches the loader
+  except a token's first lock (its load starting), and only the game thread runs the loader. So
+  once two lookups in a row leave the same state with no load started between them, the lookups
+  after them change nothing, and they are left out until the next load starts. Each tick starts
+  afresh with every lookup made until the state holds still again.
+- **Self-check.** Every 32nd tick makes all its lookups and compares the loader's state after each
+  one that would have been left out with the state held. A disagreement is logged once ("[stream]
+  the area lookups' self-check disagreed ..."), and every lookup is made from then on.
+- **Measured for the next round.** Zones time the streaming's stages: the prefetches, the
+  dependency list, the token loop, a loaded texture's move to ARAM, a lookup, a load starting, and
+  the area's sections. They also time the area's setup (Validate): its sections waited for, the area
+  built, its objects made, and the state manager told. A [stream] line counts per frame the token
+  loop's runs, its tokens, the missing ones, the textures, the lookups made and left out, the loads
+  started, the ticks on the sections and the areas set up, with the self-check's counts.
+- **probe.txt sets MP_LOG_DOORS=1**, which logs each area's streaming (when it starts, how many
+  loads it starts, when its dependencies are all loaded, when it is set up) and the doors' waits.

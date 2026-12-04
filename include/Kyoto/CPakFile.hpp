@@ -69,6 +69,11 @@ public:
 
   bool IsARAMPak() const { return x28_25_aramFile; }
   bool IsStashedInARAM() const { return x28_27_stashedInARAM; }
+#ifdef TARGET_PC
+  // Port (0.46.0 test 120): the seek a load's lookup places its nearest copy by, for
+  // CResLoader::PortTakeLookupState.
+  int PortCurrentSeek() const { return x84_currentSeek; }
+#endif
 
   const rstl::vector< rstl::pair< rstl::string, SObjectTag > >& GetStringToObjectList() const {
     return x54_nameList;

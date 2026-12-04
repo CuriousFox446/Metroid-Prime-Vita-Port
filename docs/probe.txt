@@ -39,6 +39,10 @@ MP_FPS_CAP=0
 # off, and without the line the run leaves your own setting as it is.
 MP_PROBE_REVEAL=1
 
+# Each area's streaming logged (0.46.0 test 120): when it starts, how many loads it starts, when its
+# dependencies are all loaded and when it is set up; and the doors' waits. For this run only.
+MP_LOG_DOORS=1
+
 # The game's first room, until it plays.
 settle
 

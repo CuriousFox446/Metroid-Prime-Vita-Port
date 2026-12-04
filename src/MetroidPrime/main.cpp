@@ -82,6 +82,7 @@ extern bool PortSmokeFrame(unsigned frame);
 #include "MetroidPrime/CExplosion.hpp"
 #include "MetroidPrime/CParticleDatabase.hpp"
 #include "MetroidPrime/CGameCollision.hpp"
+#include "MetroidPrime/CGameArea.hpp"
 #include "WorldFormat/CMetroidAreaCollider.hpp"
 #include "Kyoto/Graphics/CMoviePlayer.hpp"
 #include "MetroidPrime/ScriptObjects/CScriptEffect.hpp"
@@ -1519,6 +1520,25 @@ int CMain::RsMain(int argc, const char* const* argv) {
                              s[0] / frames, s[1] / frames, s[2] / frames, s[3] / frames, s[4], s[5],
                              s[6] / frames, s[7] / frames, s[8] / frames, s[9] / frames, s[10] / frames,
                              s[11] / frames, s[12] / frames, s[13] / frames);
+            }
+            {
+              // 0.46.0 test 120: the area streaming (CGameArea::PortTakeStreamStats). Each tick until
+              // an area's dependencies are all loaded, its token loop walks them, hands the loaded
+              // textures to ARAM, and asks the loader for the area's own resource once for each
+              // missing token (left out now while the loader holds still); then the area's sections
+              // are read, a part a tick, and the area is set up. Only windows with streaming in them.
+              uint s[12];
+              CGameArea::PortTakeStreamStats(s);
+              if (s[0] != 0 || s[7] != 0 || s[8] != 0) {
+                PortLog::Write("[stream] per frame: the token loop ran %.2f times over %.1f tokens (%.1f missing, "
+                               "%.1f loaded textures handed to ARAM), %.1f area lookups made for the missing ones "
+                               "and %.1f left out (the loader holding still), %.2f loads started; %.2f ticks past "
+                               "the tokens (the area's sections), %.3f areas set up (self-check: %u ticks with "
+                               "every lookup made, %u lookups compared%s)\n",
+                               s[0] / frames, s[1] / frames, s[3] / frames, s[2] / frames, s[4] / frames,
+                               s[5] / frames, s[6] / frames, s[7] / frames, s[8] / frames, s[9], s[10],
+                               s[11] != 0 ? "; turned off after a disagreement" : "");
+              }
             }
             {
               // 0.46.0 test 103: the playing movies' frames shown and decoded, and what held them

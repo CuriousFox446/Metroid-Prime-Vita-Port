@@ -23,7 +23,9 @@
 #include "WorldFormat/CPVSAreaSet.hpp"
 
 #ifdef TARGET_PC
+#include "port_log.h"
 #include "port_pipeline_context.h"
+#include "port_profile.h"
 #include "port_randomizer.h"
 #include "port_room_effects.h"
 #include "port_room_geo.h"
@@ -55,7 +57,22 @@ long long PortAreaLoadMs(int area) {
              std::chrono::steady_clock::now() - it->second)
       .count();
 }
+
+// 0.46.0 test 120: the streaming's counts for the [stream] line (CGameArea::PortTakeStreamStats):
+//  0 ticks the token loop ran, 1 tokens it walked, 2 loaded textures handed to ARAM (MakeSwappable,
+//  LoadToARAM), 3 missing tokens, 4 area lookups made for them, 5 area lookups left out (the
+//  loader holding still), 6 loads started (a missing token's first Lock), 7 ticks past the tokens
+//  (the area's sections, StartStreamingMainArea), 8 areas set up (Validate), 9 self-check ticks
+//  (every lookup made), 10 lookups compared there; 11 (when taken) whether a disagreement turned
+//  the cut off. Game thread only.
+uint sPortStreamStats[12];
+uint sPortLookupTicks = 0;
+bool sPortLookupOnceOff = false;
 } // namespace
+#endif
+#ifndef TARGET_PC
+#define PORT_ZONE_TIMED(name)
+#define PORT_ZONE_SPARSE(name)
 #endif
 
 #define ROUND_UP_32(val) (((val) + 31) & ~31)
@@ -546,14 +563,22 @@ void CGameArea::PostConstructArea() {
 
 void CGameArea::Validate(CStateManager& mgr) {
   if (!xf0_24_postConstructed) {
-    while (StartStreamingMainArea()) {
-    }
-    for (AUTO(it, xf8_loadTransactions.begin()); it != xf8_loadTransactions.end(); ++it) {
-      if (it->get() != nullptr) {
-        (*it)->WaitUntilComplete();
+    PORT_ZONE_TIMED("area setup: all of it (Validate)");
+#ifdef TARGET_PC
+    ++sPortStreamStats[8];
+#endif
+    {
+      PORT_ZONE_TIMED("area setup: the sections read and waited for");
+      while (StartStreamingMainArea()) {
+      }
+      for (AUTO(it, xf8_loadTransactions.begin()); it != xf8_loadTransactions.end(); ++it) {
+        if (it->get() != nullptr) {
+          (*it)->WaitUntilComplete();
+        }
       }
     }
     if (xdc_tokens.empty()) {
+      PORT_ZONE_TIMED("area setup: its dependencies loaded at once (not streamed)");
       VerifyTokenList(mgr);
       for (AUTO(it, xdc_tokens.begin()); it != xdc_tokens.end(); ++it) {
         it->Lock();
@@ -565,11 +590,17 @@ void CGameArea::Validate(CStateManager& mgr) {
     }
     xf8_loadTransactions.clear();
     xf4_phase = kP_LoadHeader;
-    PostConstructArea();
+    {
+      PORT_ZONE_TIMED("area setup: the area built (PostConstructArea)");
+      PostConstructArea();
+    }
     if (x4_selfIdx != kInvalidAreaId) {
       mgr.World()->MoveAreaToChain3(x4_selfIdx);
     }
-    LoadScriptObjects(mgr);
+    {
+      PORT_ZONE_TIMED("area setup: its objects made (LoadScriptObjects)");
+      LoadScriptObjects(mgr);
+    }
     if (x12c_postConstructed->xa0_pvs.get() != nullptr &&
         x12c_postConstructed->x1108_29_pvsHasActors) {
       for (int i = 0; i < x12c_postConstructed->xa0_pvs->GetNumActors(); ++i) {
@@ -592,7 +623,10 @@ void CGameArea::Validate(CStateManager& mgr) {
       sPortAreaLoadStart.erase(x4_selfIdx.Value());
     }
 #endif
-    mgr.AreaLoaded(GetId());
+    {
+      PORT_ZONE_TIMED("area setup: the state manager told (AreaLoaded)");
+      mgr.AreaLoaded(GetId());
+    }
   }
 }
 
@@ -689,6 +723,16 @@ void CGameArea::LoadScriptObjects(CStateManager& mgr) {
 #endif
 }
 
+#ifdef TARGET_PC
+void CGameArea::PortTakeStreamStats(uint* stats) {
+  for (int i = 0; i < 12; ++i) {
+    stats[i] = sPortStreamStats[i];
+    sPortStreamStats[i] = 0;
+  }
+  stats[11] = sPortLookupOnceOff ? 1 : 0;
+}
+#endif
+
 void CGameArea::StartStreamIn(CStateManager& mgr) {
   bool fullyInitialized = mgr.IsFullyInitialized();
   if (!xf0_24_postConstructed && !xf0_27_loadPaused) {
@@ -698,28 +742,64 @@ void CGameArea::StartStreamIn(CStateManager& mgr) {
       std::fprintf(stderr, "MP area %d (MREA %08X) stream start\n", x4_selfIdx.Value(),
                    static_cast< uint >(x84_mrea));
     }
-    // The Remastered room geometry's file is read and parsed while the area streams in.
-    PortRoomGeo::Prefetch(static_cast< uint32_t >(x84_mrea));
-    // A lazy pipeline cache builds the pipelines this area drew last time, in the background, then
-    // (once per world) every other area's of this world, so a door opened later finds them built.
-    if (const CWorld* world = mgr.GetWorld()) {
-      const uint32_t mlvl = static_cast< uint32_t >(world->IGetWorldAssetId());
-      aurora_pipeline_prefetch(PortPipelineAreaContext(mlvl, x4_selfIdx.Value()));
-      static uint32_t sPrefetchedWorld = 0xFFFFFFFFu;
-      if (mlvl != sPrefetchedWorld) {
-        sPrefetchedWorld = mlvl;
-        aurora_pipeline_prefetch(AURORA_PIPELINE_CONTEXT_WORLD(mlvl));
+    {
+      PORT_ZONE_TIMED("streaming: the prefetches (room geometry, pipelines)");
+      // The Remastered room geometry's file is read and parsed while the area streams in.
+      PortRoomGeo::Prefetch(static_cast< uint32_t >(x84_mrea));
+      // A lazy pipeline cache builds the pipelines this area drew last time, in the background, then
+      // (once per world) every other area's of this world, so a door opened later finds them built.
+      if (const CWorld* world = mgr.GetWorld()) {
+        const uint32_t mlvl = static_cast< uint32_t >(world->IGetWorldAssetId());
+        aurora_pipeline_prefetch(PortPipelineAreaContext(mlvl, x4_selfIdx.Value()));
+        static uint32_t sPrefetchedWorld = 0xFFFFFFFFu;
+        if (mlvl != sPrefetchedWorld) {
+          sPrefetchedWorld = mlvl;
+          aurora_pipeline_prefetch(AURORA_PIPELINE_CONTEXT_WORLD(mlvl));
+        }
       }
     }
 #endif
-    VerifyTokenList(mgr);
+    {
+      PORT_ZONE_TIMED("streaming: the dependency list (VerifyTokenList)");
+      VerifyTokenList(mgr);
+    }
     if (!xf0_26_tokensReady) {
       int notLoaded = 0;
+#ifdef TARGET_PC
+      PORT_ZONE_TIMED("streaming: the tokens checked (each tick until all are loaded)");
+      // 0.46.0 test 120: each missing token asked the loader for the area's own resource
+      // (FindResource('MREA'), its answer unused): a lookup through every ARAM pak's table, then
+      // the loaded paks', which leaves the loader's state (the current pak, the cached id and entry,
+      // the forward-seek flag, the pak's seek) at the area's entry. The lookup is a function of that
+      // state (CResLoader::PortLookupState) and of the paks' tables. Between two missing tokens
+      // nothing else here runs on the loader but a token's first Lock (its load starting): a
+      // loaded token's Lock and texture calls and a held token's Lock touch nothing of it, and
+      // only the game thread runs the loader. So once two lookups in a row leave the same state
+      // with no first Lock between them, the state holds still, and the lookups after them are
+      // left out until the next first Lock; each tick starts from none left out. Every 32nd tick
+      // makes all its lookups, and compares the state after each that would have been left out
+      // with the one held; a disagreement is logged once, and every lookup is made from then on.
+      uint* const stats = sPortStreamStats;
+      ++stats[0];
+      stats[1] += static_cast< uint >(xdc_tokens.size());
+      const bool selfCheck = !sPortLookupOnceOff && (++sPortLookupTicks & 31) == 0;
+      if (selfCheck) {
+        ++stats[9];
+      }
+      int lookupsSame = 0; // 0: no state held; 1: one held; 2: two lookups in a row left it
+      int loadsStarted = 0;
+      CResLoader& loader = gpResourceFactory->GetResLoader();
+      CResLoader::PortLookupState held = {};
+#endif
       for (int i = 0; i < xdc_tokens.size(); ++i) {
         CToken& token = xdc_tokens[i];
         if (token.IsLoaded()) {
           token.Lock();
           if (token.GetReferenceType() == 'TXTR') {
+#ifdef TARGET_PC
+            PORT_ZONE_SPARSE("streaming: a loaded texture's ARAM move (MakeSwappable, LoadToARAM)");
+            ++stats[2];
+#endif
             TToken< CTexture > textureToken(token);
             CTexture* texture = textureToken.GetT();
             texture->MakeSwappable();
@@ -728,11 +808,60 @@ void CGameArea::StartStreamIn(CStateManager& mgr) {
             }
           }
         } else {
+#ifdef TARGET_PC
+          ++stats[3];
+          // A held token's Lock does nothing (CToken::Lock checks x4_lockHeld).
+          const bool locked = token.IsLocked();
+          if (lookupsSame == 2 && !selfCheck && !sPortLookupOnceOff) {
+            ++stats[5];
+          } else {
+            {
+              PORT_ZONE_SPARSE("streaming: a missing token's area lookup (FindResource)");
+              loader.FindResource(SObjectTag('MREA', x84_mrea));
+            }
+            ++stats[4];
+            if (!sPortLookupOnceOff && (locked || lookupsSame == 2)) {
+              CResLoader::PortLookupState now;
+              loader.PortTakeLookupState(now);
+              if (lookupsSame == 2) {
+                ++stats[10];
+                if (!now.Same(held)) {
+                  sPortLookupOnceOff = true;
+                  lookupsSame = 0;
+                  PortLog::Write("[stream] the area lookups' self-check disagreed (area %d, MREA %08X, token "
+                                 "%d of %d): the loader's state after a lookup that would have been left out "
+                                 "was not the one held; every lookup is made from now on\n",
+                                 x4_selfIdx.Value(), static_cast< uint >(x84_mrea), i,
+                                 static_cast< int >(xdc_tokens.size()));
+                }
+              } else if (lookupsSame == 1 && now.Same(held)) {
+                lookupsSame = 2;
+              } else {
+                held = now;
+                lookupsSame = now.ok ? 1 : 0;
+              }
+            }
+          }
+          if (!locked) {
+            PORT_ZONE_TIMED("streaming: a missing token's load started (its first Lock)");
+            ++stats[6];
+            ++loadsStarted;
+            lookupsSame = 0;
+            token.Lock();
+          }
+#else
           gpResourceFactory->GetResLoader().FindResource(SObjectTag('MREA', x84_mrea));
           token.Lock();
+#endif
           ++notLoaded;
         }
       }
+#ifdef TARGET_PC
+      if (loadsStarted != 0 && PortAreaLogEnabled()) {
+        std::fprintf(stderr, "MP area %d: %d loads started (%d of %d tokens missing)\n", x4_selfIdx.Value(),
+                     loadsStarted, notLoaded, static_cast< int >(xdc_tokens.size()));
+      }
+#endif
       if (notLoaded == 0) {
         xf0_26_tokensReady = true;
 #ifdef TARGET_PC
@@ -745,7 +874,13 @@ void CGameArea::StartStreamIn(CStateManager& mgr) {
         return;
       }
     }
-    StartStreamingMainArea();
+    {
+      PORT_ZONE_TIMED("streaming: the area's sections (StartStreamingMainArea)");
+#ifdef TARGET_PC
+      ++sPortStreamStats[7];
+#endif
+      StartStreamingMainArea();
+    }
     if (xf4_phase == kP_WaitForFinish) {
       CullDeadAreaRequests();
       if (xf8_loadTransactions.empty()) {
