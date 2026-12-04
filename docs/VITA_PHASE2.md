@@ -7589,3 +7589,43 @@ This test:
   textures touched (third person leaves out the gun's TouchModel). While the gun isn't loaded, or
   another model stands for it (Dread or marine cannon), or with the setting off, the cutscene
   cannon is drawn as before; its box still gives the bore (BoreTip).
+
+## 0.46.0 test 123: the cannon's other side (third-person cannon moves)
+
+The user, on test 122 with ped-suit: "I see the problem with Corruption's arm cannon, it isn't fully
+rendered", then "It's a "Third-person cannon moves" problem" and "The "Third-person cannon moves"
+also affects the default arm cannon too". With that setting third person draws the current beam's
+first-person gun, which is modelled only where the first-person camera looks: its outer right side
+and much of its underside have no faces (Prime's own gun lacks 19% of its cutscene cannon's
+surface, Corruption's 15%), so the cannon showed its inside there. The user's idea: "mirroring the
+left side of the surface to the right side should fix it since the "Third-person cannon moves"
+option uses the first person model, the right side is normally not seen."
+
+This test (port_cannon_fill.h/.cpp, port_cannon_fill_disc.cpp):
+- **Each first-person cannon gets its own left side mirrored onto its missing right side**, at mod
+  load: Prime's arm cannon (19AE626C on skin 7281CDBA) and the Echoes cannon variant (921D7CFD on
+  82BBE19C, when a mod serves both), each from the mod that serves it or the disc. Every triangle of
+  the model is mirrored about x = 0 of the gun's space (where its nozzles and rings are centred),
+  winding reversed. It is left out when it faces the first-person eye (-0.25, -0.30, 0.35) or the
+  barrel's axis (inward), and kept only where the right side has nothing: of its centre and the three
+  points halfway to its corners, fewer than two meet a surface of the model within 8 mm behind or
+  2 cm in front along its normal. Each kept triangle goes into its source's surface (the same
+  material and UVs; the mirrored positions and normals as new vertices, deduplicated per rider).
+- **What it rides on**: the weights of the model's nearest vertex; within 1.2 cm of the parts that
+  open for missiles (gNozTopLeft/TopRight/BotLeft/BotRight_SDK, gRing1-3_SDK, gCenterExt_SDK) the
+  nearest vertex of the closest moving triangle, so it opens with them; otherwise never on them (the
+  nearest vertex of the parts that stay). The skin gets a run per rider, copying its weights.
+- **A cannon already whole is left as it is**: under 3% of its area missing (ped-suit's own fill
+  from the logbook cannon: 0.3%). So is one this cannot read (8-bit or direct indices, matrix
+  indices, a skin not covering its positions), logged.
+- **Made once**, into `<user folder>/generated/cannon-fill/<model id>/` (the model, its skin, and a
+  stamp written last: the generator's version, the disc and each source's mod, size and CRC), and
+  served as a layer over the mods; a later boot only checks the stamp. Not in the original
+  experience, nor while mods are suspended. Logged as `cannon fill: ...`.
+
+Prime's gun: 189 of its 1552 triangles mirrored in (10.4% of the mirrored area was missing), 19 of
+them riding on the opening parts, 370 vertices added. Corruption's (ped-suit): 227 of 1710 (8.1%),
+26, 461. Echoes': 164 of 1478 (7.4%), 19, 334. First person never sees them: the ones facing its eye
+are never added and the rest are back faces there (the gun draws with kCM_Front). Checked on the PC
+with a harness over the same code: identical to the Python preview in third person, and a second
+pass adds nothing.

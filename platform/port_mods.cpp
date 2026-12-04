@@ -8,6 +8,7 @@
 #include "port_strings.h"
 #include "port_paths.h"
 #include "port_ball_looks.h"
+#include "port_cannon_fill.h"
 #include "port_suit_colours.h"
 #include "port_remastered_storage.h"
 
@@ -1512,6 +1513,14 @@ void Initialize() {
     if (!sEchoesGuns.empty()) {
       PortLog::Write("mods: %s serves the arm cannon of %zu beam(s)\n", PortEchoesSuits::kModName, sEchoesGuns.size());
     }
+  }
+
+  // The arm cannon closed for third person (port_cannon_fill.h, 0.46.0 test 123): Prime's and the
+  // Echoes variant's, from whichever mod serves them or the disc, their missing outer side mirrored
+  // in from their own other side. Last of the layers, so it takes the models the game would load, and
+  // after the bookkeeping above, which goes by the mods' names.
+  if (!sSuspended && !PortDebug::OriginalExperience()) {
+    PortCannonFill::Collect(loose);
   }
 
   // Which loose resources each PAK takes. Ids no PAK holds are added to
