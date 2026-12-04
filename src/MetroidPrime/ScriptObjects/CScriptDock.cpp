@@ -6,6 +6,13 @@
 #include "MetroidPrime/Player/CPlayer.hpp"
 #include "MetroidPrime/ScriptObjects/CScriptDoor.hpp"
 
+#ifdef TARGET_PC
+#include "port_profile.h"
+#endif
+#ifndef TARGET_PC
+#define PORT_ZONE_HITCH(name)
+#endif
+
 CScriptDock::CScriptDock(TUniqueId uid, const rstl::string& name, const CEntityInfo& info,
                          const CVector3f& position, const CVector3f& extent, int dock, TAreaId area,
                          bool active, int dockReferenceCount, bool loadConnected)
@@ -62,6 +69,7 @@ void CWorld::PropogateAreaChain(CGameArea::EOcclusionState state, CGameArea* are
   if (state == area->GetOcclusionState()) {
     return;
   }
+  PORT_ZONE_HITCH("door: an area made visible or hidden, the others told (PropogateAreaChain)");
 
   if (state == CGameArea::kOS_Visible) {
     area->SetOcclusionState(CGameArea::kOS_Visible);

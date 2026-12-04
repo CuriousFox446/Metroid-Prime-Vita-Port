@@ -36,6 +36,9 @@ void shutdown();
 bool begin_frame();
 void end_frame(EndFrameCallback callback);
 uint32_t current_frame() noexcept;
+// 0.46.0 test 121: the id of the frame begin_frame last began, and end_frame last ended (0: none yet).
+uint64_t last_begun_frame_id() noexcept;
+uint64_t last_ended_frame_id() noexcept;
 void after_submit() noexcept;
 void gpu_synchronize();
 void after_present() noexcept;

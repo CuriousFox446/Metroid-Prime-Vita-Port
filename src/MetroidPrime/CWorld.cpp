@@ -50,6 +50,7 @@ bool PortWarpKeepsMusic(); // CStateManager.cpp
 #endif
 #ifndef TARGET_PC
 #define PORT_ZONE_TIMED(name)
+#define PORT_ZONE_HITCH(name)
 #endif
 
 CGameArea::CConstChainIterator CWorld::skGlobalEnd;
@@ -316,7 +317,7 @@ void CWorld::TravelToArea(const TAreaId& aid, CStateManager& mgr, EAreaTravelTyp
   CGameArea* toDeallocateAreas = x48_chainHeads[0];
   {
     // 0.46.0 test 85: where a tick's travel goes (Magmoor's Lava Lake: 1.3 ms a tick in test 84).
-    PORT_ZONE_TIMED("travel: deallocations (Invalidate)");
+    PORT_ZONE_HITCH("travel: deallocations (Invalidate)");
     while (toDeallocateAreas) {
       if (toDeallocateAreas->Invalidate(&mgr)) {
         MoveToChain(toDeallocateAreas, kC_Deallocated);
@@ -343,7 +344,7 @@ void CWorld::TravelToArea(const TAreaId& aid, CStateManager& mgr, EAreaTravelTyp
   if (area->GetCurChain() != kC_AliveJudgement)
     x70_24_currentAreaNeedsAllocation = true;
   {
-    PORT_ZONE_TIMED("travel: the area validated and visible");
+    PORT_ZONE_HITCH("travel: the area validated and visible");
     area->Validate(mgr);
     MoveToChain(area, kC_Alive);
     area->SetOcclusionState(CGameArea::kOS_Visible);
@@ -382,7 +383,7 @@ void CWorld::TravelToArea(const TAreaId& aid, CStateManager& mgr, EAreaTravelTyp
 
   toDeallocateAreas = x48_chainHeads[0];
   {
-    PORT_ZONE_TIMED("travel: static geometry removed (RemoveStaticGeometry)");
+    PORT_ZONE_HITCH("travel: static geometry removed (RemoveStaticGeometry)");
     while (toDeallocateAreas) {
       toDeallocateAreas->RemoveStaticGeometry();
       toDeallocateAreas = toDeallocateAreas->GetNext();
@@ -405,7 +406,7 @@ void CWorld::TravelToArea(const TAreaId& aid, CStateManager& mgr, EAreaTravelTyp
   }
 #endif
   if (!toStreamCount && otherLoadArea && !x70_25_loadPaused) {
-    PORT_ZONE_TIMED("travel: streaming in (StartStreamIn)");
+    PORT_ZONE_HITCH("travel: streaming in (StartStreamIn)");
     otherLoadArea->StartStreamIn(mgr);
   }
 

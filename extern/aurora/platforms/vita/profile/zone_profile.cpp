@@ -35,6 +35,9 @@ uint32_t g_spanSkip = 0;
 uint64_t g_spanFrames = 0;
 uint32_t g_spanWindows = 0;
 
+// 0.46.0 test 121: the hitch zones' sites (HitchZone), linked on the main thread on their first use.
+HitchSite* g_hitchSites = nullptr;
+
 bool ReadEnabled() {
   const char* value = std::getenv("MP_PROFILE");
   return value != nullptr && value[0] != '\0' && std::strcmp(value, "0") != 0;
@@ -256,6 +259,63 @@ void EndSpan(const char* label, void (*write)(const char* line)) noexcept {
                   static_cast<double>(other[i].ns) / 1e6 * perFrame, static_cast<double>(other[i].calls) * perFrame,
                   other[i].name);
     write(line);
+  }
+}
+
+void LinkHitch(HitchSite& site) noexcept {
+  site.linked = true;
+  site.next = g_hitchSites;
+  g_hitchSites = &site;
+}
+
+uint64_t HitchMax() noexcept {
+  uint64_t most = 0;
+  for (const HitchSite* site = g_hitchSites; site != nullptr; site = site->next) {
+    most = std::max(most, site->frameNs);
+  }
+  return most;
+}
+
+void TakeHitch(char* out, size_t size, uint64_t floorNs) noexcept {
+  if (out != nullptr && size != 0) {
+    out[0] = '\0';
+    constexpr uint32_t kTop = 16;
+    HitchSite* top[kTop];
+    uint32_t count = 0;
+    for (HitchSite* site = g_hitchSites; site != nullptr; site = site->next) {
+      if (site->frameCalls == 0 || site->frameNs < floorNs) {
+        continue;
+      }
+      uint32_t at;
+      if (count < kTop) {
+        at = count++;
+      } else if (site->frameNs > top[kTop - 1]->frameNs) {
+        at = kTop - 1;
+      } else {
+        continue;
+      }
+      while (at > 0 && top[at - 1]->frameNs < site->frameNs) {
+        top[at] = top[at - 1];
+        --at;
+      }
+      top[at] = site;
+    }
+    size_t used = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+      const int n = std::snprintf(out + used, size - used, "%s%s %.1f (%u)", i == 0 ? "" : ", ", top[i]->name,
+                                  static_cast<double>(top[i]->frameNs) / 1e6, top[i]->frameCalls);
+      if (n < 0 || used + static_cast<size_t>(n) >= size) {
+        if (size >= 4) {
+          std::memcpy(out + size - 4, "...", 4);
+        }
+        break;
+      }
+      used += static_cast<size_t>(n);
+    }
+  }
+  for (HitchSite* site = g_hitchSites; site != nullptr; site = site->next) {
+    site->frameNs = 0;
+    site->frameCalls = 0;
   }
 }
 

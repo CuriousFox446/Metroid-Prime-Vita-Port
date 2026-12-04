@@ -14,6 +14,7 @@
 // Calls are always counted exactly.
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 
 namespace vita_profile {
@@ -198,6 +199,64 @@ private:
   uint64_t m_start = 0;
 };
 
+// 0.46.0 test 121 ("the door stutter"): a zone timed at every call, as ExactZone, whose main-thread
+// time also goes to the frame's [hitch] line (main.cpp, TakeHitch): for the rare dear stages a long
+// frame is looked into for (an area's setup, a door's room made visible, a resource made at once).
+// Its frame totals are the main thread's alone, kept beside the call site, and linked into a list of
+// their own on their first use there.
+struct HitchSite {
+  const char* name;
+  uint64_t frameNs = 0;
+  uint32_t frameCalls = 0;
+  bool linked = false;
+  HitchSite* next = nullptr;
+
+  explicit HitchSite(const char* siteName) noexcept : name(siteName) {}
+};
+// Main thread.
+void LinkHitch(HitchSite& site) noexcept;
+
+class HitchZone {
+public:
+  HitchZone(Site& site, HitchSite& hitch) noexcept : m_site(Enabled() ? &site : nullptr), m_hitch(&hitch) {
+    if (m_site != nullptr && !site.linked.load(std::memory_order_acquire)) {
+      Link(site);
+    }
+    m_start = NowNs();
+  }
+  ~HitchZone() {
+    const uint64_t elapsed = NowNs() - m_start;
+    const bool main = IsMainThread();
+    if (m_site != nullptr) {
+      (main ? m_site->mainCalls : m_site->otherCalls).fetch_add(1, std::memory_order_relaxed);
+      (main ? m_site->mainNs : m_site->otherNs).fetch_add(elapsed, std::memory_order_relaxed);
+      (main ? m_site->mainExact : m_site->otherExact).fetch_add(1, std::memory_order_relaxed);
+    }
+    if (main) {
+      if (!m_hitch->linked) {
+        LinkHitch(*m_hitch);
+      }
+      m_hitch->frameNs += elapsed;
+      ++m_hitch->frameCalls;
+    }
+  }
+  HitchZone(const HitchZone&) = delete;
+  HitchZone& operator=(const HitchZone&) = delete;
+
+private:
+  Site* m_site;
+  HitchSite* m_hitch;
+  uint64_t m_start = 0;
+};
+
+// 0.46.0 test 121: the most a hitch zone's site took on the main thread this frame (zones nest, so
+// this is the outermost's), its totals left as they are.
+uint64_t HitchMax() noexcept;
+// 0.46.0 test 121: with `out`, this frame's hitch zones over `floorNs`, the most first (at most 16),
+// written there as "name ms (calls)" items joined by ", " (cut short at `size`, "..." at the end);
+// every site's frame totals cleared either way. Main thread, once a frame.
+void TakeHitch(char* out, size_t size, uint64_t floorNs) noexcept;
+
 } // namespace vita_profile
 
 #define VITA_ZONE_CAT2(a, b) a##b
@@ -213,4 +272,12 @@ private:
   static uint32_t VITA_ZONE_CAT(vitaZoneCount_, __LINE__) = 0;                                                         \
   ::vita_profile::SparseZone VITA_ZONE_CAT(vitaZone_, __LINE__) {                                                      \
     VITA_ZONE_CAT(vitaZoneSite_, __LINE__), VITA_ZONE_CAT(vitaZoneCount_, __LINE__)                                    \
+  }
+// 0.46.0 test 121: a hitch zone (HitchZone): timed at every call, its main-thread time also in the
+// frame's [hitch] line.
+#define VITA_ZONE_HITCH(name)                                                                                          \
+  static ::vita_profile::Site VITA_ZONE_CAT(vitaZoneSite_, __LINE__){name};                                            \
+  static ::vita_profile::HitchSite VITA_ZONE_CAT(vitaHitchSite_, __LINE__){name};                                      \
+  ::vita_profile::HitchZone VITA_ZONE_CAT(vitaZone_, __LINE__) {                                                       \
+    VITA_ZONE_CAT(vitaZoneSite_, __LINE__), VITA_ZONE_CAT(vitaHitchSite_, __LINE__)                                    \
   }

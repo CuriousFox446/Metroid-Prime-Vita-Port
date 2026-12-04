@@ -7512,3 +7512,52 @@ This test, exact:
   started, the ticks on the sections and the areas set up, with the self-check's counts.
 - **probe.txt sets MP_LOG_DOORS=1**, which logs each area's streaming (when it starts, how many
   loads it starts, when its dependencies are all loaded, when it is set up) and the doors' waits.
+
+## 0.46.0 test 121: the door stutter
+
+Test 120's runs (47faea4), the probe and a run through doors ("there was always a stutter when a door
+opens"):
+- Exact: of 427,908 missing-token lookups, 25,277 were made and 402,626 (94%) left out; the
+  self-check compared 12,857 with no disagreement (the door run 11,200, none).
+- Lava Lake's streaming fell from 9-10 ms a frame to 2.2-3.0. Sections: Lava Lake 9.8 → 10.3 FPS,
+  Ice Ruins West 11.7 → 12.4, Phazon Processing Center 12.3 → 13.1, Hydra 12.1 → 12.4.
+- The door stutter is real, in two parts at 222 MHz:
+  - An area's setup runs in one tick once it has streamed in (CGameArea::Validate): 20-106 ms,
+    mostly its objects made (13-58 ms) and the area built (13-48 ms). A door shot before its room
+    has loaded waits for it, and the setup lands right before the door opens.
+  - The room behind a closed door is never drawn, so its first frame is first-time work on the FIFO
+    thread: display lists decoded (100-1,900 a door, 0.2-0.37 ms each), materials worked out
+    (300-2,300, 0.05-0.14 ms each), sometimes textures made. Door windows drop from 40-47 FPS to
+    17-33, with one to three frames of four ticks or more.
+  - The log only had per-second totals, which can't show how much of this lands in one frame, or
+    on which thread.
+
+This test:
+- **[hitch] lines, frame by frame.** A frame past the usual (an average of the frames that were not
+  long) by 25 ms and by six tenths of the usual, or one whose watched stages took 10 ms or more, is
+  logged as a [hitch] line, at most 8 a second. The line gives the frame's parts as [split]'s, its
+  ticks and the longest one, BeginScene's two waits (the FIFO thread ending the frame before, a
+  frame slot), the gfx frame it began, and its watched stages over 0.5 ms.
+- **[hitch fifo] and [hitch render] lines.** The FIFO thread and the render worker log their own
+  long frames under the same gfx frame id: their busy time against their usual, and the first-time
+  work done in the frame. For the FIFO thread that is display lists decoded, materials worked out
+  and textures made. For the render worker it is programs linked (from the card or compiled) and
+  shaders vitaGL compiled for itself. A frame with 8 ms or more of that work is logged too. Each
+  piece of work is timed where it happens; a texture made for a material counts as a texture only.
+- **Watched stages** (PORT_ZONE_HITCH: timed at every call, also in [zones]):
+  - the area's setup (Validate) and its parts;
+  - inside PostConstructArea: the render octree, the script's patch, the collision, the BSP tree,
+    the lights, the PVS, the path, and the geometry's ARAM tokens;
+  - its objects: each layer's, the Remastered effect actors, and InitScriptObjects;
+  - a door's room made visible: PropogateAreaChain, its textures back in main memory, its geometry
+    back from ARAM, its model instances, and the renderer's models, textures and resident lists;
+    another area's occlusion change;
+  - the streaming's stages, the travel's, and a resource needed at once or made once loaded.
+- **[setup] lines.** One per area set up: its objects by type (what each type's took, the most
+  first) and the time telling them they are in the area.
+- **The streaming's texture hand-off, exact.** The token loop handed each loaded texture to ARAM
+  through a TToken copy of the area's own token. The copy took a reference and a lock and gave both
+  back at once. With the area's own reference and lock held, neither count came near 0, so the copy
+  changed nothing but the time. The texture now comes from the area's token itself, the same object
+  through the same call. The same applies when an area's textures are moved back from ARAM or out to
+  it.

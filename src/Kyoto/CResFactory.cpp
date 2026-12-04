@@ -14,10 +14,15 @@
 #ifdef TARGET_PC
 #include "Kyoto/CPakFile.hpp"
 #include "port_log.h"
+#include "port_profile.h"
 
 #include <cstring>
 #include <exception>
 #include <stdexcept>
+#endif
+
+#ifndef TARGET_PC
+#define PORT_ZONE_HITCH(name)
 #endif
 
 static const int kDecompChunkSize = 4096;
@@ -82,6 +87,7 @@ CResFactory::LoadList::iterator CResFactory::FindInLoadList(const SObjectTag& ta
 }
 
 rstl::auto_ptr< IObj > CResFactory::Build(const SObjectTag& tag, const CVParamTransfer& params) {
+  PORT_ZONE_HITCH("resources: one needed at once (CResFactory::Build)");
   AUTO(it, FindInLoadList(tag));
   if (it != x84_loadList.end()) {
     IObj** target = it->x10_target;
@@ -258,6 +264,7 @@ bool CResFactory::PumpResource(const LoadList::iterator& it, uint time) {
     }
     try {
 #endif
+    PORT_ZONE_HITCH("resources: a loaded one made (MakeObjectFromMemory)");
     *data.x10_target =
         x5c_factoryMgr
             .MakeObjectFromMemory(data.x0_tag, data.x14_buffer.release(), data.x2c_size,

@@ -546,19 +546,26 @@ void CCubeRenderer::AddStaticGeometry(const rstl::vector< CMetroidModelInstance 
     rstl::auto_ptr< rstl::vector< TCachedToken< CTexture > > > textures =
         rs_new rstl::vector< TCachedToken< CTexture > >();
     if (!geometry->empty()) {
-      CCubeModel::MakeTexturesFromMats(geometry->front().GetMaterialPointer(), *textures,
-                                       xc_objStore, false);
+      {
+        PORT_ZONE_HITCH("renderer: an area's textures (MakeTexturesFromMats)");
+        CCubeModel::MakeTexturesFromMats(geometry->front().GetMaterialPointer(), *textures,
+                                         xc_objStore, false);
+      }
       models->reserve(geometry->size());
       for (int i = 0; i < geometry->size(); ++i) {
         const CMetroidModelInstance* it = &geometry->at(i);
-        models->push_back(rs_new CCubeModel(
-            const_cast< rstl::vector< void* >* >(&it->GetSurfaces()), textures.get(),
-            it->GetMaterialPointer(), it->GetVertexPointer(), it->GetNormalPointer(),
-            it->GetColorPointer(), it->GetTCPointer(), it->GetPackedTCPointer(),
-            it->GetBoundingBox(), it->GetFlags(), false, i, it->GetVertexSize(), it->GetNormalSize(),
-            it->GetColorSize(), it->GetTCSize(), it->GetPackedTCSize()));
+        {
+          PORT_ZONE_HITCH("renderer: an area's model (CCubeModel)");
+          models->push_back(rs_new CCubeModel(
+              const_cast< rstl::vector< void* >* >(&it->GetSurfaces()), textures.get(),
+              it->GetMaterialPointer(), it->GetVertexPointer(), it->GetNormalPointer(),
+              it->GetColorPointer(), it->GetTCPointer(), it->GetPackedTCPointer(),
+              it->GetBoundingBox(), it->GetFlags(), false, i, it->GetVertexSize(), it->GetNormalSize(),
+              it->GetColorSize(), it->GetTCSize(), it->GetPackedTCSize()));
+        }
 #ifdef TARGET_PC
         // Port: keep the area's display lists and arrays on the GPU (port_retail_resident.h).
+        PORT_ZONE_HITCH("renderer: an area model's lists kept on the GPU (KeepAreaModel)");
         PortRetailResident::KeepAreaModel(geometry, *models->back());
 #endif
       }

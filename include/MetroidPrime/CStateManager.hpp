@@ -599,6 +599,9 @@ public:
   // 0.46.0 test 117: the classes of the actors still marked after their update, counted one pass in
   // 64, the most first ("" when none: main.cpp's [sorted classes] line).
   static void PortTakeSortedClasses(char* out, uint size);
+  // 0.46.0 test 121: the script objects LoadScriptObjects made since the last call, by type, the most
+  // time first ("name ms (objects)" items), their number and time; then cleared. Game thread.
+  static void PortTakeObjectTypes(char* out, uint size, uint& objects, double& ms);
 
 private:
   // 0.46.0 test 117: the sorted lists' self-check, one pass in 64 (CStateManager.cpp).

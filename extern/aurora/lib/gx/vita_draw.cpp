@@ -4,6 +4,7 @@
 #include "../gfx/texture_convert.hpp"
 #include "../internal.hpp"
 #include "../vita_gl.hpp"
+#include "../vita_hitch.hpp"
 #include "../vita_side_jobs.hpp"
 #include "gx.hpp"
 #include "shader_info.hpp"
@@ -1305,6 +1306,7 @@ const Cached& lookup(const void* key, const resident::Entry& entry, u32 size, co
     }
   }
   ZoneScopedN("vita: decode a display list");
+  vita_gl::hitch::Scope hitchScope{vita_gl::hitch::kDecode};
   if (list.count != 0) {
     const DecodeState& last = list.variants[list.newest].state;
     if (last.texAttrs != texAttrs) {
@@ -2310,6 +2312,7 @@ const Material& current_material() noexcept {
     return material;
   }
   ZoneScopedN("vita: work out a material");
+  vita_gl::hitch::Scope hitchScope{vita_gl::hitch::kMaterial};
   ++sStats.materialMisses;
   sStats.materialMissesCopy += readsCopy ? 1 : 0;
   sStats.materialEvictions += material.valid ? 1 : 0;

@@ -79,6 +79,10 @@ std::atomic<uint32_t> g_frameIndex = UINT32_MAX;
 
 std::array<FramePacket, FrameSlotCount> g_framePackets;
 uint64_t g_nextFrameId = 1;
+// 0.46.0 test 121: the frames gfx::begin_frame last began (the game thread) and gfx::end_frame last
+// ended (the thread that ends frames), for the [hitch] lines.
+std::atomic<uint64_t> g_lastBegunFrameId{0};
+std::atomic<uint64_t> g_lastEndedFrameId{0};
 render_worker::FrameSlotPool g_frameSlots{FrameSlotCount};
 render_worker::FrameSlotPool g_stagingSlots{StagingBufferCount};
 
@@ -1199,6 +1203,7 @@ bool begin_frame() {
   auto& frame = g_framePackets[frameSlot];
   frame = {};
   frame.frameId = g_nextFrameId++;
+  g_lastBegunFrameId.store(frame.frameId, std::memory_order_relaxed);
   frame.frameIndex = g_frameIndex;
   frame.stagingBuffer = *stagingSlot;
   size_t bufferOffset = 0;
@@ -1242,6 +1247,7 @@ void end_frame(EndFrameCallback callback) {
   auto& frame = *recorded.packet;
   const size_t frameSlot = recorded.frameSlot;
   const uint64_t frameId = frame.frameId;
+  g_lastEndedFrameId.store(frameId, std::memory_order_relaxed);
   end_pipeline_frame();
   ++g_frameIndex;
 
@@ -1274,6 +1280,10 @@ void end_frame(EndFrameCallback callback) {
 }
 
 uint32_t current_frame() noexcept { return g_frameIndex; }
+
+uint64_t last_begun_frame_id() noexcept { return g_lastBegunFrameId.load(std::memory_order_relaxed); }
+
+uint64_t last_ended_frame_id() noexcept { return g_lastEndedFrameId.load(std::memory_order_relaxed); }
 
 void after_submit() noexcept {
   depth_peek::after_submit();

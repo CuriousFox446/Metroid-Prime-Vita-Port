@@ -73,6 +73,7 @@ bool sPortLookupOnceOff = false;
 #ifndef TARGET_PC
 #define PORT_ZONE_TIMED(name)
 #define PORT_ZONE_SPARSE(name)
+#define PORT_ZONE_HITCH(name)
 #endif
 
 #define ROUND_UP_32(val) (((val) + 31) & ~31)
@@ -379,6 +380,7 @@ void CGameArea::PostConstructArea() {
   if (version >= 15 && CBasics::SwapBytes(header->renderOctreeSection) != -1) {
     rstl::auto_ptr< const u8 > buffer(reinterpret_cast< const u8* >(section->first.get()));
     buffer.release();
+    PORT_ZONE_HITCH("area built: the render octree (CAreaRenderOctTree)");
     x12c_postConstructed->xc_octTree = CAreaRenderOctTree(buffer);
     ++section;
   }
@@ -388,6 +390,7 @@ void CGameArea::PostConstructArea() {
   x12c_postConstructed->x10d0_sclySize = section->second;
 #ifdef TARGET_PC
   {
+    PORT_ZONE_HITCH("area built: its script patched (skippable cutscenes)");
     // Skippable cutscenes: swap in a patched copy of the room script, owned
     // by the post-construct data (the section buffer stays with the MREA).
     std::vector< uint8_t > patched;
@@ -411,7 +414,10 @@ void CGameArea::PostConstructArea() {
   uint collisionSize = CBasics::SwapBytes(*reinterpret_cast< const uint* >(collisionData));
   CAreaOctTree* collision = nullptr;
   bool collisionOwned = false;
-  CAreaOctTree::MakeFromMemory(collisionData + 4, collisionSize, &collision, &collisionOwned);
+  {
+    PORT_ZONE_HITCH("area built: its collision (CAreaOctTree::MakeFromMemory)");
+    CAreaOctTree::MakeFromMemory(collisionData + 4, collisionSize, &collision, &collisionOwned);
+  }
   x12c_postConstructed->x0_collision = collision;
   if (!collisionOwned) {
     x12c_postConstructed->x0_collision.release();
@@ -419,11 +425,13 @@ void CGameArea::PostConstructArea() {
   x12c_postConstructed->x8_collisionSize = collisionSize;
   ++section;
   {
+    PORT_ZONE_HITCH("area built: its BSP tree (CAreaBspTree)");
     CMemoryInStream stream(section->first.get(), section->second);
     x12c_postConstructed->x5c_bspTree = rs_new CAreaBspTree(stream, xc_transform);
   }
 
   if (version > 6) {
+    PORT_ZONE_HITCH("area built: its lights");
     ++section;
     CMemoryInStream stream(section->first.get(), section->second);
     const uint magic = stream.ReadLong();
@@ -457,6 +465,7 @@ void CGameArea::PostConstructArea() {
   }
 
   if (version > 7) {
+    PORT_ZONE_HITCH("area built: its PVS (CPVSAreaSet)");
     ++section;
     int size = section->second;
     if (size > 64) {
@@ -478,6 +487,7 @@ void CGameArea::PostConstructArea() {
   }
 
   if (version > 9) {
+    PORT_ZONE_HITCH("area built: its path (PATH)");
     ++section;
     CMemoryInStream stream(section->first.get(), section->second);
     CAssetId pathId = stream.ReadLong();
@@ -503,6 +513,7 @@ void CGameArea::PostConstructArea() {
     }
   }
   if (firstARAM < lastARAM) {
+    PORT_ZONE_HITCH("area built: its geometry's ARAM tokens");
     x12c_postConstructed->x10e8_ = firstARAM;
     int bufferCount = 0;
     for (int i = firstARAM; i < lastARAM; ++i) {
@@ -563,12 +574,12 @@ void CGameArea::PostConstructArea() {
 
 void CGameArea::Validate(CStateManager& mgr) {
   if (!xf0_24_postConstructed) {
-    PORT_ZONE_TIMED("area setup: all of it (Validate)");
+    PORT_ZONE_HITCH("area setup: all of it (Validate)");
 #ifdef TARGET_PC
     ++sPortStreamStats[8];
 #endif
     {
-      PORT_ZONE_TIMED("area setup: the sections read and waited for");
+      PORT_ZONE_HITCH("area setup: the sections read and waited for");
       while (StartStreamingMainArea()) {
       }
       for (AUTO(it, xf8_loadTransactions.begin()); it != xf8_loadTransactions.end(); ++it) {
@@ -578,7 +589,7 @@ void CGameArea::Validate(CStateManager& mgr) {
       }
     }
     if (xdc_tokens.empty()) {
-      PORT_ZONE_TIMED("area setup: its dependencies loaded at once (not streamed)");
+      PORT_ZONE_HITCH("area setup: its dependencies loaded at once (not streamed)");
       VerifyTokenList(mgr);
       for (AUTO(it, xdc_tokens.begin()); it != xdc_tokens.end(); ++it) {
         it->Lock();
@@ -591,18 +602,19 @@ void CGameArea::Validate(CStateManager& mgr) {
     xf8_loadTransactions.clear();
     xf4_phase = kP_LoadHeader;
     {
-      PORT_ZONE_TIMED("area setup: the area built (PostConstructArea)");
+      PORT_ZONE_HITCH("area setup: the area built (PostConstructArea)");
       PostConstructArea();
     }
     if (x4_selfIdx != kInvalidAreaId) {
       mgr.World()->MoveAreaToChain3(x4_selfIdx);
     }
     {
-      PORT_ZONE_TIMED("area setup: its objects made (LoadScriptObjects)");
+      PORT_ZONE_HITCH("area setup: its objects made (LoadScriptObjects)");
       LoadScriptObjects(mgr);
     }
     if (x12c_postConstructed->xa0_pvs.get() != nullptr &&
         x12c_postConstructed->x1108_29_pvsHasActors) {
+      PORT_ZONE_HITCH("area setup: the PVS's actors found");
       for (int i = 0; i < x12c_postConstructed->xa0_pvs->GetNumActors(); ++i) {
         const CPostConstructed* post = x12c_postConstructed.get();
         uint editorId =
@@ -624,7 +636,7 @@ void CGameArea::Validate(CStateManager& mgr) {
     }
 #endif
     {
-      PORT_ZONE_TIMED("area setup: the state manager told (AreaLoaded)");
+      PORT_ZONE_HITCH("area setup: the state manager told (AreaLoaded)");
       mgr.AreaLoaded(GetId());
     }
   }
@@ -700,9 +712,13 @@ void CGameArea::LoadScriptObjects(CStateManager& mgr) {
     if (layers.IsLayerActive(x4_selfIdx, layer)) {
       rstl::pair< const uchar*, int > buffer = GetLayerScriptBuffer(layer);
       CMemoryInStream stream(buffer.first, buffer.second);
-      mgr.LoadScriptObjects(GetId(), stream, ids);
+      {
+        PORT_ZONE_HITCH("objects: a layer's made (CStateManager::LoadScriptObjects)");
+        mgr.LoadScriptObjects(GetId(), stream, ids);
+      }
 #ifdef TARGET_PC
       std::vector< uint32_t > added;
+      PORT_ZONE_HITCH("objects: a layer's Remastered effect actors (PortRoomEffects::LoadLayer)");
       PortRoomEffects::LoadLayer(mgr, GetId().Value(), static_cast< uint32_t >(i), added);
       for (size_t k = 0; k < added.size(); ++k)
         ids.push_back(TEditorId(added[k]));
@@ -716,10 +732,28 @@ void CGameArea::LoadScriptObjects(CStateManager& mgr) {
   }
 #ifdef TARGET_PC
   PortRoomEffects::EndArea();
+  const std::chrono::steady_clock::time_point portInitStart = std::chrono::steady_clock::now();
 #endif
-  mgr.InitScriptObjects(ids);
+  {
+    PORT_ZONE_HITCH("objects: told they are in the area (InitScriptObjects)");
+    mgr.InitScriptObjects(ids);
+  }
 #ifdef TARGET_PC
+  const double portInitMs =
+      std::chrono::duration< double, std::milli >(std::chrono::steady_clock::now() - portInitStart).count();
   PortSaveState::NoteAreaSpawnEnd(mgr, x4_selfIdx.Value()); // PORT: puts the saved live layer bits back
+  {
+    // 0.46.0 test 121 ("the door stutter"): the area's objects by type, what LoadScriptObject took for
+    // each type's (its loader, the room effects' patches, the placement, AddObject), the most first, and
+    // what telling them they are in the area took.
+    char types[768];
+    uint objects = 0;
+    double objectsMs = 0.0;
+    CStateManager::PortTakeObjectTypes(types, sizeof(types), objects, objectsMs);
+    PortLog::Write("[setup] area %d (MREA %08X): %u objects made in %.1f ms, told they are in the area in %.1f ms; "
+                   "by type, ms (objects): %s\n",
+                   x4_selfIdx.Value(), static_cast< uint >(x84_mrea), objects, objectsMs, portInitMs, types);
+  }
 #endif
 }
 
@@ -743,7 +777,7 @@ void CGameArea::StartStreamIn(CStateManager& mgr) {
                    static_cast< uint >(x84_mrea));
     }
     {
-      PORT_ZONE_TIMED("streaming: the prefetches (room geometry, pipelines)");
+      PORT_ZONE_HITCH("streaming: the prefetches (room geometry, pipelines)");
       // The Remastered room geometry's file is read and parsed while the area streams in.
       PortRoomGeo::Prefetch(static_cast< uint32_t >(x84_mrea));
       // A lazy pipeline cache builds the pipelines this area drew last time, in the background, then
@@ -760,13 +794,13 @@ void CGameArea::StartStreamIn(CStateManager& mgr) {
     }
 #endif
     {
-      PORT_ZONE_TIMED("streaming: the dependency list (VerifyTokenList)");
+      PORT_ZONE_HITCH("streaming: the dependency list (VerifyTokenList)");
       VerifyTokenList(mgr);
     }
     if (!xf0_26_tokensReady) {
       int notLoaded = 0;
 #ifdef TARGET_PC
-      PORT_ZONE_TIMED("streaming: the tokens checked (each tick until all are loaded)");
+      PORT_ZONE_HITCH("streaming: the tokens checked (each tick until all are loaded)");
       // 0.46.0 test 120: each missing token asked the loader for the area's own resource
       // (FindResource('MREA'), its answer unused): a lookup through every ARAM pak's table, then
       // the loaded paks', which leaves the loader's state (the current pak, the cached id and entry,
@@ -799,9 +833,17 @@ void CGameArea::StartStreamIn(CStateManager& mgr) {
 #ifdef TARGET_PC
             PORT_ZONE_SPARSE("streaming: a loaded texture's ARAM move (MakeSwappable, LoadToARAM)");
             ++stats[2];
-#endif
+            // 0.46.0 test 121: the texture from the area's own token, which holds a reference and a lock here (just
+            // locked, or IsLocked), where a TToken copy of it took a reference and a lock (two atomic adds on the
+            // shared CObjectReference) only to give both back at once (two atomic subtractions): with the area's
+            // held, neither count came near 0, so the copy changed nothing but the time. GetObj on a token holding
+            // its lock locks nothing again (CToken::Lock checks x4_lockHeld) and gets the same object (GetObject:
+            // the copy's GetT called the same on the same reference).
+            CTexture* texture = reinterpret_cast< CTexture* >(token.GetObj()->GetContents());
+#else
             TToken< CTexture > textureToken(token);
             CTexture* texture = textureToken.GetT();
+#endif
             texture->MakeSwappable();
             if (fullyInitialized) {
               texture->LoadToARAM();
@@ -843,7 +885,7 @@ void CGameArea::StartStreamIn(CStateManager& mgr) {
             }
           }
           if (!locked) {
-            PORT_ZONE_TIMED("streaming: a missing token's load started (its first Lock)");
+            PORT_ZONE_HITCH("streaming: a missing token's load started (its first Lock)");
             ++stats[6];
             ++loadsStarted;
             lookupsSame = 0;
@@ -875,7 +917,7 @@ void CGameArea::StartStreamIn(CStateManager& mgr) {
       }
     }
     {
-      PORT_ZONE_TIMED("streaming: the area's sections (StartStreamingMainArea)");
+      PORT_ZONE_HITCH("streaming: the area's sections (StartStreamingMainArea)");
 #ifdef TARGET_PC
       ++sPortStreamStats[7];
 #endif
@@ -970,8 +1012,18 @@ bool CGameArea::ReloadAllUnloadedTextures() {
   for (int i = 0; i < xdc_tokens.size(); ++i) {
     CToken& token = xdc_tokens[i];
     if (token.GetReferenceType() == 'TXTR' && token.IsLoaded() && token.IsLocked()) {
+#ifdef TARGET_PC
+      // 0.46.0 test 121: the texture from the area's own token, which holds a reference and a lock here (just
+      // locked, or IsLocked), where a TToken copy of it took a reference and a lock (two atomic adds on the
+      // shared CObjectReference) only to give both back at once (two atomic subtractions): with the area's
+      // held, neither count came near 0, so the copy changed nothing but the time. GetObj on a token holding
+      // its lock locks nothing again (CToken::Lock checks x4_lockHeld) and gets the same object (GetObject:
+      // the copy's GetT called the same on the same reference).
+      CTexture* texture = reinterpret_cast< CTexture* >(token.GetObj()->GetContents());
+#else
       TToken< CTexture > textureToken(token);
       CTexture* texture = textureToken.GetT();
+#endif
       texture->MakeSwappable();
       if (!texture->LoadToMRAM()) {
         finished = false;
@@ -986,8 +1038,18 @@ bool CGameArea::UnloadAllloadedTextures() {
   for (int i = 0; i < xdc_tokens.size(); ++i) {
     CToken& token = xdc_tokens[i];
     if (token.GetReferenceType() == 'TXTR' && token.IsLoaded() && token.IsLocked()) {
+#ifdef TARGET_PC
+      // 0.46.0 test 121: the texture from the area's own token, which holds a reference and a lock here (just
+      // locked, or IsLocked), where a TToken copy of it took a reference and a lock (two atomic adds on the
+      // shared CObjectReference) only to give both back at once (two atomic subtractions): with the area's
+      // held, neither count came near 0, so the copy changed nothing but the time. GetObj on a token holding
+      // its lock locks nothing again (CToken::Lock checks x4_lockHeld) and gets the same object (GetObject:
+      // the copy's GetT called the same on the same reference).
+      CTexture* texture = reinterpret_cast< CTexture* >(token.GetObj()->GetContents());
+#else
       TToken< CTexture > textureToken(token);
       CTexture* texture = textureToken.GetT();
+#endif
       texture->MakeSwappable();
       texture->LoadToARAM();
       if (texture->IsARAMTransferInProgress()) {
@@ -1167,13 +1229,18 @@ void CGameArea::AddStaticGeometry() {
   if (x12c_postConstructed->x10dc_occlusionState != kOS_Visible) {
     x12c_postConstructed->x10e0_ = 0;
     x12c_postConstructed->x10dc_occlusionState = kOS_Visible;
-    TransferARAMTokensOver(kAT_Blocking);
+    {
+      PORT_ZONE_HITCH("area visible: its geometry back from ARAM (TransferARAMTokensOver)");
+      TransferARAMTokensOver(kAT_Blocking);
+    }
     if (!x12c_postConstructed->x1108_25_modelsConstructed) {
+      PORT_ZONE_HITCH("area visible: its model instances made (FillInStaticGeometry)");
       FillInStaticGeometry();
     }
     const CPostConstructed* post = x12c_postConstructed.get();
     int areaIdx = x4_selfIdx.Value();
     const CAreaRenderOctTree* tree = post->xc_octTree.valid() ? post->xc_octTree.get_ptr() : nullptr;
+    PORT_ZONE_HITCH("area visible: the renderer's models made (CCubeRenderer::AddStaticGeometry)");
     gpRender->AddStaticGeometry(&x12c_postConstructed->x4c_insts, tree, areaIdx);
   }
 }
@@ -1192,9 +1259,14 @@ void CGameArea::SetOcclusionState(EOcclusionState state) {
     if (state == kOS_Occluded) {
       x12c_postConstructed->x1108_26_ = true;
       x12c_postConstructed->x1108_27_ = false;
+      PORT_ZONE_HITCH("area hidden: its static geometry removed (RemoveStaticGeometry)");
       RemoveStaticGeometry();
     } else {
-      ReloadAllUnloadedTextures();
+      {
+        PORT_ZONE_HITCH("area visible: its textures back in main memory (ReloadAllUnloadedTextures)");
+        ReloadAllUnloadedTextures();
+      }
+      PORT_ZONE_HITCH("area visible: its static geometry added (AddStaticGeometry)");
       AddStaticGeometry();
     }
   }
@@ -1240,6 +1312,7 @@ void CGameArea::PingOcclusionState() {
 }
 
 void CGameArea::OtherAreaOcclusionChanged() {
+  PORT_ZONE_HITCH("area occlusion: another area's change seen (OtherAreaOcclusionChanged)");
   if (x12c_postConstructed->x10e0_ == 3 &&
       x12c_postConstructed->x10dc_occlusionState == kOS_Occluded) {
     bool unloaded = UnloadAllloadedTextures();

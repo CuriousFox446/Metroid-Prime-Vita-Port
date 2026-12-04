@@ -11,6 +11,7 @@
 #include "probe.hpp"
 #include "../gx/gx_fmt.hpp"
 #include "../vita_gl.hpp"
+#include "../vita_hitch.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -191,6 +192,7 @@ static bool detile_i8_levels(uint32_t width, uint32_t height, uint32_t levels, A
 std::shared_ptr<vita_gl::Texture> make_vita_texture(uint32_t width, uint32_t height, u32 format,
                                                     ArrayRef<uint8_t> data, uint32_t mips) noexcept {
   ZoneScoped;
+  vita_gl::hitch::Scope hitchScope{vita_gl::hitch::kTexture};
   std::vector<uint8_t> level0;
   uint32_t levels = 1;
   auto texelFormat = vita_gl::TexelFormat::RGBA8;

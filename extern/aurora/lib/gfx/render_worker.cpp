@@ -1,6 +1,7 @@
 #include "render_worker.hpp"
 
 #include "../thread.hpp"
+#include "../vita_hitch.hpp"
 
 #include <aurora/gfx.h>
 
@@ -37,6 +38,12 @@ void complete_sync(const std::shared_ptr<SyncState>& sync) {
 
 void worker_main(std::stop_token token) {
   g_workerThreadId = std::this_thread::get_id();
+#ifdef AURORA_VITA_GL
+  // 0.46.0 test 121: the work items' time since the last frame's end item, and when that ended, for
+  // the [hitch render] line (vita_hitch.hpp).
+  uint64_t frameBusyNs = 0;
+  std::chrono::steady_clock::time_point lastFrameEnd{};
+#endif
 
   while (true) {
     bool closed = false;
@@ -52,9 +59,21 @@ void worker_main(std::stop_token token) {
       ZoneScopedN("QueueItem work");
       const auto start = std::chrono::steady_clock::now();
       item->work();
-      g_busyNs.fetch_add(
-          std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count(),
-          std::memory_order_relaxed);
+      const auto end = std::chrono::steady_clock::now();
+      const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
+      g_busyNs.fetch_add(ns, std::memory_order_relaxed);
+#ifdef AURORA_VITA_GL
+      frameBusyNs += static_cast<uint64_t>(ns);
+      if (item->type == ItemType::EndFrame) {
+        if (lastFrameEnd.time_since_epoch().count() != 0) {
+          ::aurora::vita_gl::hitch::render_frame_end(
+              item->frameId, frameBusyNs / 1000,
+              static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(end - lastFrameEnd).count()));
+        }
+        lastFrameEnd = end;
+        frameBusyNs = 0;
+      }
+#endif
     }
     complete_sync(item->sync);
     g_pendingItems.fetch_sub(1, std::memory_order_acq_rel);

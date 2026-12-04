@@ -1,5 +1,6 @@
 #include "vita_gl.hpp"
 #include "vita_fifo_clock.hpp"
+#include "vita_hitch.hpp"
 #include "vita_side_jobs.hpp"
 
 #include "gfx/render_worker.hpp"
@@ -53,6 +54,7 @@ extern void* active_write_fb;
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <filesystem>
@@ -2103,10 +2105,12 @@ public:
     }
     if (m_state == State::Loading && buildBudget > 0 && m_load->done.load(std::memory_order_acquire)) {
       --buildBudget;
+      hitch::Scope hitchScope{hitch::kLinkLoaded};
       on_compile_stack(&Program::link_loaded);
     }
     if (m_state == State::Compiling && buildBudget > 0 && m_job->done.load(std::memory_order_acquire)) {
       --buildBudget;
+      hitch::Scope hitchScope{hitch::kLinkCompiled};
       on_compile_stack(&Program::link_compiled);
     }
     return m_state == State::Ready;
@@ -5009,6 +5013,127 @@ void frame_end() noexcept {
   g_last = sceKernelGetProcessTimeWide();
 }
 } // namespace fifo_clock
+
+namespace hitch {
+namespace {
+constexpr uint32_t kLinesPerSecond = 8;
+constexpr uint64_t kFirstTimeUs = 8000;
+
+std::atomic<uint64_t> g_workUs[kWorkCount];
+std::atomic<uint32_t> g_workCalls[kWorkCount];
+std::atomic<uint64_t> g_fifoIdleUs{0};
+
+// A thread's frames: the usual busy time (ms, an average of the frames that were not long), its last
+// frame's end, and its lines this second.
+struct Frames {
+  double usualMs = 0.0;
+  uint64_t lastEndUs = 0;
+  uint64_t windowStartUs = 0;
+  uint32_t windowLines = 0;
+  uint32_t unlogged = 0;
+};
+Frames g_fifoFrames;
+Frames g_renderFrames;
+
+bool lines_on() noexcept {
+  static const bool on = [] {
+    const char* value = std::getenv("MP_TRACE_TIMING");
+    return value != nullptr && value[0] != '\0' && value[0] != '0';
+  }();
+  return on;
+}
+
+struct Taken {
+  uint32_t calls;
+  uint64_t us;
+};
+Taken take(Work work) noexcept {
+  return {g_workCalls[work].exchange(0, std::memory_order_relaxed), g_workUs[work].exchange(0, std::memory_order_relaxed)};
+}
+
+// Whether to log this frame (long, or `firstUs` of first-time work), the usual updated with it when
+// it was not long. `unlogged` is the long frames left out since the last line.
+bool judge(Frames& frames, uint64_t now, double busyMs, uint64_t firstUs, uint32_t& unlogged) noexcept {
+  const bool longFrame = frames.usualMs > 0.0 && busyMs >= frames.usualMs + std::max(15.0, 0.6 * frames.usualMs);
+  if (!longFrame) {
+    frames.usualMs = frames.usualMs == 0.0 ? busyMs : frames.usualMs + (busyMs - frames.usualMs) / 16.0;
+  }
+  if (!longFrame && firstUs < kFirstTimeUs) {
+    return false;
+  }
+  if (now - frames.windowStartUs >= 1000000) {
+    frames.windowStartUs = now;
+    frames.windowLines = 0;
+  }
+  if (frames.windowLines >= kLinesPerSecond || !lines_on()) {
+    ++frames.unlogged;
+    return false;
+  }
+  ++frames.windowLines;
+  unlogged = frames.unlogged;
+  frames.unlogged = 0;
+  return true;
+}
+
+std::string more(uint32_t unlogged) {
+  return unlogged == 0 ? std::string{} : fmt::format(" ({} more not logged before it)", unlogged);
+}
+} // namespace
+
+uint64_t now_us() noexcept { return sceKernelGetProcessTimeWide(); }
+
+void add(Work work, uint64_t us) noexcept {
+  g_workUs[work].fetch_add(us, std::memory_order_relaxed);
+  g_workCalls[work].fetch_add(1, std::memory_order_relaxed);
+}
+
+void fifo_idle(uint64_t us) noexcept { g_fifoIdleUs.fetch_add(us, std::memory_order_relaxed); }
+
+void fifo_frame_end(uint64_t frameId) noexcept {
+  const uint64_t now = now_us();
+  Frames& frames = g_fifoFrames;
+  const uint64_t idle = g_fifoIdleUs.exchange(0, std::memory_order_relaxed);
+  const Taken decode = take(kDecode);
+  const Taken material = take(kMaterial);
+  const Taken texture = take(kTexture);
+  if (frames.lastEndUs == 0) {
+    frames.lastEndUs = now;
+    return;
+  }
+  const uint64_t wall = now - frames.lastEndUs;
+  frames.lastEndUs = now;
+  const uint64_t busy = wall - std::min(wall, idle);
+  const double busyMs = static_cast<double>(busy) / 1000.0;
+  const double usual = frames.usualMs;
+  uint32_t unlogged = 0;
+  if (judge(frames, now, busyMs, decode.us + material.us + texture.us, unlogged)) {
+    const auto ms = [](uint64_t us) { return static_cast<double>(us) / 1000.0; };
+    Log.info("[hitch fifo] frame {}: busy {:.1f} ms (usual {:.1f}), {:.1f} ms since the last frame's end | display lists "
+             "decoded {} ({:.1f} ms), materials worked out {} ({:.1f} ms), textures made {} ({:.1f} ms){}",
+             frameId, busyMs, usual, ms(wall), decode.calls, ms(decode.us), material.calls, ms(material.us),
+             texture.calls, ms(texture.us), more(unlogged));
+  }
+}
+
+void render_frame_end(uint64_t frameId, uint64_t busyUs, uint64_t wallUs) noexcept {
+  const uint64_t now = now_us();
+  Frames& frames = g_renderFrames;
+  const Taken loaded = take(kLinkLoaded);
+  const Taken compiled = take(kLinkCompiled);
+  const Taken shaders = take(kVitaShader);
+  const double busyMs = static_cast<double>(busyUs) / 1000.0;
+  const double usual = frames.usualMs;
+  uint32_t unlogged = 0;
+  if (judge(frames, now, busyMs, loaded.us + compiled.us + shaders.us, unlogged)) {
+    const auto ms = [](uint64_t us) { return static_cast<double>(us) / 1000.0; };
+    Log.info("[hitch render] frame {}: busy {:.1f} ms (usual {:.1f}), {:.1f} ms since the last frame's end | programs "
+             "linked: {} from the card ({:.1f} ms), {} compiled ({:.1f} ms); vitaGL's own shaders compiled {} "
+             "({:.1f} ms){}",
+             frameId, busyMs, usual, ms(wallUs), loaded.calls, ms(loaded.us), compiled.calls, ms(compiled.us),
+             shaders.calls, ms(shaders.us), more(unlogged));
+  }
+}
+} // namespace hitch
 } // namespace aurora::vita_gl
 
 // vitaGL's splash screen: its logo, which vglInit has a thread of its own draw on a GXM context of
@@ -5053,8 +5178,17 @@ __attribute__((used)) SceGxmProgram* __wrap_shark_compile_shader_extended(const 
                                                     int32_t useFastmath, int32_t useFastprecision, int32_t useFastint) {
   using aurora::vita_gl::kCompileStack;
   shark_lock().lock();
+  // 0.46.0 test 121: a compile on the render worker (vitaGL's own, in a draw) is a stall there: its
+  // time goes to the [hitch render] line. The compiler thread's are not.
+  const bool onWorker = aurora::gfx::render_worker::is_worker_thread();
   if (stack_left() >= kCompileStack / 2) {
-    return __real_shark_compile_shader_extended(src, size, type, opt, useFastmath, useFastprecision, useFastint);
+    const uint64_t begin = sceKernelGetProcessTimeWide();
+    SceGxmProgram* program =
+        __real_shark_compile_shader_extended(src, size, type, opt, useFastmath, useFastprecision, useFastint);
+    if (onWorker) {
+      aurora::vita_gl::hitch::add(aurora::vita_gl::hitch::kVitaShader, sceKernelGetProcessTimeWide() - begin);
+    }
+    return program;
   }
   struct Call {
     const char* src;
@@ -5084,6 +5218,9 @@ __attribute__((used)) SceGxmProgram* __wrap_shark_compile_shader_extended(const 
     run(&call); // no thread for it: on the caller's stack, as before
   }
   pthread_attr_destroy(&attr);
+  if (onWorker) {
+    aurora::vita_gl::hitch::add(aurora::vita_gl::hitch::kVitaShader, sceKernelGetProcessTimeWide() - start);
+  }
   aurora::vita_gl::Log.info("vitaGL compiled a {} shader of its own in {} ms{}{}",
                             type == SHARK_VERTEX_SHADER ? "vertex" : "fragment",
                             (sceKernelGetProcessTimeWide() - start) / 1000,

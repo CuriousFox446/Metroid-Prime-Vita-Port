@@ -1,4 +1,5 @@
 #include <aurora/aurora.h>
+#include <aurora/gfx.h>
 #include <aurora/phase.hpp>
 #include <aurora/time.hpp>
 
@@ -19,6 +20,7 @@
 #include "imgui.hpp"
 #include "io.hpp"
 #include "vita_gl.hpp"
+#include "vita_hitch.hpp"
 #include "webgpu/gpu.hpp"
 #include "webgpu/gpu_prof.hpp"
 #include <webgpu/webgpu_cpp.h>
@@ -421,13 +423,26 @@ void release_lost_surface() noexcept {
 #endif
 }
 
+// 0.46.0 test 121: the game thread's last begin_frame, for its [hitch] line (aurora_take_begin_frame_waits):
+// the gfx frame it began (0: none) and its waits (us) for the FIFO thread's end of the frame before and
+// for a frame slot. Game thread only.
+uint64_t g_hitchBegunFrameId = 0;
+uint64_t g_hitchFifoWaitUs = 0;
+uint64_t g_hitchSlotWaitUs = 0;
+
 bool begin_frame() noexcept {
   ZoneScoped;
 #ifdef AURORA_ENABLE_GX
+  g_hitchBegunFrameId = 0;
   // A deferred end of the last frame must have run before anything here touches the surface,
   // the recorder or the frame slots.
   phase::set(phase::Main, "begin_frame (waiting for the FIFO thread to end the last frame)");
+  const auto fifoWaitStart = std::chrono::steady_clock::now();
   gx::fifo::finish_frame_end();
+  const auto fifoWaitEnd = std::chrono::steady_clock::now();
+  g_hitchFifoWaitUs = static_cast<uint64_t>(
+      std::chrono::duration_cast<std::chrono::microseconds>(fifoWaitEnd - fifoWaitStart).count());
+  g_hitchSlotWaitUs = 0;
   {
     if (!service_surface("begin_frame")) {
       return false;
@@ -452,9 +467,13 @@ bool begin_frame() noexcept {
   }
 
   phase::set(phase::Main, "begin_frame (waiting for a frame slot)");
-  if (!gfx::begin_frame()) {
+  const bool begun = gfx::begin_frame();
+  g_hitchSlotWaitUs = static_cast<uint64_t>(
+      std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - fifoWaitEnd).count());
+  if (!begun) {
     return false;
   }
+  g_hitchBegunFrameId = gfx::last_begun_frame_id();
   // A failed staging-buffer acquisition must not leave an ImGui frame open.
   imgui::new_frame(window::get_window_size());
   gx::fifo::begin_frame();
@@ -696,6 +715,7 @@ static void submit_frame(imgui::DrawData imguiDrawData) noexcept {
     TracyPlot("aurora: lastTextureUploadSize", static_cast<int64_t>(stats.lastTextureUploadSize));
   });
   vita_gl::fifo_clock::frame_end();
+  vita_gl::hitch::fifo_frame_end(gfx::last_ended_frame_id());
 }
 #endif
 
@@ -870,4 +890,14 @@ void aurora_probe_totals(AuroraProbeTotals* out) {
 #ifdef AURORA_ENABLE_GX
   aurora::gx::vita::probe_totals(*out);
 #endif
+}
+
+// 0.46.0 test 121: the game thread's last begin_frame (aurora.cpp, begin_frame), taken and cleared.
+void aurora_take_begin_frame_waits(uint64_t* frameId, uint64_t* fifoWaitUs, uint64_t* slotWaitUs) {
+  *frameId = aurora::g_hitchBegunFrameId;
+  *fifoWaitUs = aurora::g_hitchFifoWaitUs;
+  *slotWaitUs = aurora::g_hitchSlotWaitUs;
+  aurora::g_hitchBegunFrameId = 0;
+  aurora::g_hitchFifoWaitUs = 0;
+  aurora::g_hitchSlotWaitUs = 0;
 }

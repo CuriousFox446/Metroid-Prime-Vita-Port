@@ -185,6 +185,8 @@ bool COsContext::mProgressiveMode;
 u32 sARAMMemArray[2];
 float sInfiniteLoopTime;
 static uint sTicksAdvanced = 0;
+// 0.46.0 test 121: the frame's longest tick (UpdateTicks), for its [hitch] line.
+static uint64_t sPortLongestTickNs = 0;
 
 // Port: the player is in (or going into or out of) morph ball during play, with
 // no pause or map screen up.
@@ -598,6 +600,7 @@ bool CGameArchitectureSupport::UpdateTicks() {
       break;
     }
     PORT_ZONE_TIMED("tick");
+    const uint64_t portTickStartNs = SDL_GetTicksNS();
     PortDebug::BeginFrameMouse();
     // A tick that doesn't reach CStateManager::Update (paused) leaves every
     // actor's snapshot stale, so actors don't blend between old transforms.
@@ -617,6 +620,7 @@ bool CGameArchitectureSupport::UpdateTicks() {
       x58_ioWinMgr.PumpMessages(x4_archQueue);
     }
     ++sTicksAdvanced;
+    sPortLongestTickNs = std::max< uint64_t >(sPortLongestTickNs, SDL_GetTicksNS() - portTickStartNs);
   }
   // 0.46.0 test 100 (the user's call: "HUD once a frame"): the HUD's update for the ticks it skipped.
   CMFGame::PortFlushHud(x4_archQueue);
@@ -1615,6 +1619,70 @@ int CMain::RsMain(int argc, const char* const* argv) {
             sIn = sTick = sWait = sDraw = sIdle = sEnd = sRest = 0;
             sFrames = sTicks = 0;
           }
+        }
+      }
+      // 0.46.0 test 121 ("the door stutter"), with MP_TRACE_TIMING: a frame well past the usual, or one
+      // whose hitch zones (PORT_ZONE_HITCH: an area's setup, a door's room made visible, a resource
+      // needed at once...) took 10 ms or more, as a [hitch] line: its parts as [split]'s, its ticks and
+      // the longest, BeginScene's waits (the FIFO thread's end of the frame before, a frame slot), the
+      // gfx frame it began (the id the FIFO thread's and the render worker's [hitch fifo] and [hitch
+      // render] lines name), and its hitch zones over 0.5 ms. The usual is an average of the frames that
+      // were not long; past it by 25 ms and by six tenths of it is long. At most 8 lines a second.
+      {
+        static const bool sHitch = port::EnvFlag("MP_TRACE_TIMING");
+        static double sUsualMs = 0.0;
+        static uint64_t sHitchWindowNs = 0;
+        static uint32_t sHitchLines = 0, sHitchUnlogged = 0;
+        uint64_t begunFrameId = 0, fifoWaitUs = 0, slotWaitUs = 0;
+        aurora_take_begin_frame_waits(&begunFrameId, &fifoWaitUs, &slotWaitUs);
+        const uint64_t longestTickNs = sPortLongestTickNs;
+        sPortLongestTickNs = 0;
+        bool hitchTaken = false;
+        if (sHitch) {
+          const double frameMs = static_cast< double >(workEndNs - loopStartNs) / 1e6;
+          const uint64_t stageNs = PORT_PROFILE_HITCH_MAX();
+          const double usual = sUsualMs;
+          const bool longFrame = usual > 0.0 && frameMs >= usual + std::max(25.0, 0.6 * usual);
+          if (!longFrame) {
+            sUsualMs = usual == 0.0 ? frameMs : usual + (frameMs - usual) / 16.0;
+          }
+          if (longFrame || stageNs >= 10000000ull) {
+            if (workEndNs - sHitchWindowNs >= 1000000000ull) {
+              sHitchWindowNs = workEndNs;
+              sHitchLines = 0;
+            }
+            if (sHitchLines < 8) {
+              ++sHitchLines;
+              char stages[1024];
+              stages[0] = '\0';
+              PORT_PROFILE_TAKE_HITCH(stages, sizeof(stages), 500000ull);
+              hitchTaken = true;
+              const auto ms = [](uint64_t ns) { return static_cast< double >(ns) / 1e6; };
+              char more[64];
+              more[0] = '\0';
+              if (sHitchUnlogged != 0) {
+                snprintf(more, sizeof(more), " (%u more not logged before it)", sHitchUnlogged);
+                sHitchUnlogged = 0;
+              }
+              PortLog::Write("[hitch] frame %u (gfx %llu%s): %.1f ms, usual %.1f | input %.1f, tick %.1f (%u ticks, "
+                             "longest %.1f), begin-wait %.1f (FIFO %.1f, slot %.1f), draw %.1f, loader %.1f, "
+                             "end-scene %.1f, other %.1f | %s%s\n",
+                             s_frameLog, static_cast< unsigned long long >(begunFrameId),
+                             presented ? "" : ", not presented", frameMs, usual, ms(inputDoneNs - loopStartNs),
+                             ms(tickDoneNs - inputDoneNs), sTicksAdvanced, ms(longestTickNs),
+                             presented ? ms(beginSceneDoneNs - tickDoneNs) : 0.0, fifoWaitUs / 1000.0,
+                             slotWaitUs / 1000.0, presented ? ms(drawDoneNs - beginSceneDoneNs) : 0.0,
+                             presented ? ms(idleDoneNs - drawDoneNs) : 0.0,
+                             presented ? ms(endSceneDoneNs - idleDoneNs) : 0.0,
+                             presented ? ms(workEndNs - endSceneDoneNs) : ms(workEndNs - tickDoneNs),
+                             stages[0] != '\0' ? stages : "no hitch zone over 0.5 ms", more);
+            } else {
+              ++sHitchUnlogged;
+            }
+          }
+        }
+        if (!hitchTaken) {
+          PORT_PROFILE_TAKE_HITCH(nullptr, 0, 0);
         }
       }
       aurora::phase::set(aurora::phase::Main, "frame pacing");

@@ -123,6 +123,7 @@
 #include "aurora/vfx.hpp"
 #include <stdlib.h>
 #include <algorithm>
+#include <chrono>
 #include <map>
 #include <cstring>
 #include <vector>
@@ -1181,6 +1182,310 @@ static void PortSortedClassAdd(const char* name) {
     }
   }
   ++sPortSortedClassesOther;
+}
+
+namespace {
+// 0.46.0 test 121: the script objects LoadScriptObjects made, by type: the time LoadScriptObject took
+// for them (the loader, the room effects' patches, the placement, AddObject) and how many, since the
+// last PortTakeObjectTypes. Game thread only.
+uint64_t sPortTypeNs[256];
+uint sPortTypeObjects[256];
+const char* const kPortTypeNames[256] = {
+    /* 0x00 */ "Actor",
+    /* 0x01 */ "Enemy",
+    /* 0x02 */ "Waypoint",
+    /* 0x03 */ "Door",
+    /* 0x04 */ "Trigger",
+    /* 0x05 */ "Timer",
+    /* 0x06 */ "Counter",
+    /* 0x07 */ "Effect",
+    /* 0x08 */ "Platform",
+    /* 0x09 */ "Sound",
+    /* 0x0A */ "Generator",
+    /* 0x0B */ "Dock",
+    /* 0x0C */ "Camera",
+    /* 0x0D */ "CameraWaypoint",
+    /* 0x0E */ "NewIntroBoss",
+    /* 0x0F */ "SpawnPoint",
+    /* 0x10 */ "CameraHint",
+    /* 0x11 */ "Pickup",
+    /* 0x12 */ "JumpPoint",
+    /* 0x13 */ "MemoryRelay",
+    /* 0x14 */ "RandomRelay",
+    /* 0x15 */ "Relay",
+    /* 0x16 */ "Beetle",
+    /* 0x17 */ "HUDMemo",
+    /* 0x18 */ "CameraFilterKeyframe",
+    /* 0x19 */ "CameraBlurKeyframe",
+    /* 0x1A */ "DamageableTrigger",
+    /* 0x1B */ "Debris",
+    /* 0x1C */ "CameraShaker",
+    /* 0x1D */ "ActorKeyframe",
+    /* 0x1E */ nullptr,
+    /* 0x1F */ nullptr,
+    /* 0x20 */ "Water",
+    /* 0x21 */ "Warwasp",
+    /* 0x22 */ "MapStation",
+    /* 0x23 */ nullptr,
+    /* 0x24 */ "SpacePirate",
+    /* 0x25 */ "FlyingPirate",
+    /* 0x26 */ "ElitePirate",
+    /* 0x27 */ "MetroidBeta",
+    /* 0x28 */ "ChozoGhost",
+    /* 0x29 */ nullptr,
+    /* 0x2A */ "CoverPoint",
+    /* 0x2B */ nullptr,
+    /* 0x2C */ "SpiderBallWaypoint",
+    /* 0x2D */ "BloodFlower",
+    /* 0x2E */ "FlickerBat",
+    /* 0x2F */ "PathCamera",
+    /* 0x30 */ "GrapplePoint",
+    /* 0x31 */ "PuddleSpore",
+    /* 0x32 */ "DebugCameraWaypoint",
+    /* 0x33 */ "SpiderBallAttractionSurface",
+    /* 0x34 */ "PuddleToadGamma",
+    /* 0x35 */ "DistanceFog",
+    /* 0x36 */ "FireFlea",
+    /* 0x37 */ "Metaree",
+    /* 0x38 */ "DockAreaChange",
+    /* 0x39 */ "ActorRotate",
+    /* 0x3A */ "SpecialFunction",
+    /* 0x3B */ "SpankWeed",
+    /* 0x3C */ nullptr,
+    /* 0x3D */ "Parasite",
+    /* 0x3E */ "PlayerHint",
+    /* 0x3F */ "Ripper",
+    /* 0x40 */ "PickupGenerator",
+    /* 0x41 */ "AIKeyframe",
+    /* 0x42 */ "PointOfInterest",
+    /* 0x43 */ "Drone",
+    /* 0x44 */ "Metroid",
+    /* 0x45 */ "DebrisExtended",
+    /* 0x46 */ "Steam",
+    /* 0x47 */ "Ripple",
+    /* 0x48 */ "BallTrigger",
+    /* 0x49 */ "TargetingPoint",
+    /* 0x4A */ "EMPulse",
+    /* 0x4B */ "IceSheegoth",
+    /* 0x4C */ "PlayerActor",
+    /* 0x4D */ "Flaahgra",
+    /* 0x4E */ "AreaAttributes",
+    /* 0x4F */ "FishCloud",
+    /* 0x50 */ "FishCloudModifier",
+    /* 0x51 */ "VisorFlare",
+    /* 0x52 */ "WorldTeleporter",
+    /* 0x53 */ "VisorGoo",
+    /* 0x54 */ "JellyZap",
+    /* 0x55 */ "ControllerAction",
+    /* 0x56 */ "Switch",
+    /* 0x57 */ "PlayerStateChange",
+    /* 0x58 */ "Thardus",
+    /* 0x59 */ "SaveStation",
+    /* 0x5A */ "WallCrawlerSwarm",
+    /* 0x5B */ "AIJumpPoint",
+    /* 0x5C */ "FlaahgraTentacle",
+    /* 0x5D */ "RoomAcoustics",
+    /* 0x5E */ "ColorModulate",
+    /* 0x5F */ "ThardusRockProjectile",
+    /* 0x60 */ "Midi",
+    /* 0x61 */ "StreamedAudio",
+    /* 0x62 */ "WorldTeleporterToo",
+    /* 0x63 */ "Repulsor",
+    /* 0x64 */ "GunTurret",
+    /* 0x65 */ "FogVolume",
+    /* 0x66 */ "Babygoth",
+    /* 0x67 */ "Eyeball",
+    /* 0x68 */ "RadialDamage",
+    /* 0x69 */ "CameraPitchVolume",
+    /* 0x6A */ "EnvFxDensityController",
+    /* 0x6B */ "Magdolite",
+    /* 0x6C */ "TeamAIMgr",
+    /* 0x6D */ "SnakeWeedSwarm",
+    /* 0x6E */ "ActorContraption",
+    /* 0x6F */ "Oculus",
+    /* 0x70 */ "Geemer",
+    /* 0x71 */ "SpindleCamera",
+    /* 0x72 */ "AtomicAlpha",
+    /* 0x73 */ "CameraHintTrigger",
+    /* 0x74 */ "RumbleEffect",
+    /* 0x75 */ "AmbientAI",
+    /* 0x76 */ nullptr,
+    /* 0x77 */ "AtomicBeta",
+    /* 0x78 */ "IceZoomer",
+    /* 0x79 */ "Puffer",
+    /* 0x7A */ "Tryclops",
+    /* 0x7B */ "Ridley",
+    /* 0x7C */ "Seedling",
+    /* 0x7D */ "ThermalHeatFader",
+    /* 0x7E */ nullptr,
+    /* 0x7F */ "Burrower",
+    /* 0x80 */ nullptr,
+    /* 0x81 */ "ScriptBeam",
+    /* 0x82 */ "WorldLightFader",
+    /* 0x83 */ "MetroidPrimeStage2",
+    /* 0x84 */ "MetroidPrimeStage1",
+    /* 0x85 */ "MazeNode",
+    /* 0x86 */ "OmegaPirate",
+    /* 0x87 */ "PhazonPool",
+    /* 0x88 */ "PhazonHealingNodule",
+    /* 0x89 */ "NewCameraShaker",
+    /* 0x8A */ "ShadowProjector",
+    /* 0x8B */ "EnergyBall",
+    /* 0x8C */ nullptr,
+    /* 0x8D */ nullptr,
+    /* 0x8E */ nullptr,
+    /* 0x8F */ nullptr,
+    /* 0x90 */ nullptr,
+    /* 0x91 */ nullptr,
+    /* 0x92 */ nullptr,
+    /* 0x93 */ nullptr,
+    /* 0x94 */ nullptr,
+    /* 0x95 */ nullptr,
+    /* 0x96 */ nullptr,
+    /* 0x97 */ nullptr,
+    /* 0x98 */ nullptr,
+    /* 0x99 */ nullptr,
+    /* 0x9A */ nullptr,
+    /* 0x9B */ nullptr,
+    /* 0x9C */ nullptr,
+    /* 0x9D */ nullptr,
+    /* 0x9E */ nullptr,
+    /* 0x9F */ nullptr,
+    /* 0xA0 */ nullptr,
+    /* 0xA1 */ nullptr,
+    /* 0xA2 */ nullptr,
+    /* 0xA3 */ nullptr,
+    /* 0xA4 */ nullptr,
+    /* 0xA5 */ nullptr,
+    /* 0xA6 */ nullptr,
+    /* 0xA7 */ nullptr,
+    /* 0xA8 */ nullptr,
+    /* 0xA9 */ nullptr,
+    /* 0xAA */ nullptr,
+    /* 0xAB */ nullptr,
+    /* 0xAC */ nullptr,
+    /* 0xAD */ nullptr,
+    /* 0xAE */ nullptr,
+    /* 0xAF */ nullptr,
+    /* 0xB0 */ nullptr,
+    /* 0xB1 */ nullptr,
+    /* 0xB2 */ nullptr,
+    /* 0xB3 */ nullptr,
+    /* 0xB4 */ nullptr,
+    /* 0xB5 */ nullptr,
+    /* 0xB6 */ nullptr,
+    /* 0xB7 */ nullptr,
+    /* 0xB8 */ nullptr,
+    /* 0xB9 */ nullptr,
+    /* 0xBA */ nullptr,
+    /* 0xBB */ nullptr,
+    /* 0xBC */ nullptr,
+    /* 0xBD */ nullptr,
+    /* 0xBE */ nullptr,
+    /* 0xBF */ nullptr,
+    /* 0xC0 */ nullptr,
+    /* 0xC1 */ nullptr,
+    /* 0xC2 */ nullptr,
+    /* 0xC3 */ nullptr,
+    /* 0xC4 */ nullptr,
+    /* 0xC5 */ nullptr,
+    /* 0xC6 */ nullptr,
+    /* 0xC7 */ nullptr,
+    /* 0xC8 */ nullptr,
+    /* 0xC9 */ nullptr,
+    /* 0xCA */ nullptr,
+    /* 0xCB */ nullptr,
+    /* 0xCC */ nullptr,
+    /* 0xCD */ nullptr,
+    /* 0xCE */ nullptr,
+    /* 0xCF */ nullptr,
+    /* 0xD0 */ nullptr,
+    /* 0xD1 */ nullptr,
+    /* 0xD2 */ nullptr,
+    /* 0xD3 */ nullptr,
+    /* 0xD4 */ nullptr,
+    /* 0xD5 */ nullptr,
+    /* 0xD6 */ nullptr,
+    /* 0xD7 */ nullptr,
+    /* 0xD8 */ nullptr,
+    /* 0xD9 */ nullptr,
+    /* 0xDA */ nullptr,
+    /* 0xDB */ nullptr,
+    /* 0xDC */ nullptr,
+    /* 0xDD */ nullptr,
+    /* 0xDE */ nullptr,
+    /* 0xDF */ nullptr,
+    /* 0xE0 */ nullptr,
+    /* 0xE1 */ nullptr,
+    /* 0xE2 */ nullptr,
+    /* 0xE3 */ nullptr,
+    /* 0xE4 */ nullptr,
+    /* 0xE5 */ nullptr,
+    /* 0xE6 */ nullptr,
+    /* 0xE7 */ nullptr,
+    /* 0xE8 */ nullptr,
+    /* 0xE9 */ nullptr,
+    /* 0xEA */ nullptr,
+    /* 0xEB */ nullptr,
+    /* 0xEC */ nullptr,
+    /* 0xED */ nullptr,
+    /* 0xEE */ nullptr,
+    /* 0xEF */ nullptr,
+    /* 0xF0 */ nullptr,
+    /* 0xF1 */ nullptr,
+    /* 0xF2 */ nullptr,
+    /* 0xF3 */ nullptr,
+    /* 0xF4 */ nullptr,
+    /* 0xF5 */ nullptr,
+    /* 0xF6 */ nullptr,
+    /* 0xF7 */ nullptr,
+    /* 0xF8 */ nullptr,
+    /* 0xF9 */ nullptr,
+    /* 0xFA */ nullptr,
+    /* 0xFB */ nullptr,
+    /* 0xFC */ nullptr,
+    /* 0xFD */ nullptr,
+    /* 0xFE */ nullptr,
+    /* 0xFF */ nullptr};
+} // namespace
+
+void CStateManager::PortTakeObjectTypes(char* out, uint size, uint& objects, double& ms) {
+  objects = 0;
+  uint64_t total = 0;
+  int order[256];
+  int count = 0;
+  for (int type = 0; type < 256; ++type) {
+    if (sPortTypeObjects[type] != 0) {
+      order[count++] = type;
+      objects += sPortTypeObjects[type];
+      total += sPortTypeNs[type];
+    }
+  }
+  std::sort(order, order + count, [](int a, int b) { return sPortTypeNs[a] > sPortTypeNs[b]; });
+  out[0] = '\0';
+  size_t used = 0;
+  const int listed = count < 14 ? count : 14;
+  for (int i = 0; i < listed; ++i) {
+    const int type = order[i];
+    char hex[8];
+    const char* name = kPortTypeNames[type];
+    if (name == nullptr) {
+      snprintf(hex, sizeof(hex), "0x%02X", type);
+      name = hex;
+    }
+    const int n = snprintf(out + used, size - used, "%s%s %.1f (%u)", i == 0 ? "" : ", ", name,
+                           static_cast< double >(sPortTypeNs[type]) / 1e6, sPortTypeObjects[type]);
+    if (n < 0 || used + static_cast< size_t >(n) >= size) {
+      break;
+    }
+    used += static_cast< size_t >(n);
+  }
+  if (count > listed && used < size) {
+    snprintf(out + used, size - used, ", %d more types", count - listed);
+  }
+  ms = static_cast< double >(total) / 1e6;
+  memset(sPortTypeNs, 0, sizeof(sPortTypeNs));
+  memset(sPortTypeObjects, 0, sizeof(sPortTypeObjects));
 }
 
 void CStateManager::PortTakeSortedClasses(char* out, uint size) {
@@ -3452,8 +3757,17 @@ void CStateManager::LoadScriptObjects(TAreaId aid, CInputStream& in,
     SScriptObjectStream stream(static_cast< EScriptObjectType >(static_cast< uchar >(type)),
                                readPos, length);
 
+#ifdef TARGET_PC
+    const std::chrono::steady_clock::time_point portStart = std::chrono::steady_clock::now();
+#endif
     const rstl::pair< TEditorId, TUniqueId > loaded = LoadScriptObject(
         aid, static_cast< EScriptObjectType >(static_cast< uchar >(type)), length, in);
+#ifdef TARGET_PC
+    sPortTypeNs[static_cast< uchar >(type)] += static_cast< uint64_t >(
+        std::chrono::duration_cast< std::chrono::nanoseconds >(std::chrono::steady_clock::now() - portStart)
+            .count());
+    ++sPortTypeObjects[static_cast< uchar >(type)];
+#endif
     const TEditorId eid = loaded.first;
     if (eid != kInvalidEditorId) {
       const rstl::pair< const SScriptObjectStream*, TEditorId > build = GetBuildForScript(eid);

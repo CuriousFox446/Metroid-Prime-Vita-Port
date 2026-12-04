@@ -83,6 +83,13 @@ void Report(uint32_t frames, void (*write)(const char* line));
 // 0.46.0 test 89: as PORT_ZONE_TIMED with every call timed, for a few calls a frame whose rare dear
 // ones a sample would miss (vita_profile::ExactZone).
 #define PORT_ZONE_EXACT(name) VITA_ZONE_EXACT(name)
+// 0.46.0 test 121: as PORT_ZONE_EXACT, its main-thread time also listed in the frame's [hitch] line
+// (main.cpp): for the rare dear stages a long frame is looked into for (an area's setup, a door's room
+// made visible, a resource made at once). PORT_PROFILE_HITCH_MAX: the most one took this frame;
+// PORT_PROFILE_TAKE_HITCH: those over a floor written out (out may be null), and all cleared.
+#define PORT_ZONE_HITCH(name) VITA_ZONE_HITCH(name)
+#define PORT_PROFILE_HITCH_MAX() ::vita_profile::HitchMax()
+#define PORT_PROFILE_TAKE_HITCH(out, size, floorNs) ::vita_profile::TakeHitch(out, size, floorNs)
 #define PORT_THINK_SCOPE(entity, pass)                                                                                 \
   ::PortThinkProfile::Scope VITA_ZONE_CAT(portThink_, __LINE__) { typeid(entity), ::PortThinkProfile::pass }
 #define PORT_PROFILE_SET_MAIN_THREAD() ::vita_profile::SetMainThread()
@@ -109,6 +116,9 @@ void Report(uint32_t frames, void (*write)(const char* line));
 #define PORT_ZONE_TIMED(name)
 #define PORT_ZONE_SPARSE(name)
 #define PORT_ZONE_EXACT(name)
+#define PORT_ZONE_HITCH(name)
+#define PORT_PROFILE_HITCH_MAX() 0ull
+#define PORT_PROFILE_TAKE_HITCH(out, size, floorNs) static_cast< void >(0)
 #define PORT_THINK_SCOPE(entity, pass)
 #define PORT_PROFILE_SET_MAIN_THREAD()
 #define PORT_PROFILE_REPORT(frames, write)

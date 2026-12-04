@@ -127,6 +127,11 @@ float aurora_get_fps();
 // Nanoseconds the render worker thread has spent on work items since it started (it
 // processes the GX FIFO and encodes the frame); sampled twice, the difference is its load.
 uint64_t aurora_render_worker_busy_ns();
+// 0.46.0 test 121: the game thread's last aurora_begin_frame, taken and cleared: the gfx frame it began
+// (the id the PS Vita's [hitch fifo] and [hitch render] lines name; 0 when it began none) and its waits
+// in microseconds for the FIFO thread to end the frame before and for a frame slot (the render worker
+// done with an older frame).
+void aurora_take_begin_frame_waits(uint64_t* frameId, uint64_t* fifoWaitUs, uint64_t* slotWaitUs);
 // What became of retained display lists' calls (GXPortRetainResident) since the last read:
 // drawn from their resident triangle lists, or sent as they are; and the conversions, with
 // why each that failed did.

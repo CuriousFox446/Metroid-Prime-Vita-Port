@@ -2,6 +2,7 @@
 
 #include "../thread.hpp"
 #include "../vita_fifo_clock.hpp"
+#include "../vita_hitch.hpp"
 #include "command_processor.hpp"
 
 #include <aurora/gfx.h>
@@ -135,7 +136,10 @@ void worker_main(std::stop_token token) noexcept {
       break;
     }
     vita_gl::fifo_clock::mark(vita_gl::fifo_clock::kState);
+    // 0.46.0 test 121: the frame's idle time, for its busy time in the [hitch fifo] line.
+    const uint64_t idleStart = vita_gl::hitch::now_us();
     sWorkerWake.wait(event, std::memory_order_acquire);
+    vita_gl::hitch::fifo_idle(vita_gl::hitch::now_us() - idleStart);
     vita_gl::fifo_clock::mark(vita_gl::fifo_clock::kIdle);
   }
 }
