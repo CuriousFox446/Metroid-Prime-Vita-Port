@@ -339,6 +339,12 @@ public:
   // materials in `mask` (CModel::PortBeamGlowMask) take the beam's matrix, a PBR surface on its
   // glow term alone, the rest none. A null model ends it.
   static void PortSetBeamGlow(const CCubeModel* model, int beam, uint64_t mask);
+  // Port: the third-person arm cannon drawing with its insides (CGunWeapon::PortDrawThirdPersonCannon):
+  // `model`'s opaque surfaces (blend one/zero, or alpha-tested) drawn from both sides, the cull mode
+  // put back after each (its blended ones keep the cull), and its third-person surfaces
+  // (PortVisorMesh::kThirdPerson, its barrel), which every other draw skips, drawn. A null model
+  // ends it.
+  static void PortSetCannonInsides(const CCubeModel* model);
   // The override as it is now, to put back after a nested one (PortRestoreThermalOverride).
   static void PortGetThermalOverride(bool& on, float& x, float& y);
   static void PortRestoreThermalOverride(bool on, float x, float y);

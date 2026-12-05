@@ -474,6 +474,7 @@ set(MP_PORT_SOURCES
     platform/port_ball_looks_disc.cpp
     platform/port_cannon_fill.cpp
     platform/port_cannon_fill_disc.cpp
+    platform/port_cannon_barrel.cpp
     platform/port_disc_reader.cpp
     platform/port_beam_colours.cpp
     platform/port_suit_colours.cpp

@@ -1,4 +1,5 @@
-// The first-person arm cannon closed for third person (port_cannon_fill.h): the guns the game will
+// The arm cannons made whole (port_cannon_fill.h): the first-person guns closed for third person and
+// given barrels, and the cutscene and pause screen cannons' bores ribbed. The models the game will
 // load, each from the mod that serves it or the disc, made once into
 // <user folder>/generated/cannon-fill/<model id>/ under a stamp of the generator version, the disc and
 // its sources, so a later boot only checks the sources and reads the files.
@@ -17,6 +18,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
 #include <memory>
 
@@ -28,6 +30,7 @@ namespace {
 constexpr uint32_t kCMDL = 0x434D444C;
 constexpr uint32_t kCSKR = 0x43534B52;
 constexpr uint32_t kCINF = 0x43494E46;
+constexpr uint32_t kTXTR = 0x54585452;
 constexpr const char* kStampName = "stamp.txt";
 constexpr const char* kLayer = "generated";
 
@@ -39,6 +42,27 @@ std::string Hex8(uint32_t id) {
 
 std::string FileName(uint32_t type, uint32_t id) {
   return Hex8(id) + "." + std::string{char(type >> 24), char(type >> 16), char(type >> 8), char(type)};
+}
+
+// The type and id a source's stamp names (its first word, as FileName writes it).
+bool Named(const std::string& stamp, uint32_t& type, uint32_t& id) {
+  if (stamp.size() < 13 || stamp[8] != '.') {
+    return false;
+  }
+  id = 0;
+  for (size_t i = 0; i < 8; ++i) {
+    const char c = stamp[i];
+    const int digit = c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+    if (digit < 0) {
+      return false;
+    }
+    id = (id << 4) | uint32_t(digit);
+  }
+  type = 0;
+  for (size_t i = 9; i < 13; ++i) {
+    type = (type << 8) | uint8_t(stamp[i]);
+  }
+  return true;
 }
 
 bool ReadHost(const std::string& path, std::vector<uint8_t>& out) {
@@ -69,6 +93,82 @@ struct Source {
   std::string From() const { return loose == nullptr ? std::string("the disc") : loose->mod; }
 };
 
+// One model's folder, generated/cannon-fill/<model id>/: its files go in whole (written aside, then
+// renamed) and its stamp last, so an interrupted write leaves no stamp and is made again. The stamp
+// is "<key> <result>" ("made", or "unchanged" when nothing is served), then "uses <source's stamp>"
+// for each further source the result was made from (the barrel's cap texture), which a later boot
+// checks against what serves it then.
+struct Folder {
+  fs::path dir;
+  std::string key;
+
+  // The result stamped for this key, "" when the stamp is for another key, cut short or absent;
+  // the further sources in `uses`.
+  std::string Stamped(std::vector<std::string>& uses) const {
+    std::ifstream in(dir / kStampName);
+    if (!in.is_open()) {
+      return {};
+    }
+    const std::string text = port::ReadAllText(in);
+    std::string result;
+    for (size_t at = 0; at < text.size();) {
+      const size_t end = text.find('\n', at);
+      if (end == std::string::npos) {
+        return {};
+      }
+      const std::string line = text.substr(at, end - at);
+      if (at == 0) {
+        if (line.size() <= key.size() || line.compare(0, key.size(), key) != 0 || line[key.size()] != ' ') {
+          return {};
+        }
+        result = line.substr(key.size() + 1);
+      } else if (line.compare(0, 5, "uses ") == 0) {
+        uses.push_back(line.substr(5));
+      } else {
+        return {};
+      }
+      at = end + 1;
+    }
+    return result;
+  }
+
+  bool Put(const fs::path& file, const void* data, size_t size) const {
+    std::error_code ec;
+    fs::path temporary = file;
+    temporary += ".tmp";
+    {
+      std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+      out.write(static_cast<const char*>(data), std::streamsize(size));
+      out.close();
+      if (!out) {
+        fs::remove(temporary, ec);
+        return false;
+      }
+    }
+    fs::rename(temporary, file, ec);
+    if (ec) {
+      fs::remove(temporary, ec);
+      return false;
+    }
+    return true;
+  }
+
+  bool StampAs(const char* result, const std::vector<std::string>& uses = {}) const {
+    std::string text = key + " " + result + "\n";
+    for (const std::string& use : uses) {
+      text += "uses " + use + "\n";
+    }
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    return Put(dir / kStampName, text.data(), text.size());
+  }
+
+  void Unstamp() const {
+    std::error_code ec;
+    fs::remove(dir / kStampName, ec);
+  }
+};
+
 }  // namespace
 
 void Collect(std::map<std::pair<uint32_t, uint32_t>, PortMods::LooseResource>& loose) {
@@ -76,16 +176,6 @@ void Collect(std::map<std::pair<uint32_t, uint32_t>, PortMods::LooseResource>& l
   if (user.empty()) {
     return;
   }
-  struct Gun {
-    const char* what;
-    uint32_t cmdl, cskr;
-    bool variant;  // served only by mods (echoes-suits' Echoes cannon, or a mod over it)
-  };
-  const PortEchoesSuits::Gun& arm = PortEchoesSuits::kGuns[0];
-  const Gun guns[] = {
-      {"Prime's arm cannon", arm.cmdl, arm.cskr, false},
-      {"the Echoes arm cannon", PortEchoesSuits::Cannon(arm.cmdl), PortEchoesSuits::Cannon(arm.cskr), true},
-  };
   std::unique_ptr<PortDiscReader> disc;
   const auto fetch = [&](Source& source) {
     if (source.read) {
@@ -110,7 +200,66 @@ void Collect(std::map<std::pair<uint32_t, uint32_t>, PortMods::LooseResource>& l
     source.loose = it != loose.end() ? &it->second : nullptr;
     return source;
   };
+  // Whether each further source a stamp names is served as it was then.
+  const auto hold = [&](const std::vector<std::string>& uses) {
+    for (const std::string& use : uses) {
+      uint32_t type = 0, id = 0;
+      if (!Named(use, type, id)) {
+        return false;
+      }
+      Source source = find(type, id);
+      if ((source.loose != nullptr && !fetch(source)) || source.Stamp() != use) {
+        return false;
+      }
+    }
+    return true;
+  };
+  const auto folderOf = [&](uint32_t cmdl, const std::string& sources) {
+    return Folder{PortUtf8::FromUtf8(user) / "generated" / "cannon-fill" / Hex8(cmdl),
+                  "cannon-fill " + std::to_string(kVersion) + " " + PortDisc::Name(PortDisc::Current()) + " " + sources};
+  };
+  // Serves a folder's files in place of their sources; false (serving none) when one is missing.
+  const auto serve = [&](const Folder& folder, std::initializer_list<std::pair<uint32_t, uint32_t>> files) {
+    std::vector<PortMods::LooseResource> found;
+    for (const auto& file : files) {
+      const fs::path path = folder.dir / FileName(file.first, file.second);
+      std::error_code ec;
+      const uintmax_t size = fs::file_size(path, ec);
+      if (ec || size == 0) {
+        return false;
+      }
+      found.push_back({file.first, file.second, PortUtf8::ToUtf8(path), size, kLayer});
+    }
+    for (const PortMods::LooseResource& resource : found) {
+      loose[{resource.type, resource.id}] = resource;
+    }
+    return true;
+  };
+  // A texture as the game would load it, for LiveBarrel; its source's stamp goes in `uses`.
+  std::vector<std::string> uses;
+  const TextureFetch texture = [&](uint32_t id, std::vector<uint8_t>& out) {
+    Source source = find(kTXTR, id);
+    if (!fetch(source)) {
+      return false;
+    }
+    uses.push_back(source.Stamp());
+    out = std::move(source.bytes);
+    return true;
+  };
 
+  // The first-person guns: their right half the mirror of their left (Mirror), then a barrel
+  // (LiveBarrel) in what that made, or in the model as it is when Mirror finds it symmetric already
+  // or cannot read it.
+  struct Gun {
+    const char* what;
+    uint32_t cmdl, cskr;
+    bool variant;  // served only by mods (echoes-suits' Echoes cannon, or a mod over it)
+  };
+  const PortEchoesSuits::Gun& arm = PortEchoesSuits::kGuns[0];
+  const Gun guns[] = {
+      {"Prime's arm cannon", arm.cmdl, arm.cskr, false},
+      {"the Echoes arm cannon", PortEchoesSuits::Cannon(arm.cmdl), PortEchoesSuits::Cannon(arm.cskr), true},
+  };
   for (const Gun& gun : guns) {
     Source model = find(kCMDL, gun.cmdl), skin = find(kCSKR, gun.cskr);
     if (gun.variant && (model.loose == nullptr || skin.loose == nullptr)) {
@@ -129,99 +278,150 @@ void Collect(std::map<std::pair<uint32_t, uint32_t>, PortMods::LooseResource>& l
     if (unreadable) {
       continue;
     }
-    const std::string key = "cannon-fill " + std::to_string(kVersion) + " " + PortDisc::Name(PortDisc::Current()) +
-                            " " + model.Stamp() + " " + skin.Stamp() + " " + skeleton.Stamp();
-    const fs::path dir = PortUtf8::FromUtf8(user) / "generated" / "cannon-fill" / Hex8(gun.cmdl);
-    const fs::path modelFile = dir / FileName(kCMDL, gun.cmdl), skinFile = dir / FileName(kCSKR, gun.cskr);
-    std::error_code ec;
-    const auto serve = [&]() {
-      const uintmax_t modelSize = fs::file_size(modelFile, ec);
-      if (ec || modelSize == 0) {
-        return false;
-      }
-      const uintmax_t skinSize = fs::file_size(skinFile, ec);
-      if (ec || skinSize == 0) {
-        return false;
-      }
-      loose[{kCMDL, gun.cmdl}] = {kCMDL, gun.cmdl, PortUtf8::ToUtf8(modelFile), modelSize, kLayer};
-      loose[{kCSKR, gun.cskr}] = {kCSKR, gun.cskr, PortUtf8::ToUtf8(skinFile), skinSize, kLayer};
-      return true;
-    };
+    const Folder folder = folderOf(gun.cmdl, model.Stamp() + " " + skin.Stamp() + " " + skeleton.Stamp());
     {
-      std::ifstream in(dir / kStampName);
-      const std::string stamp = in.is_open() ? port::ReadAllText(in) : std::string();
-      if (stamp == key + " made\n" && serve()) {
+      std::vector<std::string> stampedUses;
+      const std::string stamped = folder.Stamped(stampedUses);
+      if (stamped == "made" && hold(stampedUses) && serve(folder, {{kCMDL, gun.cmdl}, {kCSKR, gun.cskr}})) {
         PortLog::Write("cannon fill: %s from %s: from the cache in %s\n", gun.what, model.From().c_str(),
-                       PortUtf8::ToUtf8(dir).c_str());
+                       PortUtf8::ToUtf8(folder.dir).c_str());
         continue;
       }
-      if (stamp == key + " closed\n" || stamp == key + " failed\n") {
-        PortLog::Write("cannon fill: %s from %s: %s (cached)\n", gun.what, model.From().c_str(),
-                       stamp == key + " closed\n" ? "closed already" : "cannot be read");
+      if (stamped == "unchanged") {
+        PortLog::Write("cannon fill: %s from %s: left as it is (cached)\n", gun.what, model.From().c_str());
         continue;
       }
     }
-
-    // Each file goes in whole (written aside, then renamed), and the stamp last, so an interrupted
-    // write leaves no stamp and is made again.
-    const auto put = [&](const fs::path& file, const void* data, size_t size) {
-      fs::path temporary = file;
-      temporary += ".tmp";
-      {
-        std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
-        out.write(static_cast<const char*>(data), std::streamsize(size));
-        out.close();
-        if (!out) {
-          fs::remove(temporary, ec);
-          return false;
-        }
-      }
-      fs::rename(temporary, file, ec);
-      if (ec) {
-        fs::remove(temporary, ec);
-        return false;
-      }
-      return true;
-    };
-    const auto stampAs = [&](const char* result) {
-      const std::string text = key + " " + result + "\n";
-      fs::create_directories(dir, ec);
-      return put(dir / kStampName, text.data(), text.size());
-    };
+    folder.Unstamp();
 
     std::string why;
     PortDread::PrimeSkeleton bones;
-    std::vector<uint8_t> outModel, outSkin;
-    Stats stats;
     if (!fetch(model) || !fetch(skin) || !fetch(skeleton)) {
       why = "its model, skin or skeleton is missing";
     } else if (!PortDread::ParseCinf(skeleton.bytes.data(), skeleton.bytes.size(), bones, &why)) {
       why = "its skeleton: " + why;
-    } else if (!Mirror(model.bytes, skin.bytes, bones, outModel, outSkin, stats, &why)) {
-      why = "its model: " + why;
     }
-    fs::remove(dir / kStampName, ec);
     if (!why.empty()) {
       PortLog::Write("cannon fill: %s from %s: %s; left as it is\n", gun.what, model.From().c_str(), why.c_str());
-      stampAs("failed");
+      folder.StampAs("unchanged");
       continue;
     }
-    if (stats.closed) {
-      PortLog::Write("cannon fill: %s from %s: closed already (%.1f%% of its area missing); left as it is\n",
-                     gun.what, model.From().c_str(), stats.share * 100.0);
-      stampAs("closed");
+    std::vector<uint8_t> mirrorModel, mirrorSkin;
+    Stats stats;
+    const bool mirrored = Mirror(model.bytes, skin.bytes, bones, mirrorModel, mirrorSkin, stats, &why) && !stats.closed;
+    if (mirrored) {
+      PortLog::Write("cannon fill: %s from %s: its right half made the mirror of its left: %zu triangles mirrored "
+                     "in, %zu of its %zu taken out (%.1f%% of its area changed), %zu vertices added (%zu placed on "
+                     "its own of the same weights, %zu of others)\n",
+                     gun.what, model.From().c_str(), stats.added, stats.removed, stats.triangles, stats.share * 100.0,
+                     stats.vertices, stats.weldedSame, stats.weldedOther);
+    } else if (why.empty()) {
+      PortLog::Write("cannon fill: %s from %s: symmetric already (%.1f%% of its area would change)\n", gun.what,
+                     model.From().c_str(), stats.share * 100.0);
+    } else {
+      PortLog::Write("cannon fill: %s from %s: its right half left as it is: %s\n", gun.what, model.From().c_str(),
+                     why.c_str());
+    }
+    std::vector<uint8_t> barrelModel, barrelSkin;
+    BarrelStats barrel;
+    std::string barrelWhy;
+    uses.clear();
+    const bool barrelled = LiveBarrel(mirrored ? mirrorModel : model.bytes, mirrored ? mirrorSkin : skin.bytes, bones,
+                                      texture, barrelModel, barrelSkin, barrel, &barrelWhy);
+    if (barrelled) {
+      PortLog::Write("cannon fill: %s from %s: a barrel in its nozzle: %zu ribs, %zu triangles and %zu vertices "
+                     "added (the petals' front at %.3f, their edge %.1f-%.1f mm out; %zu rings textured from the "
+                     "petals; the cap's texel %d)\n",
+                     gun.what, model.From().c_str(), barrel.ribs, barrel.triangles, barrel.vertices, barrel.front,
+                     barrel.inner * 1000.0, barrel.outer * 1000.0, barrel.uvHits, barrel.capLuminance);
+    } else {
+      PortLog::Write("cannon fill: %s from %s: no barrel: %s\n", gun.what, model.From().c_str(), barrelWhy.c_str());
+    }
+    if (!mirrored && !barrelled) {
+      PortLog::Write("cannon fill: %s from %s: left as it is\n", gun.what, model.From().c_str());
+      folder.StampAs("unchanged");
       continue;
     }
-    fs::create_directories(dir, ec);
-    if (!put(modelFile, outModel.data(), outModel.size()) || !put(skinFile, outSkin.data(), outSkin.size()) ||
-        !stampAs("made") || !serve()) {
-      PortLog::Write("cannon fill: %s: cannot write %s; left as it is\n", gun.what, PortUtf8::ToUtf8(dir).c_str());
+    const std::vector<uint8_t>& outModel = barrelled ? barrelModel : mirrorModel;
+    const std::vector<uint8_t>& outSkin = barrelled ? barrelSkin : mirrorSkin;
+    std::error_code ec;
+    fs::create_directories(folder.dir, ec);
+    if (!folder.Put(folder.dir / FileName(kCMDL, gun.cmdl), outModel.data(), outModel.size()) ||
+        !folder.Put(folder.dir / FileName(kCSKR, gun.cskr), outSkin.data(), outSkin.size()) ||
+        !folder.StampAs("made", barrelled ? uses : std::vector<std::string>{}) ||
+        !serve(folder, {{kCMDL, gun.cmdl}, {kCSKR, gun.cskr}})) {
+      PortLog::Write("cannon fill: %s: cannot write %s; left as it is\n", gun.what, PortUtf8::ToUtf8(folder.dir).c_str());
       continue;
     }
-    PortLog::Write("cannon fill: %s from %s: %zu of its %zu triangles mirrored in (%.1f%% of its area was "
-                   "missing), %zu of them riding on the parts that open, %zu vertices added; made in %s\n",
-                   gun.what, model.From().c_str(), stats.added, stats.triangles, stats.share * 100.0, stats.riding,
-                   stats.vertices, PortUtf8::ToUtf8(dir).c_str());
+    PortLog::Write("cannon fill: %s: made in %s\n", gun.what, PortUtf8::ToUtf8(folder.dir).c_str());
+  }
+
+  // The cutscene cannons (CinematicGun*), the Morph Ball transitions' and the pause screen's
+  // (CMDL_Inv*Beam): their bores ribbed (StaticBarrel). Those from the cache counted in one line.
+  struct Still {
+    const char* what;
+    uint32_t cmdl;
+  };
+  static const Still stills[] = {
+      {"the Power Beam's cutscene cannon", 0xE88D10E1u},  {"the Ice Beam's cutscene cannon", 0x87D38E46u},
+      {"the Wave Beam's cutscene cannon", 0x5596BE79u},   {"the Plasma Beam's cutscene cannon", 0x1B4938AEu},
+      {"the Phazon Beam's cutscene cannon", 0xAE89AB8Cu}, {"the Morph Ball transitions' cannon", 0x6A05C799u},
+      {"the pause screen's Power Beam", 0x18B4FE9Du},     {"the pause screen's Ice Beam", 0xA54B81F9u},
+      {"the pause screen's Wave Beam", 0x4808FE38u},      {"the pause screen's Plasma Beam", 0xE1232206u},
+  };
+  size_t cachedMade = 0, cachedUnchanged = 0;
+  for (const Still& still : stills) {
+    Source model = find(kCMDL, still.cmdl);
+    if (model.loose != nullptr && !fetch(model)) {
+      PortLog::Write("cannon fill: %s: cannot read %s from %s; left as it is\n", still.what,
+                     FileName(kCMDL, still.cmdl).c_str(), model.From().c_str());
+      continue;
+    }
+    const Folder folder = folderOf(still.cmdl, model.Stamp());
+    {
+      std::vector<std::string> stampedUses;
+      const std::string stamped = folder.Stamped(stampedUses);
+      if (stamped == "made" && hold(stampedUses) && serve(folder, {{kCMDL, still.cmdl}})) {
+        ++cachedMade;
+        continue;
+      }
+      if (stamped == "unchanged") {
+        ++cachedUnchanged;
+        continue;
+      }
+    }
+    folder.Unstamp();
+    std::string why;
+    std::vector<uint8_t> out;
+    BarrelStats stats;
+    if (!fetch(model)) {
+      why = "its model is missing";
+    } else if (!StaticBarrel(model.bytes, out, stats, &why)) {
+      why = "its model: " + why;
+    }
+    if (!why.empty()) {
+      PortLog::Write("cannon fill: %s from %s: %s; left as it is\n", still.what, model.From().c_str(), why.c_str());
+      folder.StampAs("unchanged");
+      continue;
+    }
+    std::error_code ec;
+    fs::create_directories(folder.dir, ec);
+    if (!folder.Put(folder.dir / FileName(kCMDL, still.cmdl), out.data(), out.size()) || !folder.StampAs("made") ||
+        !serve(folder, {{kCMDL, still.cmdl}})) {
+      PortLog::Write("cannon fill: %s: cannot write %s; left as it is\n", still.what,
+                     PortUtf8::ToUtf8(folder.dir).c_str());
+      continue;
+    }
+    PortLog::Write("cannon fill: %s from %s: its bore ribbed: %zu ribs along its %zu lines (%.1f cm long, %.1f cm "
+                   "across), %zu walls out, %zu triangles and %zu vertices in; made in %s\n",
+                   still.what, model.From().c_str(), stats.ribs, stats.lines, stats.length * 100.0,
+                   stats.radius * 200.0, stats.removed, stats.triangles, stats.vertices,
+                   PortUtf8::ToUtf8(folder.dir).c_str());
+  }
+  if (cachedMade + cachedUnchanged != 0) {
+    PortLog::Write("cannon fill: the cutscene and pause screen cannons: %zu ribbed from the cache, %zu left as they "
+                   "are (cached)\n",
+                   cachedMade, cachedUnchanged);
   }
 }
 

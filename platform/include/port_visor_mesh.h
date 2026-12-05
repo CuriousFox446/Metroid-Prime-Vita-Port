@@ -30,8 +30,15 @@ inline uint32_t FromFlags(uint32_t flags) {
   return bits != 0 ? kTag | bits : 0;
 }
 
+// The port's own (0.46.0 test 124), outside the filter bits: a surface drawn only by the
+// third-person arm cannon (CCubeModel::PortSetCannonInsides; the first-person guns' barrels, made
+// by PortCannonFill::LiveBarrel).
+constexpr uint32_t kThirdPerson = 0x40;
+
 // The filter bits of a surface word (0 for an untagged word).
 inline uint32_t Bits(uint32_t word) { return (word & 0xffff0000u) == kTag ? (word & 0x3f) : 0; }
+
+inline bool ThirdPersonOnly(uint32_t word) { return (word & 0xffff0000u) == kTag && (word & kThirdPerson) != 0; }
 
 // The exclusion bit of a visor in CPlayerState::EPlayerVisor order (combat, X-ray, scan, thermal).
 inline uint32_t VisorBit(int visor) {

@@ -1,17 +1,21 @@
 #pragma once
 
-// The first-person arm cannon closed for third person (0.46.0 test 123).
+// The first-person arm cannon closed for third person (0.46.0 tests 123-124).
 //
 // With Video > "Third-person cannon moves" (third_person_cannon_moves, test 122) third person draws
 // the current beam's first-person gun, which is modelled only where the first-person camera looks:
 // its outer right side and much of its underside have no faces (Prime's own gun lacks 19% of its
 // cutscene cannon's surface, Corruption's 15%), so the cannon showed its inside there. The user's
 // idea, the right side being the one first person never sees: the gun's own left side mirrored about
-// the barrel (x = 0 of the gun's space, where its nozzles and rings are centred) wherever the right
-// has nothing, each mirrored triangle drawn in its source's surface (the same material and UVs, the
-// mirrored positions and normals as new vertices), riding on the weights of the gun's nearest vertex,
-// or on the part that opens for missiles when it lies on one. First person never sees the added
-// triangles: those facing its eye are never added, and the rest are culled as back faces there.
+// the barrel (x = 0 of the gun's space, where its nozzles and rings are centred). Test 123 mirrored
+// it in only where the right had nothing, which left the right's own differing parts; since test 124
+// (the user on ped-suit's cannon: "still not perfectly symmetrical") the right half is made the mirror
+// of the left whole: each triangle of the left half mirrored (the same material and UVs, the mirrored
+// position and normal as new vertices, each joint of its weights swapped for its mirror partner, so
+// the parts that open for missiles open alike on both sides), the right's own triangles kept where a
+// mirror matches them and taken out where none does. First person stays as it was: nothing facing its
+// eye is taken out, and a mirror facing it goes in only where the model has nothing and the eye sees
+// none of it (the rest face away from it, culled as back faces there).
 //
 // PortCannonFill::Mirror is the model work, on bytes alone (the tests and tools run it);
 // port_cannon_fill_disc.cpp makes the guns the game will load once, into
@@ -19,6 +23,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <string>
 #include <utility>
@@ -29,34 +34,103 @@
 
 namespace PortCannonFill {
 
-// Bumped whenever Mirror's result changes: the cache is made again.
-constexpr int kVersion = 1;
+// Bumped whenever Mirror's, LiveBarrel's or StaticBarrel's result changes: the cache is made again.
+// 1: test 123, the left side mirrored in where the right had nothing.
+// 2: test 124, the right half the mirror of the left.
+// 3: test 124, the barrels.
+constexpr int kVersion = 3;
 
 struct Stats {
   size_t triangles = 0;    // the model's, as drawn
   size_t added = 0;        // mirrored triangles added
-  size_t riding = 0;       // of those, riding on a part that opens for missiles
+  size_t removed = 0;      // the right half's own triangles taken out
   size_t vertices = 0;     // vertices added (positions and normals alike)
-  double share = 0.0;      // the mirrored triangles found missing, by area, over all the model's
-  bool closed = false;     // nothing worth adding: the model is left as it is
+  size_t weldedSame = 0;   // mirrored vertices placed on a kept one of the same weights
+  size_t weldedOther = 0;  // or of other weights
+  double share = 0.0;      // the area added and taken out, over all the model's
+  bool closed = false;     // symmetric already: the model is left as it is
 };
 
-// `cmdl` (a Prime CMDL, version 2) skinned by `cskr` on `skeleton` (the gun's CINF, for the names of
-// the parts that open) with its missing side mirrored in. A mirrored triangle is missing when, of its
-// centre and the three points halfway to its corners, fewer than two meet a surface of the model
-// within 8 mm behind or 2 cm in front along its normal (in the gun's own units). Under 3% of the
-// area missing, the model counts as closed already (a mod's own complete cannon): stats.closed,
-// the outputs left empty. False with *error when the model or skin is not one this reads (direct
-// or 8-bit position or normal indices, matrix indices, base indices, a skin not covering its
-// positions); the caller then keeps the model as it is.
+// `cmdl` (a Prime CMDL, version 2) skinned by `cskr` on `skeleton` (the gun's CINF: its joints'
+// places and names pair them across the barrel) with its right half (+x) made the mirror of its left.
+// A left triangle (every corner at x <= 1 mm, not all on the plane) is mirrored; a mirrored vertex
+// lands on a kept vertex of the right half or the plane within 1.5 mm (3 mm of the same partnered
+// weights), so the two meet without a crack; a right triangle with a vertex that near each corner of a
+// mirror stays (so a mirrored cannon matches its mirrors), one no mirror matches goes unless it faces
+// the first-person eye. A mirror facing the eye goes in only where, of its centre
+// and the three points halfway to its corners, fewer than two meet a surface of the model within 8 mm
+// behind or 2 cm in front along its normal, and the eye at rest (pitched -10 to 50 degrees) sees none
+// of it. Under 0.5% of the area changed, the model counts as symmetric already (a mod's own mirrored
+// cannon): stats.closed, the outputs left empty. False with *error when the model, skin or skeleton is
+// not one this reads (direct or 8-bit position or normal indices, matrix indices, base indices, a skin
+// not covering its positions, joints without mirror partners); the caller then keeps the model as it
+// is.
 bool Mirror(const std::vector<uint8_t>& cmdl, const std::vector<uint8_t>& cskr, const PortDread::PrimeSkeleton& skeleton,
             std::vector<uint8_t>& outCmdl, std::vector<uint8_t>& outCskr, Stats& stats, std::string* error);
 
+// The barrels (test 124, the user on the PED cannon's muzzle: "Make the barrels not flat", then "I
+// want all three arm cannon barrels to render and not just be a flat texture"). Every cannon's bore
+// was flat: the first-person guns (Prime's, Echoes', Corruption's) have none at all, their four
+// nozzle petals being outer shells only, so the muzzle showed through to what lay behind (the
+// shells' backs since test 124's insides); the cutscene and pause screen cannons have a smooth tube
+// painted with slanted stripes. Both get a ribbed bore of their own: ribs as rings, each a groove,
+// a flat top 35-65% along it and the next groove, the top moved in towards the axis.
+struct BarrelStats {
+  size_t vertices = 0;        // added
+  size_t triangles = 0;       // added
+  size_t removed = 0;         // the old bore's walls taken out (StaticBarrel)
+  size_t surfaces = 0;        // added (LiveBarrel)
+  size_t lines = 0, kept = 0;   // the old bore's lines, and its walls kept beside openings (StaticBarrel)
+  size_t ribs = 0;
+  uint32_t wallMaterial = 0;
+  size_t uvHits = 0;          // LiveBarrel: rings given their petal's outside's texture coordinates
+  int capLuminance = -1;      // LiveBarrel: the cap's texel (0-255), -1 when it took the back ring's
+  double front = 0, inner = 0, outer = 0;  // LiveBarrel: the petals' front (y), their front edge's radii
+  double length = 0, radius = 0;  // StaticBarrel: the bore's mean length and radius
+};
+
+// The first-person gun's (after Mirror, or as it is when that finds it closed): a bore inside its
+// four nozzle petals (gNoz{Top,Bot}{Right,Left}_SDK), 15 cm long from 0.5 mm behind their front,
+// 0.5 mm inside their front edge's least radius, with 10 ribs 3.5 mm high; a front face from it out
+// to the petals' outer edge, closing their shells' fronts; and a cap at its back. In quarters, one a
+// petal, each on its petal's joint alone (one new skin run each), so the bore opens with the petals.
+// Its vertex records copy one of their petal's (its vertex nearest the middle of its outside: its
+// material); each ring's texture coordinates are those of the petal's outside straight out from the
+// axis at the quarter's middle at that depth (every map of the material), so the barrel's metal, its
+// panels and their seams carry on inside; the front face takes the front ring's. The cap takes the
+// darkest texel of the material's first texture (CMPR, read through `texture`; one whose 3x3
+// neighbourhood is opaque and as dark), so the bore ends in shadow, not a lit disc; the back ring's
+// when that texture can't be had or read. Its surfaces are tagged PortVisorMesh::kThirdPerson: first
+// person (whose camera never looks into the barrel) draws as it did, only the third-person cannon
+// (CCubeModel::PortSetCannonInsides) draws them. False with *error for a gun this doesn't read (as
+// Mirror, and one without the petal joints, normals not indexed with their positions); the caller
+// then keeps the gun without a barrel.
+using TextureFetch = std::function<bool(uint32_t id, std::vector<uint8_t>& txtr)>;
+bool LiveBarrel(const std::vector<uint8_t>& cmdl, const std::vector<uint8_t>& cskr, const PortDread::PrimeSkeleton& skeleton,
+                const TextureFetch& texture, std::vector<uint8_t>& outCmdl, std::vector<uint8_t>& outCskr, BarrelStats& stats,
+                std::string* error);
+
+// A cutscene or pause screen cannon's (barrel along +x, its muzzle at the greatest x): its bore is
+// the material with the most area facing the axis within 30 cm of the muzzle and 8 cm of the axis
+// (the middle of what lies within 1 cm of the muzzle); its walls, the triangles of it there facing
+// the axis, must make a whole grid of lines (corners at one angle about the axis) and rings. They
+// are made again as ribs (one about every 1.5 cm, 6.7% of the bore's mean radius high) along those
+// lines, so the bore keeps its taper, its front ring (the muzzle face's edge) and its back ring;
+// the cap and the rest stay. The stripes went with the old walls: the new ones fade along their
+// length from a light texel of the stripe texture to a black one beside it on the same row, the
+// bore's light falling off as before. False with *error when there is no such bore, its texture
+// isn't the stripe texture (67245693, or ped-suit's copy 4272110A) or the model is one this doesn't
+// read; the caller then keeps the model as it is.
+bool StaticBarrel(const std::vector<uint8_t>& cmdl, std::vector<uint8_t>& outCmdl, BarrelStats& stats, std::string* error);
+
 // The loader's part (PortMods, after every mod and generated layer has its resources): Prime's arm
-// cannon and the Echoes cannon variant, each from the mod that serves it or the disc, made once into
-// generated/cannon-fill/<model id>/ under a stamp of kVersion, the disc and the sources' sizes and
-// CRCs, and served in place of their sources. Logs what it does; leaves `loose` as it is for a
-// cannon that cannot be read or is closed already.
+// cannon and the Echoes cannon variant, mirrored (Mirror) and given barrels (LiveBarrel, its cap's
+// texture as the game would load it), and the five cutscene cannons, the Morph Ball transitions' and
+// the pause screen's four given ribbed bores (StaticBarrel), each from the mod that serves it or the
+// disc, made once into generated/cannon-fill/<model id>/ under a stamp of kVersion, the disc and the
+// sources' sizes and CRCs (the cap's texture's too, checked on later boots), and served in place of
+// their sources. Logs what it does; leaves `loose` as it is for a cannon that cannot be read or has
+// nothing to change.
 void Collect(std::map<std::pair<uint32_t, uint32_t>, PortMods::LooseResource>& loose);
 
 }  // namespace PortCannonFill

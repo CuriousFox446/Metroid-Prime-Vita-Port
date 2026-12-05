@@ -745,7 +745,18 @@ bool CGunWeapon::PortDrawThirdPersonCannon(const CStateManager& mgr, const CTran
   if (tint) {
     CCubeModel::PortSetBeamGlow(gunModel->GetCubeModel(), x200_beamId, gunModel->PortBeamGlowMask());
   }
+  // Its insides (0.46.0 test 124): the opaque surfaces from both sides, so its back and the gaps that
+  // open for missiles show the gun's inner walls rather than what lies behind it, and its barrel
+  // (PortCannonFill::LiveBarrel's surfaces, which first person never draws); not while it fades with
+  // the body, where a blend would show them through its outside.
+  const bool insides = gunModel != nullptr && flags.GetTrans() == CModelFlags::kT_Opaque;
+  if (insides) {
+    CCubeModel::PortSetCannonInsides(gunModel->GetCubeModel());
+  }
   x10_solidModelData->Render(mgr, xf, lights, flags.UseShaderSet(x20c_shaderIdx));
+  if (insides) {
+    CCubeModel::PortSetCannonInsides(nullptr);
+  }
   if (tint) {
     CCubeModel::PortSetBeamGlow(nullptr, -1, 0);
     PortBeamColours::Reapply();

@@ -53,6 +53,9 @@ static struct {
   int beam = -1;
   uint64_t mask = 0;
 } sPortBeamGlow;
+// PortSetCannonInsides: the model whose opaque surfaces draw from both sides and whose third-person
+// surfaces (PortVisorMesh::kThirdPerson) draw at all.
+static const CCubeModel* sPortCannonInsides = nullptr;
 bool CCubeModel::sUsingPackedLightmaps = false;
 
 inline uint GetMaterialOffset(const uchar* materialData, const int idx) {
@@ -433,6 +436,13 @@ unsigned sPortThermalSkipped = 0;
 unsigned sPortThermalHotDropped = 0;
 unsigned sPortVisorSkipped = 0;
 unsigned sPortShadowSkipped = 0;
+
+// A third-person surface (PortVisorMesh::kThirdPerson, a first-person gun's barrel) of a model
+// other than the third-person cannon drawing with its insides (PortSetCannonInsides): skipped, in
+// every pass (first person, the hologram, the pause screen).
+inline bool PortSkipsThirdPerson(const CCubeSurface& surface, const CCubeModel* model) {
+  return PortVisorMesh::ThirdPersonOnly(surface.PortVisorWord()) && model != sPortCannonInsides;
+}
 
 // Remastered's mesh filter for one surface (PortVisorMesh): true when it isn't drawn. A surface
 // with the shadow bit isn't drawn by a cast-only pass, and in a drawing pass is drawn without
@@ -976,6 +986,10 @@ void CCubeModel::DrawSurface(const CCubeSurface& surface, const CModelFlags& mod
   // material (SetCurrent), the display list; the rest is the port's own (the checks before the
   // material, the PBR state, the tags).
   PORT_ZONE_SPARSE("surface: all of it (DrawSurface)");
+  // A third-person surface (a gun's barrel) outside the third-person cannon's draw: not drawn.
+  if (PortSkipsThirdPerson(surface, this)) {
+    return;
+  }
   // The pause screen's doll isn't a world draw: no filter there.
   SPortVisorGuard visorGuard;
   if (!sPortInventoryActive && visorGuard.Skip(surface)) {
@@ -988,6 +1002,24 @@ void CCubeModel::DrawSurface(const CCubeSurface& surface, const CModelFlags& mod
   }
 
 #ifdef TARGET_PC
+  // PortSetCannonInsides: an opaque surface of that model from both sides, the cull put back after it.
+  struct SPortCullGuard {
+    bool on = false;
+    ERglCullMode was = kCM_None;
+    ~SPortCullGuard() {
+      if (on) {
+        CGraphics::SetCullMode(was);
+      }
+    }
+  } cullGuard;
+  if (sPortCannonInsides == this) {
+    const uint blend = material.GetCompressedBlend();
+    if (material.IsFlagSet(kStateFlag_AlphaTest) || ((blend & 0xFFFF) == GX_BL_ONE && (blend >> 16) == GX_BL_ZERO)) {
+      cullGuard.on = true;
+      cullGuard.was = CGraphics::GetCullMode();
+      CGraphics::SetCullMode(kCM_None);
+    }
+  }
   // Port: an untinted alpha blend (the arm cannon is always drawn alpha blended for its fade,
   // and Samus fades in and out of the morph ball) stays on a PBR material. At full alpha it
   // draws as opaque, since the PBR shader's alpha is the base map's, which a blend would show
@@ -1688,7 +1720,8 @@ void CCubeModel::DrawFlat(const float* positions, const float* normals,
          surface = surface.GetNextSurface()) {
 #ifdef TARGET_PC
       SPortVisorGuard visorGuard;
-      if (visorGuard.Skip(surface) || (sPortThermalSplit && PortThermalOverrideSurface(surface))) {
+      if (PortSkipsThirdPerson(surface, this) || visorGuard.Skip(surface) ||
+          (sPortThermalSplit && PortThermalOverrideSurface(surface))) {
         continue;
       }
 #endif
@@ -1703,7 +1736,8 @@ void CCubeModel::DrawFlat(const float* positions, const float* normals,
          surface = surface.GetNextSurface()) {
 #ifdef TARGET_PC
       SPortVisorGuard visorGuard;
-      if (visorGuard.Skip(surface) || (sPortThermalSplit && PortThermalOverrideSurface(surface))) {
+      if (PortSkipsThirdPerson(surface, this) || visorGuard.Skip(surface) ||
+          (sPortThermalSplit && PortThermalOverrideSurface(surface))) {
         continue;
       }
 #endif
@@ -1737,6 +1771,8 @@ void CCubeModel::PortSetBeamGlow(const CCubeModel* model, const int beam, const 
   sPortBeamGlow.beam = beam;
   sPortBeamGlow.mask = mask;
 }
+
+void CCubeModel::PortSetCannonInsides(const CCubeModel* model) { sPortCannonInsides = model; }
 
 void CCubeModel::PortGetThermalOverride(bool& on, float& x, float& y) {
   on = sPortThermalOverride.on;

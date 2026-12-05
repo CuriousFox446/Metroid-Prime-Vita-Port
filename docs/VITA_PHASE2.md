@@ -7629,3 +7629,93 @@ them riding on the opening parts, 370 vertices added. Corruption's (ped-suit): 2
 are never added and the rest are back faces there (the gun draws with kCM_Front). Checked on the PC
 with a harness over the same code: identical to the Python preview in third person, and a second
 pass adds nothing.
+
+## 0.46.0 test 124: the cannon's two halves alike, its insides and its barrels
+
+The user, with ped-suit on test 123: "arm cannon however is still not perfectly symmetrical with
+"Third-person cannon moves" on". Test 123 mirrored the left side in only where the right had
+nothing, so the right kept its own differing parts (and ped-suit's logbook fill counted as whole).
+ped-suit's round 5 made its cannon's outer half the mirror of its inner half in its files; then:
+"The default and Echoes arm canon still need to be fixed too and see if you can render the insides
+of each of the 3 arm cannon models."
+
+This test:
+- **The right half is made the mirror of the left** (PortCannonFill::Mirror, kVersion 2, so the
+  cache is made again), as ped-suit's round 5 did in its files. Each triangle of the left half
+  (every corner at x <= 1 mm, not all on the plane) is mirrored about x = 0 of the gun's space,
+  winding reversed, the same material and UVs. Where a right triangle has a vertex near each of a
+  mirror's corners, the right's own stays; a right triangle no mirror matches goes, unless it faces
+  the first-person eye. A mirrored vertex lands on a kept vertex of the right half or the plane within
+  1.5 mm (3 mm when it has the same weights), so the mirror meets the model's own without a crack;
+  matching uses the same nearness, so a cannon mirrored already matches its mirrors.
+- **The mirror moves as the left moves**: each mirrored vertex takes its source's weights with every
+  joint swapped for its mirror partner on the gun skeleton (off the axis, the joint at its mirrored
+  place, the nozzles' pairs 0.8 mm off; on the axis by name, `g<k>_SDK` and `L_g<k>_SDK`, `gBase` and
+  `L_gBase`), so the parts that open for missiles open alike on both sides. A skeleton without
+  partners, or a skin using a joint and its partner on one side, leaves the cannon as it is, logged.
+  Test 123's riders on the opening parts are gone.
+- **First person stays as it was**: nothing facing its eye is taken out; a mirror facing the eye
+  goes in only where the model has nothing there (test 123's rule: of its centre and three
+  half-corner points, fewer than two meet a surface within 8 mm behind or 2 cm in front) and the eye
+  at rest sees none of it (its depth of what faces it, at pitches -10, 5, 20, 35 and 50 degrees, 55
+  degrees high, 960 by 540, 0.5 mm of slack). The rest face away from the eye and are culled there.
+- **Strips and fans stay** where they lose no triangle; the kept triangles of one that does, and the
+  mirrors, go as triangle lists, so first person draws what it drew plus the mirrors.
+- **A cannon mirrored already is left as it is**: under 0.5% of its area changed (ped-suit's round 5
+  cannon: 0.08%).
+- **Its insides**: CGunWeapon::PortDrawThirdPersonCannon names the gun's model to
+  CCubeModel::PortSetCannonInsides for its draw, which has the gun's opaque surfaces (blend one/zero,
+  or alpha-tested) drawn from both sides, the cull put back after each surface; blended ones (glows)
+  keep the cull. So the muzzle, the back and the gaps that open for missiles show the gun's inner
+  walls rather than what lies behind it. The inner walls are lit by their outward normals (GX has no
+  two-sided lighting). Not while the body fades near the camera (a blend would show them through the
+  outside), and never in first person.
+
+Then, with a photo of the PED cannon's muzzle on the Vita: "Make the barrels not flat", and "Yes, I
+want all three arm cannon barrels to render and not just be a flat texture". The first-person guns
+have no bore at all (their four nozzle petals are outer shells only), and the cutscene and pause
+screen cannons' bores are a smooth tube painted with slanted stripes. So (kVersion 3):
+- **The first-person guns get a barrel** (PortCannonFill::LiveBarrel, after the mirror): a ribbed
+  bore inside the four nozzle petals (gNoz{Top,Bot}{Right,Left}_SDK), 15 cm long from 0.5 mm behind
+  their front and 0.5 mm inside their front edge's least radius, 10 ribs 3.5 mm high (each a groove, a
+  flat top 35-65% along it moved in towards the axis, the next groove); a front face out to the
+  petals' outer edge, closing their shells' fronts; a cap at the back. In quarters, one a petal, each
+  on its petal's joint alone (one new skin run each), so the barrel opens with the petals for
+  missiles. Its vertex records copy one of their petal's (the material of its outside's middle); each
+  ring's texture coordinates are those of the petal's outside straight out from the axis at that
+  depth (a ray cast at the quarter's middle, every map), so the metal, its panels and seams carry on
+  inside. The cap takes the darkest texel of the material's first texture (CMPR decoded, a texel whose
+  3x3 neighbourhood is opaque and as dark), so the bore ends in shadow rather than a lit disc; the
+  texture is read as the game would load it and its source goes in the stamp ("uses ..."), so a mod
+  changing it has the barrel made again.
+- **Only the third-person cannon draws them**: the barrel's surfaces carry PortVisorMesh::kThirdPerson
+  in their visor word; CCubeModel skips them in every draw but the model PortSetCannonInsides names,
+  so first person (whose camera never looks into the barrel) draws exactly as before.
+- **The cutscene and pause screen cannons' bores are ribbed** (PortCannonFill::StaticBarrel): the five
+  CinematicGun models, BallTransitionsPowerBeam and the pause screen's four (CMDL_Inv*Beam), each from
+  the mod that serves it (ped-suit serves all ten) or the disc. The bore is the material with the most
+  area facing the axis within 30 cm of the muzzle and 8 cm of the axis; its walls must make a whole
+  grid of lines and rings (Phazon's has slots: walls beside them are kept). They are made again as
+  ribs about every 1.5 cm, 6.7% of the bore's mean radius high, along the same lines, so the taper,
+  the muzzle ring and the back ring stay; the cap and the rest stay. The stripes go with the old
+  walls: the new ones fade along their length from a light texel of the stripe texture (67245693, or
+  ped-suit's copy 4272110A) to a black one beside it, as the old bore's light fell off. Disc
+  BallTransitionsPowerBeam has no such bore and is left as it is.
+- **The cache**: each model in generated/cannon-fill/<model id>/ as before; the guns' stamp gains the
+  cap texture's source; the cutscene and pause screen cannons from the cache are counted in one log
+  line.
+
+Prime's gun: 406 triangles mirrored in, 56 of its 1552 taken out (31.5% of its area changed), 525
+vertices added (354 placed on its own of the same weights, 49 of others). Echoes': 366, 58 of 1478
+(29.2%), 481. ped-suit's: symmetric already, left as it is. Checked on the PC with a harness over the
+same code: on Corruption's raw cannon it matches ped-suit's Python mirror (2058 of 2064 triangles the
+same, the rest 0.2% of the area); a second pass leaves each output as it is (0.01-0.05%); the
+first-person view of Prime's and Echoes' cannons is pixel for pixel the same at nine pitches from -10
+to 50 degrees; about 12 ms a cannon on the PC.
+
+The barrels: each gun's petals' front at y 0.583, their front edge 47.2-54.3 mm out; 10 ribs, 1008
+triangles and 684 vertices in one surface, all 124 rings textured from the petals, a black cap texel
+on all three (Prime's CDB10629, Echoes' AE1B76D9, ped-suit's 617CC74B); first person still pixel for
+pixel the same; 1.5 ms a gun on the PC. The standard cutscene and pause screen cannons: 16 lines, 14
+ribs (21.3 cm long, 8.8 cm across), 96 walls out, 1344 triangles and 688 vertices in; Phazon's: 20
+lines, 11 ribs, 48 walls out, 1056 triangles and 680 vertices in; under 1 ms each on the PC.
