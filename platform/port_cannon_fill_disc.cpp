@@ -31,6 +31,9 @@ constexpr uint32_t kCMDL = 0x434D444C;
 constexpr uint32_t kCSKR = 0x43534B52;
 constexpr uint32_t kCINF = 0x43494E46;
 constexpr uint32_t kTXTR = 0x54585452;
+// The Power Beam's cutscene cannon (CinematicGunPower): its bore ribbed (StaticBarrel), and since test
+// 125 its muzzle the first-person guns' (LiveBarrel).
+constexpr uint32_t kPowerCutsceneCannon = 0xE88D10E1u;
 constexpr const char* kStampName = "stamp.txt";
 constexpr const char* kLayer = "generated";
 
@@ -326,14 +329,36 @@ void Collect(std::map<std::pair<uint32_t, uint32_t>, PortMods::LooseResource>& l
     BarrelStats barrel;
     std::string barrelWhy;
     uses.clear();
+    // Its muzzle the Power Beam's cutscene cannon's (test 125), as the game would load that.
+    Source muzzle = find(kCMDL, kPowerCutsceneCannon);
+    const bool haveMuzzle = fetch(muzzle);
+    if (haveMuzzle) {
+      uses.push_back(muzzle.Stamp());
+    }
+    const std::vector<uint8_t> noMuzzle;
     const bool barrelled = LiveBarrel(mirrored ? mirrorModel : model.bytes, mirrored ? mirrorSkin : skin.bytes, bones,
-                                      texture, barrelModel, barrelSkin, barrel, &barrelWhy);
+                                      texture, haveMuzzle ? muzzle.bytes : noMuzzle, barrelModel, barrelSkin, barrel,
+                                      &barrelWhy);
     if (barrelled) {
+      char face[200];
+      if (barrel.muzzle != 0) {
+        std::snprintf(face, sizeof(face), "its muzzle the Power Beam's cutscene cannon's (%zu triangles, %zu outer corners "
+                                          "on the petals' front corners), the bore %.1f mm across at its front",
+                      barrel.muzzle, barrel.rimCorners, barrel.radius * 2000.0);
+      } else {
+        std::snprintf(face, sizeof(face), "its own flat muzzle face (the Power Beam's cutscene cannon: %s)",
+                      haveMuzzle ? barrel.muzzleWhy.c_str() : "not to be had");
+      }
+      char walls[120];
+      if (barrel.fadeLight >= 0) {
+        std::snprintf(walls, sizeof(walls), "its walls fading from a texel of %d to black", barrel.fadeLight);
+      } else {
+        std::snprintf(walls, sizeof(walls), "%zu rings textured from the petals", barrel.uvHits);
+      }
       PortLog::Write("cannon fill: %s from %s: a barrel in its nozzle: %zu ribs, %zu triangles and %zu vertices "
-                     "added (the petals' front at %.3f, their edge %.1f-%.1f mm out; %zu rings textured from the "
-                     "petals; the cap's texel %d)\n",
+                     "added (the petals' front at %.3f, their edge %.1f-%.1f mm out; %s; %s; the cap's texel %d)\n",
                      gun.what, model.From().c_str(), barrel.ribs, barrel.triangles, barrel.vertices, barrel.front,
-                     barrel.inner * 1000.0, barrel.outer * 1000.0, barrel.uvHits, barrel.capLuminance);
+                     barrel.inner * 1000.0, barrel.outer * 1000.0, face, walls, barrel.capLuminance);
     } else {
       PortLog::Write("cannon fill: %s from %s: no barrel: %s\n", gun.what, model.From().c_str(), barrelWhy.c_str());
     }
@@ -363,7 +388,7 @@ void Collect(std::map<std::pair<uint32_t, uint32_t>, PortMods::LooseResource>& l
     uint32_t cmdl;
   };
   static const Still stills[] = {
-      {"the Power Beam's cutscene cannon", 0xE88D10E1u},  {"the Ice Beam's cutscene cannon", 0x87D38E46u},
+      {"the Power Beam's cutscene cannon", kPowerCutsceneCannon},  {"the Ice Beam's cutscene cannon", 0x87D38E46u},
       {"the Wave Beam's cutscene cannon", 0x5596BE79u},   {"the Plasma Beam's cutscene cannon", 0x1B4938AEu},
       {"the Phazon Beam's cutscene cannon", 0xAE89AB8Cu}, {"the Morph Ball transitions' cannon", 0x6A05C799u},
       {"the pause screen's Power Beam", 0x18B4FE9Du},     {"the pause screen's Ice Beam", 0xA54B81F9u},

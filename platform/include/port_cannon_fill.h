@@ -38,7 +38,17 @@ namespace PortCannonFill {
 // 1: test 123, the left side mirrored in where the right had nothing.
 // 2: test 124, the right half the mirror of the left.
 // 3: test 124, the barrels.
-constexpr int kVersion = 3;
+// 4: test 125, the first-person guns' muzzle the Power Beam's cutscene cannon's.
+constexpr int kVersion = 4;
+
+// The first-person gun's model space -> GUN_LCTR's at the third-person body's scale, row by row
+// (port_third_person_body.cpp's FirstPersonToGun: fitted on Corruption's PED pair, its first-person
+// cannon onto its logbook one, 1.3 cm rms), and that scale (its kBodyScale). The cutscene cannon is
+// drawn at GUN_LCTR at that scale, so its model space is GUN_LCTR's divided by it.
+constexpr float kFirstPersonToGun[12] = {0.0028572f, 1.9205095f, -0.0671423f, -0.1711159f,
+                                         0.0014753f, 0.0671402f,  1.9205111f, -0.0075155f,
+                                         1.9216823f, -0.0029070f, -0.0013746f, 0.0045395f};
+constexpr float kBodyScale = 1.799f;
 
 struct Stats {
   size_t triangles = 0;    // the model's, as drawn
@@ -86,7 +96,11 @@ struct BarrelStats {
   size_t uvHits = 0;          // LiveBarrel: rings given their petal's outside's texture coordinates
   int capLuminance = -1;      // LiveBarrel: the cap's texel (0-255), -1 when it took the back ring's
   double front = 0, inner = 0, outer = 0;  // LiveBarrel: the petals' front (y), their front edge's radii
-  double length = 0, radius = 0;  // StaticBarrel: the bore's mean length and radius
+  double length = 0, radius = 0;  // the bore's mean length and radius (LiveBarrel: its radius at its front)
+  size_t muzzle = 0;          // LiveBarrel: the cutscene cannon's muzzle triangles copied (0: a flat face of its own)
+  size_t rimCorners = 0;      // LiveBarrel: their outer corners, each put on a petals' front corner
+  std::string muzzleWhy;      // LiveBarrel: why it has none, when it was given one
+  int fadeLight = -1;         // LiveBarrel: the walls' fade's light texel (0-255), -1 without the fade
 };
 
 // The first-person gun's (after Mirror, or as it is when that finds it closed): a bore inside its
@@ -105,10 +119,27 @@ struct BarrelStats {
 // (CCubeModel::PortSetCannonInsides) draws them. False with *error for a gun this doesn't read (as
 // Mirror, and one without the petal joints, normals not indexed with their positions); the caller
 // then keeps the gun without a barrel.
+//
+// Since test 125 (the user on ped-suit's cannon, "Third-person cannon moves" on and off: "Can you
+// make the muzzle consistent?") the muzzle is `muzzle`'s, the Power Beam's cutscene cannon as the
+// game would load it, when that has one this can read: its muzzle face (the front face, the step and
+// the ring inside it: the triangles within 6 mm of the petals' front plane facing forward, placed
+// through kFirstPersonToGun) is copied with its normals and its first map's texture coordinates
+// (into every map of the petal's material: the guns' first texture and the cutscene cannons' share
+// one layout), a quarter on each petal, and fitted onto the petals' front edge with no crack: moved
+// and scaled across the barrel to the petals' front corners nearest its outer corners in angle, its
+// front on theirs, its outer corners then on those corners themselves (stats.rimCorners). The bore
+// then starts at the face's inner edge (3.5 cm out, where the petals' own opening is 4.7 cm) and
+// widens down its length as the cutscene cannons' bores do (by 0.034 of it), with their ribs' spacing
+// and height at the fit's scale; its walls fade along their length from a light texel of the
+// material's first texture towards a black one beside it as the cutscene bores fade on their stripe
+// texture's three (to 64/92 of the light halfway, black at the back), and the cap takes that black
+// texel. Without such a face (stats.muzzleWhy) the muzzle stays test 124's; without a fade in the
+// texture the walls are textured as test 124's.
 using TextureFetch = std::function<bool(uint32_t id, std::vector<uint8_t>& txtr)>;
 bool LiveBarrel(const std::vector<uint8_t>& cmdl, const std::vector<uint8_t>& cskr, const PortDread::PrimeSkeleton& skeleton,
-                const TextureFetch& texture, std::vector<uint8_t>& outCmdl, std::vector<uint8_t>& outCskr, BarrelStats& stats,
-                std::string* error);
+                const TextureFetch& texture, const std::vector<uint8_t>& muzzle, std::vector<uint8_t>& outCmdl,
+                std::vector<uint8_t>& outCskr, BarrelStats& stats, std::string* error);
 
 // A cutscene or pause screen cannon's (barrel along +x, its muzzle at the greatest x): its bore is
 // the material with the most area facing the axis within 30 cm of the muzzle and 8 cm of the axis
@@ -124,13 +155,14 @@ bool LiveBarrel(const std::vector<uint8_t>& cmdl, const std::vector<uint8_t>& cs
 bool StaticBarrel(const std::vector<uint8_t>& cmdl, std::vector<uint8_t>& outCmdl, BarrelStats& stats, std::string* error);
 
 // The loader's part (PortMods, after every mod and generated layer has its resources): Prime's arm
-// cannon and the Echoes cannon variant, mirrored (Mirror) and given barrels (LiveBarrel, its cap's
-// texture as the game would load it), and the five cutscene cannons, the Morph Ball transitions' and
-// the pause screen's four given ribbed bores (StaticBarrel), each from the mod that serves it or the
-// disc, made once into generated/cannon-fill/<model id>/ under a stamp of kVersion, the disc and the
-// sources' sizes and CRCs (the cap's texture's too, checked on later boots), and served in place of
-// their sources. Logs what it does; leaves `loose` as it is for a cannon that cannot be read or has
-// nothing to change.
+// cannon and the Echoes cannon variant, mirrored (Mirror) and given barrels (LiveBarrel, with the
+// Power Beam's cutscene cannon's muzzle and the walls' texture as the game would load them), and the
+// five cutscene cannons, the Morph Ball transitions' and the pause screen's four given ribbed bores
+// (StaticBarrel), each from the mod that serves it or the disc, made once into
+// generated/cannon-fill/<model id>/ under a stamp of kVersion, the disc and the sources' sizes and
+// CRCs (the muzzle's and the texture's too, checked on later boots), and served in place of their
+// sources. Logs what it does; leaves `loose` as it is for a cannon that cannot be read or has nothing
+// to change.
 void Collect(std::map<std::pair<uint32_t, uint32_t>, PortMods::LooseResource>& loose);
 
 }  // namespace PortCannonFill

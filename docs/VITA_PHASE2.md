@@ -7719,3 +7719,46 @@ on all three (Prime's CDB10629, Echoes' AE1B76D9, ped-suit's 617CC74B); first pe
 pixel the same; 1.5 ms a gun on the PC. The standard cutscene and pause screen cannons: 16 lines, 14
 ribs (21.3 cm long, 8.8 cm across), 96 walls out, 1344 triangles and 688 vertices in; Phazon's: 20
 lines, 11 ribs, 48 walls out, 1056 triangles and 680 vertices in; under 1 ms each on the PC.
+
+## 0.46.0 test 125: the muzzle the cutscene cannon's
+
+The user, with ped-suit on test 124 and two photos of the third-person cannon pointed at the camera,
+"Third-person cannon moves" on and off: "Can you make the muzzle consistent?" On, the first-person
+gun showed test 124's thin flat front ring and a bore textured from the petals' outsides; off, the
+cutscene cannon its thick lip, a black groove line, an inner ring and a dark ribbed bore. Then, on a
+preview of the first try: "kinda looks like there are gaps".
+
+This test (PortCannonFill::LiveBarrel; kVersion 4, so the cache is made again):
+- **The muzzle face is the Power Beam's cutscene cannon's** (E88D10E1, from the mod that serves it
+  or the disc; its stamp goes in the guns' "uses" lines): its triangles within 6 mm of its muzzle
+  plane facing forward (the front face, the step and the ring inside it: 96), with their normals and
+  their first map's texture coordinates, put into every map of the petal's material (the guns' first
+  texture and the cutscene cannons' share one 128 x 128 layout, so the lip's rounded band, the groove
+  line and the ring come out as on the cutscene cannon). They are placed in the gun's space through
+  kFirstPersonToGun, now in port_cannon_fill.h and shared with port_third_person_body.cpp's
+  FirstPersonToGun (kBodyScale checked equal by a static_assert), a quarter on each petal's joint.
+- **No crack at its rim**: the first try scaled the face about the barrel's axis to 0.5 mm inside the
+  petals' rim and 0.5 mm behind their front; its outer corners fell 0.4-2.6 mm short of the petals'
+  shell (the face sits a little off the axis, the shell's corners are 54.1-55.2 mm out), and drawn
+  two-sided the shell's inside showed in a crack around it. Now each outer corner is paired with the
+  petals' front corner farthest out within 4 degrees of it; the face is moved and scaled across the
+  barrel so its outer corners' middle and mean radius are their pairs', and along it so their front
+  is; then its outer corners are put on those corners themselves (16 of 16 on all three guns). Without
+  a pair for every outer corner the gun keeps test 124's muzzle, logged.
+- **The bore as the cutscene bores**: it starts at the face's inner edge (71.4 mm across, where test
+  124's was 93.3) and widens by 0.034 of its length as theirs do, a rib every 1.5 cm at the fit's
+  scale (11), 6.7% of its radius high. It stays 15 cm long: the petals are 16.5 cm (their bores are
+  20 cm, behind the petals' hinge on this gun).
+- **Its light falls off as theirs**: the walls fade from a light texel of the material's first
+  texture (92 on all three guns) towards the black one beside it, each ring placed along the pair so
+  that, sampled bilinearly, the light follows the cutscene bores' three-texel ramp (64/92 of it
+  halfway, black at the back); the cap takes the black texel. Without such a pair in the texture the
+  walls are textured as in test 124.
+- The log line names the face's triangles, its corners put on the petals' and the bore's width, or
+  why the gun kept test 124's muzzle.
+
+Each gun now gets 1168 triangles and 824 vertices in its one barrel surface (test 124: 1008 and 684).
+Checked on the PC with the harness over the same code, the guns put into the cutscene cannon's space
+and drawn two-sided with every back face red: test 124's guns show 2000-2300 red pixels at the
+rim, the first try 3400-4300, this test 0-2 at six angles (the cutscene cannon 0); first person
+(third-person surfaces skipped) pixel for pixel the same at nine pitches on all three guns.

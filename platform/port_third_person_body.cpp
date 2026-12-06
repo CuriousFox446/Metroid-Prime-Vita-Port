@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "port_cannon_fill.h"
 #include "port_debug.h"
 #include "port_dread_samus_mod.h"
 #include "port_federation_marine_mod.h"
@@ -62,6 +63,8 @@ constexpr int kPhazonChar = 3;
 // The scale the game's own CScriptPlayerActor cutscene Samus uses in its SCLY (1.799, measured; the
 // clip is 1.756 m tall at scale 1). The suit and cannon are scaled alike, so the locators follow.
 constexpr float kBodyScale = 1.799f;
+// PortCannonFill places the cutscene cannon's muzzle on the first-person gun at it (test 125).
+static_assert(kBodyScale == PortCannonFill::kBodyScale, "the cannon fill's body scale is the body's");
 
 struct ClipNames {
   const char* a;
@@ -2036,11 +2039,11 @@ namespace {
 // The first-person gun's model space -> GUN_LCTR's at the body's scale, where the cutscene cannon (the
 // cinematic beam) sits: fitted on Corruption's PED pair, its first-person cannon onto its logbook one at
 // GUN_LCTR (1.3 cm rms; Prime's own first-person gun sits as well under it). The gun's +Y, its barrel,
-// runs along GUN_LCTR's +X, its +Z along +Y, its +X along +Z; 1.92 its scale.
+// runs along GUN_LCTR's +X, its +Z along +Y, its +X along +Z; 1.92 its scale. Shared with
+// PortCannonFill (kFirstPersonToGun), which copies the cutscene cannon's muzzle onto the gun through it.
 CTransform4f FirstPersonToGun() {
-  return CTransform4f(0.0028572f, 1.9205095f, -0.0671423f, -0.1711159f,
-                      0.0014753f, 0.0671402f, 1.9205111f, -0.0075155f,
-                      1.9216823f, -0.0029070f, -0.0013746f, 0.0045395f);
+  const float* m = PortCannonFill::kFirstPersonToGun;
+  return CTransform4f(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11]);
 }
 
 // The third-person cannon moving (PortDebug::ThirdPersonCannonMoves): the current beam's

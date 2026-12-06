@@ -1,4 +1,4 @@
-// The arm cannons' barrels made real (port_cannon_fill.h, 0.46.0 test 124): LiveBarrel and
+// The arm cannons' barrels made real (port_cannon_fill.h, 0.46.0 tests 124-125): LiveBarrel and
 // StaticBarrel, on bytes alone. The disc, the cache and the mods are port_cannon_fill_disc.cpp's.
 
 #include "port_cannon_fill.h"
@@ -38,6 +38,19 @@ constexpr double kLiveRib = 0.0035;    // a rib's height
 constexpr double kLiveInset = 0.0005;  // the bore and its front face this far inside the petals
 constexpr double kLiveFront = 0.003;   // a petal vertex this near its front is on its front edge
 constexpr double kRigid = 0.999;       // a vertex with this much of its weight on one joint rides on it
+
+// Test 125: the live barrel's muzzle copied from the Power Beam's cutscene cannon (LiveBarrel's
+// `muzzle`), placed in the gun's space through kFirstPersonToGun.
+constexpr double kMuzzleNear = 0.006;   // its face: triangles with every corner this near the petals' front plane
+constexpr double kMuzzleFacing = 0.5;   // facing forward (+y) this much at least
+constexpr double kMuzzleLine = 4.0;     // degrees: a face corner this near a line's angle is on it
+constexpr double kMuzzleOuter = 0.9;    // a face corner this much of its farthest out is on its outer edge
+constexpr double kMuzzleRim = 4.0;      // degrees: an outer corner goes on the petals' front corner this near it
+constexpr double kMuzzleWiden = 0.034;  // the bore's radius grows by this much of its length (the cutscene cannons')
+constexpr int kFadeDark = 8;            // the walls' fade: its black end, and the texel on from it, at most this
+constexpr int kFadeLight = 92;          // its light end as near this as there is (the stripe texture's texel 115)
+constexpr double kFadeMiddle = 64.0 / 92.0;  // halfway along, this much of the light (texel 116 of the stripe
+                                             // texture's ramp, between 115 and 117)
 
 // The static barrel, in the cutscene cannon's space (the barrel along +x, its muzzle at the model's
 // greatest x).
@@ -368,11 +381,168 @@ bool Ray(V3 o, V3 d, V3 a, V3 b, V3 c, double& t, double& u, double& v) {
   return t > 0;
 }
 
+// A fade to black in a texture's luminance (CmprLuminance's): a texel at most kFadeDark whose next
+// one along a row or a column is as dark (the black goes on) and whose one back is opaque and
+// lighter, that one's luminance nearest kFadeLight (no wrapping); the light texel's middle and the
+// black one's as texture coordinates, and their luminances. False when the texture has none.
+bool FadeTexels(int w, int h, const std::vector<int>& lum, double& u0, double& v0, double& u1, double& v1, int& light,
+                int& dark) {
+  int best = 1 << 30;
+  static constexpr int kDirs[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+  for (int y = 0; y < h; ++y) {
+    for (int x = 0; x < w; ++x) {
+      const int l = lum[size_t(y) * size_t(w) + size_t(x)];
+      if (l < 0 || l > kFadeDark) continue;
+      for (const auto& dir : kDirs) {
+        const int ox = x + dir[0], oy = y + dir[1], bx = x - dir[0], by = y - dir[1];
+        if (ox < 0 || oy < 0 || bx < 0 || by < 0 || ox >= w || oy >= h || bx >= w || by >= h) continue;
+        const int on = lum[size_t(oy) * size_t(w) + size_t(ox)], back = lum[size_t(by) * size_t(w) + size_t(bx)];
+        if (on < 0 || on > kFadeDark || back <= kFadeDark) continue;
+        const int score = std::abs(back - kFadeLight);
+        if (score < best) {
+          best = score;
+          light = back;
+          dark = l;
+          u0 = (bx + 0.5) / w;
+          v0 = (by + 0.5) / h;
+          u1 = (x + 0.5) / w;
+          v1 = (y + 0.5) / h;
+        }
+      }
+    }
+  }
+  return best < (1 << 30);
+}
+
+// The cutscene cannon's model space -> the first-person gun's: kFirstPersonToGun undone (from
+// GUN_LCTR at kBodyScale), and its normals'.
+struct Fit {
+  double m[3][3] = {}, inv[3][3] = {};
+  V3 t;
+  double scale = 1;  // a cutscene cannon's length over the first-person gun's that matches it
+  Fit() {
+    for (int r = 0; r < 3; ++r) {
+      for (int c = 0; c < 3; ++c) m[r][c] = double(kFirstPersonToGun[r * 4 + c]);
+    }
+    t = {double(kFirstPersonToGun[3]), double(kFirstPersonToGun[7]), double(kFirstPersonToGun[11])};
+    const double det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
+                       m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    for (int r = 0; r < 3; ++r) {
+      for (int c = 0; c < 3; ++c) {
+        // The inverse's (r, c): the cofactor of (c, r) over the determinant.
+        const int r1 = (c + 1) % 3, r2 = (c + 2) % 3, c1 = (r + 1) % 3, c2 = (r + 2) % 3;
+        inv[r][c] = (m[r1][c1] * m[r2][c2] - m[r1][c2] * m[r2][c1]) / det;
+      }
+    }
+    scale = std::cbrt(det) / double(kBodyScale);
+  }
+  V3 Point(V3 p) const {
+    const V3 g = p * double(kBodyScale) - t;
+    return {inv[0][0] * g.x + inv[0][1] * g.y + inv[0][2] * g.z, inv[1][0] * g.x + inv[1][1] * g.y + inv[1][2] * g.z,
+            inv[2][0] * g.x + inv[2][1] * g.y + inv[2][2] * g.z};
+  }
+  // A normal goes through the inverse's inverse transposed: m's transpose.
+  V3 Normal(V3 n) const {
+    return Unit({m[0][0] * n.x + m[1][0] * n.y + m[2][0] * n.z, m[0][1] * n.x + m[1][1] * n.y + m[2][1] * n.z,
+                 m[0][2] * n.x + m[1][2] * n.y + m[2][2] * n.z},
+                {0, 1, 0});
+  }
+};
+
+struct FaceCorner {
+  V3 p, n;
+  double u = 0, v = 0;
+};
+using FaceTri = std::array<FaceCorner, 3>;
+
+// The muzzle face of `cmdl` (a cutscene cannon) in the first-person gun's space: its triangles with
+// every corner within kMuzzleNear of the plane y = `front` and at most 1.15 x `outer` from the axis,
+// facing forward (+y) by kMuzzleFacing at least as drawn, each corner with its normal and its first
+// map's texture coordinates (float ones: vertex formats 0 and 1). It must go all round (a triangle in
+// every 22.5 degrees), its outer edge within 10% of `outer` and its inner one inside `inner` (it
+// narrows the petals' opening). False with *error otherwise.
+bool CutsceneMuzzle(const std::vector<uint8_t>& cmdl, double front, double inner, double outer, std::vector<FaceTri>& face,
+                    std::string* error) {
+  face.clear();
+  PortEchoesSuits::PrimeCmdl model;
+  if (!PortEchoesSuits::ReadCmdl(cmdl, model, error)) return false;
+  PortEchoesSuits::MaterialSet set;
+  if (model.materialSets.empty() || !PortEchoesSuits::ParseSet(model.materialSets[0], set, error)) {
+    return Fail(error, "it has no material set");
+  }
+  if (model.arrays.size() < 4) return Fail(error, "it has too few arrays");
+  const size_t normalSize = (port::ReadBE32(model.header.data() + 8) & 0x2) != 0 ? 6 : 12;
+  std::vector<Surface> surfaces;
+  std::vector<Tri> tris;
+  if (!ParseSurfaces(model, set, surfaces, tris, error)) return false;
+  const std::vector<uint8_t>& positions = model.arrays[0];
+  const std::vector<uint8_t>& normals = model.arrays[1];
+  const std::vector<uint8_t>& uvs = model.arrays[3];
+  const Fit fit;
+  bool sector[16] = {};
+  double faceOuter = 0, faceInner = 1e30;
+  for (const Tri& t : tris) {
+    const Layout& layout = surfaces[t.surface].layout;
+    if (t.vat >= 2 || layout.at[4] < 0 || layout.width[4] != 2) continue;
+    const uint8_t* bytes = model.surfaces[t.surface].data();
+    FaceTri tri;
+    bool in = true;
+    for (int k = 0; k < 3 && in; ++k) {
+      const size_t pi = t.pos[k];
+      const size_t ni = port::ReadBE16(bytes + t.at[k] + size_t(layout.at[1]));
+      const size_t ti = port::ReadBE16(bytes + t.at[k] + size_t(layout.at[4]));
+      if (pi * 12 + 12 > positions.size() || ni * normalSize + normalSize > normals.size() || ti * 8 + 8 > uvs.size()) {
+        return Fail(error, "an index out of range");
+      }
+      FaceCorner& c = tri[size_t(k)];
+      c.p = fit.Point(ReadV3(positions.data() + pi * 12));
+      V3 n;
+      if (normalSize == 6) {
+        const uint8_t* q = normals.data() + ni * 6;
+        n = {int16_t(port::ReadBE16(q)) / 16384.0, int16_t(port::ReadBE16(q + 2)) / 16384.0,
+             int16_t(port::ReadBE16(q + 4)) / 16384.0};
+      } else {
+        n = ReadV3(normals.data() + ni * 12);
+      }
+      c.n = fit.Normal(n);
+      c.u = double(port::ReadBEFloat(uvs.data() + ti * 8));
+      c.v = double(port::ReadBEFloat(uvs.data() + ti * 8 + 4));
+      in = std::fabs(c.p.y - front) <= kMuzzleNear && std::hypot(c.p.x, c.p.z) <= 1.15 * outer;
+    }
+    if (!in) continue;
+    const V3 n = Cross(tri[1].p - tri[0].p, tri[2].p - tri[0].p);
+    const double len = Length(n);
+    if (len < 1e-12 || n.y < kMuzzleFacing * len) continue;
+    const V3 mid = (tri[0].p + tri[1].p + tri[2].p) * (1.0 / 3.0);
+    double angle = std::atan2(mid.z, mid.x) * 180.0 / kPi;
+    if (angle < 0) angle += 360.0;
+    sector[std::min(15, int(angle / 22.5))] = true;
+    for (const FaceCorner& c : tri) {
+      const double r = std::hypot(c.p.x, c.p.z);
+      faceOuter = std::max(faceOuter, r);
+      faceInner = std::min(faceInner, r);
+    }
+    face.push_back(tri);
+  }
+  if (face.empty()) return Fail(error, "nothing of it lies on the petals' front facing forward");
+  for (const bool any : sector) {
+    if (!any) {
+      face.clear();
+      return Fail(error, "its muzzle face doesn't go all round");
+    }
+  }
+  if (faceOuter < 0.9 * outer || faceOuter > 1.1 * outer || !(faceInner < inner) || faceInner < 0.3 * outer) {
+    face.clear();
+    return Fail(error, "its muzzle face isn't the petals' size");
+  }
+  return true;
+}
+
 }  // namespace
 
 bool LiveBarrel(const std::vector<uint8_t>& cmdl, const std::vector<uint8_t>& cskr, const PortDread::PrimeSkeleton& skeleton,
-                const TextureFetch& texture, std::vector<uint8_t>& outCmdl, std::vector<uint8_t>& outCskr, BarrelStats& stats,
-                std::string* error) {
+                const TextureFetch& texture, const std::vector<uint8_t>& muzzle, std::vector<uint8_t>& outCmdl,
+                std::vector<uint8_t>& outCskr, BarrelStats& stats, std::string* error) {
   stats = BarrelStats{};
   outCmdl.clear();
   outCskr.clear();
@@ -466,7 +636,7 @@ bool LiveBarrel(const std::vector<uint8_t>& cmdl, const std::vector<uint8_t>& cs
   stats.front = front;
   stats.inner = inner;
   stats.outer = outer;
-  const double groove = inner - kLiveInset, crest = groove - kLiveRib, rim = outer - kLiveInset;
+  const double groove = inner - kLiveInset, rim = outer - kLiveInset;
   const double y0 = front - kLiveInset, y1 = front - kLiveDepth;
 
   // Each petal's record to copy: its vertex nearest the middle of its outside (its material and
@@ -496,16 +666,132 @@ bool LiveBarrel(const std::vector<uint8_t>& cmdl, const std::vector<uint8_t>& cs
       if (layout.at[a] >= 0 && layout.width[a] != 2) return Fail(error, "8-bit texture coordinate indices");
     }
   }
-  stats.ribs = kLiveRibs;
   stats.wallMaterial = surfaces[anchors[0].surface].material;
 
-  // The new vertices, petal by petal: the walls' rings, the front face's inner and outer rings, the
-  // cap's middle and rim.
+  // The muzzle (test 125): the Power Beam's cutscene cannon's face when it has one, fitted onto the
+  // petals' front edge with no crack between them: each of its outer corners paired with the petals'
+  // front corner farthest out within kMuzzleRim degrees of it, the face moved and scaled across the
+  // barrel so its outer corners' middle and mean radius are their pairs', and along it so their mean
+  // front is, then its outer corners put on their pairs themselves.
+  std::vector<FaceTri> face;
+  if (!muzzle.empty() && !CutsceneMuzzle(muzzle, front, inner, outer, face, &stats.muzzleWhy)) face.clear();
+  if (!face.empty()) {
+    double faceOuter = 0;
+    for (const FaceTri& t : face) {
+      for (const FaceCorner& c : t) faceOuter = std::max(faceOuter, std::hypot(c.p.x, c.p.z));
+    }
+    std::map<std::tuple<double, double, double>, V3> onto;  // an outer corner's place -> its pair's
+    bool paired = true;
+    for (const FaceTri& t : face) {
+      for (const FaceCorner& c : t) {
+        const auto key = std::make_tuple(c.p.x, c.p.y, c.p.z);
+        if (!paired || std::hypot(c.p.x, c.p.z) < kMuzzleOuter * faceOuter || onto.count(key) != 0) continue;
+        const double degrees = std::atan2(c.p.z, c.p.x) * 180.0 / kPi;
+        double best = -1;
+        V3 pair;
+        for (uint32_t i = 0; i < nfp; ++i) {
+          if (pos[i].y < front - kLiveFront || std::find(joints, joints + 4, rigid[i]) == joints + 4) continue;
+          double off = std::atan2(pos[i].z, pos[i].x) * 180.0 / kPi - degrees;
+          off = std::fabs(off - 360.0 * std::round(off / 360.0));
+          const double r = std::hypot(pos[i].x, pos[i].z);
+          if (off <= kMuzzleRim && r > best) {
+            best = r;
+            pair = pos[i];
+          }
+        }
+        paired = best > 0;
+        onto[key] = pair;
+      }
+    }
+    if (!paired || onto.size() < 3) {
+      face.clear();
+      stats.muzzleWhy = "its muzzle face's outer corners don't meet the petals' front corners";
+    } else {
+      V3 faceMid, petalMid;
+      for (const auto& [key, pair] : onto) {
+        faceMid = faceMid + V3{std::get<0>(key), std::get<1>(key), std::get<2>(key)} * (1.0 / double(onto.size()));
+        petalMid = petalMid + pair * (1.0 / double(onto.size()));
+      }
+      double faceRadius = 0, petalRadius = 0;
+      for (const auto& [key, pair] : onto) {
+        faceRadius += std::hypot(std::get<0>(key) - faceMid.x, std::get<2>(key) - faceMid.z);
+        petalRadius += std::hypot(pair.x - petalMid.x, pair.z - petalMid.z);
+      }
+      const double k = petalRadius / faceRadius;
+      for (FaceTri& t : face) {
+        for (FaceCorner& c : t) {
+          const auto it = onto.find(std::make_tuple(c.p.x, c.p.y, c.p.z));
+          c.p = it != onto.end() ? it->second
+                                 : V3{petalMid.x + (c.p.x - faceMid.x) * k, c.p.y + petalMid.y - faceMid.y,
+                                      petalMid.z + (c.p.z - faceMid.z) * k};
+        }
+      }
+      stats.rimCorners = onto.size();
+    }
+  }
+  // Each quarter's lines (kLiveSteps + 1 of them, its last on the next one's first): the bore's front
+  // point on each, the face's inner edge there (its corner on the line nearest the axis), else the
+  // groove at the petals' front.
+  const int per = kLiveSteps + 1;
+  std::vector<V3> lineFront(size_t(4 * per));
+  for (int pass = 0; pass < 2; ++pass) {
+    bool whole = true;
+    for (int q = 0; q < 4; ++q) {
+      for (int j = 0; j < per; ++j) {
+        const double degrees = kPetalFrom[q] + 90.0 * j / kLiveSteps;
+        const double angle = degrees * kPi / 180.0;
+        V3& p = lineFront[size_t(q * per + j)];
+        p = {groove * std::cos(angle), y0, groove * std::sin(angle)};
+        double best = 1e30;
+        for (const FaceTri& t : face) {
+          for (const FaceCorner& c : t) {
+            double off = std::atan2(c.p.z, c.p.x) * 180.0 / kPi - degrees;
+            off = std::fabs(off - 360.0 * std::round(off / 360.0));
+            const double r = std::hypot(c.p.x, c.p.z);
+            if (off <= kMuzzleLine && r < best) {
+              best = r;
+              p = c.p;
+            }
+          }
+        }
+        whole = whole && (face.empty() || best < 1e29);
+      }
+    }
+    if (whole) break;
+    face.clear();
+    stats.muzzleWhy = "its muzzle face has no inner edge on one of the bore's lines";
+  }
+  const bool copied = !face.empty();
+  stats.muzzle = face.size();
+
+  // The bore along each line, from its front point back to y1: its radius growing as the cutscene
+  // cannons' bores do (with the copied face), its ribs' tops moved in towards the axis, a rib every
+  // kStaticPeriod and kStaticRib of the mean radius high at the fit's scale (test 124's 10 ribs 3.5
+  // mm high without it).
+  double boreFront = 0, boreY = 0;
+  for (const V3& p : lineFront) {
+    boreFront += std::hypot(p.x, p.z) / double(lineFront.size());
+    boreY += p.y / double(lineFront.size());
+  }
+  const double widen = copied ? kMuzzleWiden : 0.0;
+  const double length = boreY - y1;
+  const Fit fit;
+  const int ribs = copied ? std::max(2, int(std::lround(length * fit.scale / kStaticPeriod))) : kLiveRibs;
+  const double rib = copied ? kStaticRib * (boreFront + widen * length * 0.5) : kLiveRib;
+  stats.ribs = size_t(ribs);
+  stats.radius = boreFront;
+  stats.length = length;
   std::vector<double> ringAt;
   std::vector<bool> ringTop;
-  Rings(kLiveRibs, ringAt, ringTop);
+  Rings(ribs, ringAt, ringTop);
   const size_t rings = ringAt.size();
-  const int per = kLiveSteps + 1;
+  const auto ringPoint = [&](size_t line, size_t i) {
+    const V3 p = lineFront[line];
+    const double r0 = std::hypot(p.x, p.z);
+    const double d = ringAt[i] * (p.y - y1);
+    const double r = r0 + widen * d - (ringTop[i] ? rib : 0.0);
+    return V3{p.x * r / r0, p.y - d, p.z * r / r0};
+  };
   std::vector<V3> newPos, newNrm;
   std::vector<uint32_t> newRuns;  // vertices a petal
   struct Piece {
@@ -516,8 +802,8 @@ bool LiveBarrel(const std::vector<uint8_t>& cmdl, const std::vector<uint8_t>& cs
   std::vector<Piece> pieces;
   // Each ring's profile normal (radial out, along y), from its two segments.
   std::vector<std::pair<double, double>> profile(rings);
-  const auto radiusOf = [&](size_t i) { return ringTop[i] ? crest : groove; };
-  const auto yOf = [&](size_t i) { return y0 + (y1 - y0) * ringAt[i]; };
+  const auto radiusOf = [&](size_t i) { return boreFront + widen * ringAt[i] * length - (ringTop[i] ? rib : 0.0); };
+  const auto yOf = [&](size_t i) { return boreY - ringAt[i] * length; };
   for (size_t i = 0; i < rings; ++i) {
     double nr = 0, ny = 0;
     for (const int side : {-1, 1}) {
@@ -533,107 +819,177 @@ bool LiveBarrel(const std::vector<uint8_t>& cmdl, const std::vector<uint8_t>& cs
     const double l = std::hypot(nr, ny);
     profile[i] = {nr / l, ny / l};
   }
-  // The bore's texture coordinates: each ring's those of its petal's outside straight out from the
-  // axis at the quarter's middle, at the ring's depth (every map of the anchor's material, from the
-  // triangle met there), so the barrel's own metal, its panels and their seams carry on inside; the
-  // front face takes the front ring's, the cap the back ring's; where nothing of the petal lies
-  // straight out, the anchor's own.
+  // The walls' texture coordinates (every map of the anchor's material). With the copied face (test
+  // 125) a fade along their length from a light texel of the material's first texture to a black one
+  // beside it, the cap on the black one, as the cutscene cannons' bores fade on their stripe texture.
+  // Else (test 124) each ring's those of its petal's outside straight out from the axis at the
+  // quarter's middle, at the ring's depth (every map, from the triangle met there), so the barrel's
+  // own metal, its panels and their seams carry on inside; the front face the front ring's; where
+  // nothing of the petal lies straight out, the anchor's own; and the cap the darkest texel of that
+  // first texture (opaque, its neighbours as dark), so the bore ends in shadow, not a lit disc, or the
+  // back ring's when that texture can't be read.
   std::vector<uint8_t>& uvs = model.arrays[3];
   const size_t uvCount = Whole(uvs, 8);
   std::vector<std::array<int, 12>> ringUv(4 * rings);
-  for (int q = 0; q < 4; ++q) {
-    const Surface& from = surfaces[anchors[q].surface];
-    const double mid = (kPetalFrom[q] + 45.0) * kPi / 180.0;
-    const V3 out{std::cos(mid), 0, std::sin(mid)};
-    for (size_t i = 0; i < rings; ++i) {
-      std::array<int, 12>& set = ringUv[size_t(q) * rings + i];
-      set.fill(-1);
-      const V3 o{0, yOf(i), 0};
-      const Tri* hit = nullptr;
-      double best = 1e30, hu = 0, hv = 0;
-      for (const Tri& t : tris) {
-        if (surfaces[t.surface].material != from.material || rigid[t.pos[0]] != joints[q] || rigid[t.pos[1]] != joints[q] ||
-            rigid[t.pos[2]] != joints[q]) {
-          continue;
-        }
-        double d = 0, u = 0, v = 0;
-        if (Ray(o, out, pos[t.pos[0]], pos[t.pos[1]], pos[t.pos[2]], d, u, v) && d < best) {
-          best = d;
-          hit = &t;
-          hu = u;
-          hv = v;
-        }
-      }
-      if (hit == nullptr) continue;
-      ++stats.uvHits;
-      const uint8_t* bytes = model.surfaces[hit->surface].data();
-      const double w[3] = {1.0 - hu - hv, hu, hv};
-      for (size_t a = 4; a < 12; ++a) {
-        if (from.layout.at[a] < 0) continue;
-        double uu = 0, vv = 0;
-        for (int k = 0; k < 3; ++k) {
-          const uint16_t index = port::ReadBE16(bytes + hit->at[k] + size_t(from.layout.at[a]));
-          if (index >= uvCount) return Fail(error, "a texture coordinate index out of range");
-          uu += w[k] * double(port::ReadBEFloat(uvs.data() + size_t(index) * 8));
-          vv += w[k] * double(port::ReadBEFloat(uvs.data() + size_t(index) * 8 + 4));
-        }
-        set[a] = int(uvs.size() / 8);
-        PutFloat(uvs, uu);
-        PutFloat(uvs, vv);
-      }
-    }
-  }
-  // The cap: the darkest texel of the walls' first texture (opaque, its neighbours as dark) in every
-  // map, so the bore ends in shadow; the back ring's coordinates when that texture can't be read.
-  ringUv.push_back(ringUv[rings - 1]);
-  const size_t capUv = ringUv.size() - 1;
+  for (std::array<int, 12>& maps : ringUv) maps.fill(-1);
+  int tw = 0, th = 0;
+  std::vector<int> lum;
   {
     const std::vector<uint32_t> textures = TexturesOf(set, surfaces[anchors[0].surface].material);
     std::vector<uint8_t> bytes;
-    std::vector<int> lum;
-    int w = 0, h = 0, dark = 0;
+    if (textures.empty() || !texture || !texture(textures[0], bytes) || !CmprLuminance(bytes, tw, th, lum)) lum.clear();
+  }
+  double fu0 = 0, fv0 = 0, fu1 = 0, fv1 = 0;
+  int fadeDark = 0;
+  const bool faded = copied && !lum.empty() && FadeTexels(tw, th, lum, fu0, fv0, fu1, fv1, stats.fadeLight, fadeDark);
+  if (faded) {
+    for (size_t i = 0; i < rings; ++i) {
+      // As the cutscene bores' light falls off on their three texels (sampled bilinearly): to kFadeMiddle
+      // of the light halfway along, then to black at the back. Each ring is put as far from the light
+      // texel towards the black one as gives its luminance there.
+      const double s = ringAt[i], light = double(stats.fadeLight);
+      const double want = light * (s <= 0.5 ? 1.0 - (1.0 - kFadeMiddle) * 2.0 * s : kFadeMiddle * (2.0 - 2.0 * s));
+      const double f = std::clamp((light - want) / (light - double(fadeDark)), 0.0, 1.0);
+      const int index = int(uvs.size() / 8);
+      PutFloat(uvs, fu0 + (fu1 - fu0) * f);
+      PutFloat(uvs, fv0 + (fv1 - fv0) * f);
+      for (int q = 0; q < 4; ++q) ringUv[size_t(q) * rings + i].fill(index);
+    }
+  } else {
+    stats.fadeLight = -1;
+    for (int q = 0; q < 4; ++q) {
+      const Surface& from = surfaces[anchors[q].surface];
+      const double mid = (kPetalFrom[q] + 45.0) * kPi / 180.0;
+      const V3 out{std::cos(mid), 0, std::sin(mid)};
+      for (size_t i = 0; i < rings; ++i) {
+        std::array<int, 12>& maps = ringUv[size_t(q) * rings + i];
+        const V3 o{0, yOf(i), 0};
+        const Tri* hit = nullptr;
+        double best = 1e30, hu = 0, hv = 0;
+        for (const Tri& t : tris) {
+          if (surfaces[t.surface].material != from.material || rigid[t.pos[0]] != joints[q] || rigid[t.pos[1]] != joints[q] ||
+              rigid[t.pos[2]] != joints[q]) {
+            continue;
+          }
+          double d = 0, u = 0, v = 0;
+          if (Ray(o, out, pos[t.pos[0]], pos[t.pos[1]], pos[t.pos[2]], d, u, v) && d < best) {
+            best = d;
+            hit = &t;
+            hu = u;
+            hv = v;
+          }
+        }
+        if (hit == nullptr) continue;
+        ++stats.uvHits;
+        const uint8_t* bytes = model.surfaces[hit->surface].data();
+        const double w[3] = {1.0 - hu - hv, hu, hv};
+        for (size_t a = 4; a < 12; ++a) {
+          if (from.layout.at[a] < 0) continue;
+          double uu = 0, vv = 0;
+          for (int k = 0; k < 3; ++k) {
+            const uint16_t index = port::ReadBE16(bytes + hit->at[k] + size_t(from.layout.at[a]));
+            if (index >= uvCount) return Fail(error, "a texture coordinate index out of range");
+            uu += w[k] * double(port::ReadBEFloat(uvs.data() + size_t(index) * 8));
+            vv += w[k] * double(port::ReadBEFloat(uvs.data() + size_t(index) * 8 + 4));
+          }
+          maps[a] = int(uvs.size() / 8);
+          PutFloat(uvs, uu);
+          PutFloat(uvs, vv);
+        }
+      }
+    }
+  }
+  ringUv.push_back(ringUv[rings - 1]);
+  const size_t capUv = ringUv.size() - 1;
+  if (faded) {
+    stats.capLuminance = lum[size_t(fv1 * th) * size_t(tw) + size_t(fu1 * tw)];
+  } else {
+    int dark = 0;
     double du = 0, dv = 0;
-    if (!textures.empty() && texture && texture(textures[0], bytes) && CmprLuminance(bytes, w, h, lum) &&
-        DarkTexel(w, h, lum, du, dv, dark)) {
+    if (!lum.empty() && DarkTexel(tw, th, lum, du, dv, dark)) {
       ringUv[capUv].fill(int(uvs.size() / 8));
       PutFloat(uvs, du);
       PutFloat(uvs, dv);
       stats.capLuminance = dark;
     }
   }
+  // The copied face's own texture coordinates, each pair once.
+  std::map<std::pair<double, double>, size_t> faceUv;  // -> its ringUv entry
+  for (const FaceTri& t : face) {
+    for (const FaceCorner& c : t) {
+      if (faceUv.count({c.u, c.v}) != 0) continue;
+      std::array<int, 12> maps;
+      maps.fill(int(uvs.size() / 8));
+      PutFloat(uvs, c.u);
+      PutFloat(uvs, c.v);
+      faceUv[{c.u, c.v}] = ringUv.size();
+      ringUv.push_back(maps);
+    }
+  }
   if (uvs.size() / 8 > 0x10000) return Fail(error, "too many texture coordinates for 16-bit indices");
   Pad32(uvs);
-  std::vector<int> uvOf;  // each new vertex's ring's coordinates (ringUv)
+
+  // The new vertices, petal by petal: the walls' rings, the front face (the copied one's corners in
+  // the petal's quarter, or test 124's inner and outer rings), the cap's middle and rim.
+  std::vector<int> uvOf;  // each new vertex's coordinates (ringUv)
   for (int q = 0; q < 4; ++q) {
     const uint32_t first = uint32_t(newPos.size());
-    std::vector<double> cs(per), sn(per);
-    for (int k = 0; k < per; ++k) {
-      const double angle = (kPetalFrom[q] + 90.0 * k / kLiveSteps) * kPi / 180.0;
-      cs[size_t(k)] = std::cos(angle);
-      sn[size_t(k)] = std::sin(angle);
-    }
     for (size_t i = 0; i < rings; ++i) {
-      for (int k = 0; k < per; ++k) {
-        const double r = radiusOf(i);
-        newPos.push_back({r * cs[size_t(k)], yOf(i), r * sn[size_t(k)]});
-        newNrm.push_back({profile[i].first * cs[size_t(k)], profile[i].second, profile[i].first * sn[size_t(k)]});
+      for (int j = 0; j < per; ++j) {
+        const V3 p = ringPoint(size_t(q * per + j), i);
+        const double r = std::hypot(p.x, p.z);
+        newPos.push_back(p);
+        newNrm.push_back({profile[i].first * p.x / r, profile[i].second, profile[i].first * p.z / r});
         uvOf.push_back(int(size_t(q) * rings + i));
       }
     }
-    const uint32_t face = uint32_t(newPos.size());
-    for (const double r : {groove, rim}) {
-      for (int k = 0; k < per; ++k) {
-        newPos.push_back({r * cs[size_t(k)], y0, r * sn[size_t(k)]});
-        newNrm.push_back({0, 1, 0});
-        uvOf.push_back(int(size_t(q) * rings));
+    Piece facePiece{anchors[q].surface, anchors[q].at, {}};
+    if (copied) {
+      std::map<std::tuple<double, double, double, double, double, double, double, double>, uint32_t> corners;
+      for (const FaceTri& t : face) {
+        const V3 mid = (t[0].p + t[1].p + t[2].p) * (1.0 / 3.0);
+        double angle = std::atan2(mid.z, mid.x) * 180.0 / kPi;
+        if (angle < 0) angle += 360.0;
+        if (std::min(3, int(angle / 90.0)) != q) continue;
+        std::array<uint32_t, 3> v{};
+        V3 facing;
+        for (int k = 0; k < 3; ++k) {
+          const FaceCorner& c = t[size_t(k)];
+          const auto key = std::make_tuple(c.p.x, c.p.y, c.p.z, c.n.x, c.n.y, c.n.z, c.u, c.v);
+          auto it = corners.find(key);
+          if (it == corners.end()) {
+            it = corners.emplace(key, uint32_t(newPos.size())).first;
+            newPos.push_back(c.p);
+            newNrm.push_back(c.n);
+            uvOf.push_back(int(faceUv[{c.u, c.v}]));
+          }
+          v[size_t(k)] = it->second;
+          facing = facing + c.n;
+        }
+        facePiece.tris.push_back(Facing(newPos, v[0], v[1], v[2], facing));
+      }
+    } else {
+      const uint32_t faceAt = uint32_t(newPos.size());
+      for (const double r : {groove, rim}) {
+        for (int k = 0; k < per; ++k) {
+          const double angle = (kPetalFrom[q] + 90.0 * k / kLiveSteps) * kPi / 180.0;
+          newPos.push_back({r * std::cos(angle), y0, r * std::sin(angle)});
+          newNrm.push_back({0, 1, 0});
+          uvOf.push_back(int(size_t(q) * rings));
+        }
+      }
+      for (int k = 0; k < kLiveSteps; ++k) {
+        const uint32_t a = faceAt + uint32_t(k), b = a + 1, c = b + uint32_t(per), d = a + uint32_t(per);
+        facePiece.tris.push_back(Facing(newPos, a, b, c, {0, 1, 0}));
+        facePiece.tris.push_back(Facing(newPos, a, c, d, {0, 1, 0}));
       }
     }
     const uint32_t middle = uint32_t(newPos.size());
     newPos.push_back({0, y1, 0});
     newNrm.push_back({0, 1, 0});
     uvOf.push_back(int(capUv));
-    for (int k = 0; k < per; ++k) {
-      newPos.push_back({groove * cs[size_t(k)], y1, groove * sn[size_t(k)]});
+    for (int j = 0; j < per; ++j) {
+      newPos.push_back(ringPoint(size_t(q * per + j), rings - 1));
       newNrm.push_back({0, 1, 0});
       uvOf.push_back(int(capUv));
     }
@@ -649,12 +1005,8 @@ bool LiveBarrel(const std::vector<uint8_t>& cmdl, const std::vector<uint8_t>& cs
         walls.tris.push_back(Facing(newPos, a, c, d, in));
       }
     }
-    for (int k = 0; k < kLiveSteps; ++k) {
-      const uint32_t a = face + uint32_t(k), b = a + 1, c = b + uint32_t(per), d = a + uint32_t(per);
-      walls.tris.push_back(Facing(newPos, a, b, c, {0, 1, 0}));
-      walls.tris.push_back(Facing(newPos, a, c, d, {0, 1, 0}));
-    }
     pieces.push_back(std::move(walls));
+    pieces.push_back(std::move(facePiece));
     Piece end{anchors[q].surface, anchors[q].at, {}};
     for (int k = 0; k < kLiveSteps; ++k) {
       end.tris.push_back(Facing(newPos, middle, middle + 1 + uint32_t(k), middle + 2 + uint32_t(k), {0, 1, 0}));
