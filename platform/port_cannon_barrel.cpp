@@ -38,6 +38,21 @@ constexpr double kLiveRib = 0.0035;    // a rib's height
 constexpr double kLiveInset = 0.0005;  // the bore and its front face this far inside the petals
 constexpr double kLiveFront = 0.003;   // a petal vertex this near its front is on its front edge
 constexpr double kRigid = 0.999;       // a vertex with this much of its weight on one joint rides on it
+constexpr double kShellWeld = 0.0001;  // test 126: a petal's shell's corners this near are one (its open edge)
+constexpr double kSideFace = 5.0;      // degrees: without the copied face, the closing walls textured as the
+                                       // outside this far inside the quarter
+constexpr double kSideDepth = 0.002;   // and at depths this far inside the shell's front and back
+constexpr double kBandLeast = 0.0002;  // with it, the face's bands across a line: none narrower than this,
+constexpr double kBandJoin = 0.0002;   // each starting this near where the last ended,
+constexpr double kBandClear = 0.0005;  // the lines between them this far clear of the bore's grooves and the shell
+// Test 126: the plug across gCenterExt_SDK (the tube the petals' backs sit in, which slides forward as
+// they open): this far behind the bore's back. The guns' missile animations move it at most 4.2 cm
+// further forward than the petals (Echoes' and ped-suit's opening: 6.8 cm against 2.6-2.9 cm), so it
+// stays behind the bore's back in every pose but the shot's recoil (the petals back 12 cm).
+constexpr const char* kPlugJoint = "gCenterExt_SDK";
+constexpr double kPlugBack = 0.048;
+constexpr double kPlugInset = 0.0003;  // its rim this far inside the tube
+constexpr int kPlugSteps = 64;         // its rim's corners
 
 // Test 125: the live barrel's muzzle copied from the Power Beam's cutscene cannon (LiveBarrel's
 // `muzzle`), placed in the gun's space through kFirstPersonToGun.
@@ -839,6 +854,47 @@ bool LiveBarrel(const std::vector<uint8_t>& cmdl, const std::vector<uint8_t>& cs
     std::vector<uint8_t> bytes;
     if (textures.empty() || !texture || !texture(textures[0], bytes) || !CmprLuminance(bytes, tw, th, lum)) lum.clear();
   }
+  // The petal's outside straight out from the axis at depth y, `degrees` about it: the texture
+  // coordinates there (every map of its anchor's material, from the triangle met there) as new ones,
+  // put in `maps`; 1 when it met one, 0 when nothing of the petal lies there, -1 for an index out of
+  // range.
+  const auto outside = [&](int q, double y, double degrees, std::array<int, 12>& maps) {
+    const Surface& from = surfaces[anchors[q].surface];
+    const double angle = degrees * kPi / 180.0;
+    const V3 o{0, y, 0}, out{std::cos(angle), 0, std::sin(angle)};
+    const Tri* hit = nullptr;
+    double best = 1e30, hu = 0, hv = 0;
+    for (const Tri& t : tris) {
+      if (surfaces[t.surface].material != from.material || rigid[t.pos[0]] != joints[q] || rigid[t.pos[1]] != joints[q] ||
+          rigid[t.pos[2]] != joints[q]) {
+        continue;
+      }
+      double d = 0, u = 0, v = 0;
+      if (Ray(o, out, pos[t.pos[0]], pos[t.pos[1]], pos[t.pos[2]], d, u, v) && d < best) {
+        best = d;
+        hit = &t;
+        hu = u;
+        hv = v;
+      }
+    }
+    if (hit == nullptr) return 0;
+    const uint8_t* bytes = model.surfaces[hit->surface].data();
+    const double w[3] = {1.0 - hu - hv, hu, hv};
+    for (size_t a = 4; a < 12; ++a) {
+      if (from.layout.at[a] < 0) continue;
+      double uu = 0, vv = 0;
+      for (int k = 0; k < 3; ++k) {
+        const uint16_t index = port::ReadBE16(bytes + hit->at[k] + size_t(from.layout.at[a]));
+        if (index >= uvCount) return -1;
+        uu += w[k] * double(port::ReadBEFloat(uvs.data() + size_t(index) * 8));
+        vv += w[k] * double(port::ReadBEFloat(uvs.data() + size_t(index) * 8 + 4));
+      }
+      maps[a] = int(uvs.size() / 8);
+      PutFloat(uvs, uu);
+      PutFloat(uvs, vv);
+    }
+    return 1;
+  };
   double fu0 = 0, fv0 = 0, fu1 = 0, fv1 = 0;
   int fadeDark = 0;
   const bool faded = copied && !lum.empty() && FadeTexels(tw, th, lum, fu0, fv0, fu1, fv1, stats.fadeLight, fadeDark);
@@ -858,44 +914,10 @@ bool LiveBarrel(const std::vector<uint8_t>& cmdl, const std::vector<uint8_t>& cs
   } else {
     stats.fadeLight = -1;
     for (int q = 0; q < 4; ++q) {
-      const Surface& from = surfaces[anchors[q].surface];
-      const double mid = (kPetalFrom[q] + 45.0) * kPi / 180.0;
-      const V3 out{std::cos(mid), 0, std::sin(mid)};
       for (size_t i = 0; i < rings; ++i) {
-        std::array<int, 12>& maps = ringUv[size_t(q) * rings + i];
-        const V3 o{0, yOf(i), 0};
-        const Tri* hit = nullptr;
-        double best = 1e30, hu = 0, hv = 0;
-        for (const Tri& t : tris) {
-          if (surfaces[t.surface].material != from.material || rigid[t.pos[0]] != joints[q] || rigid[t.pos[1]] != joints[q] ||
-              rigid[t.pos[2]] != joints[q]) {
-            continue;
-          }
-          double d = 0, u = 0, v = 0;
-          if (Ray(o, out, pos[t.pos[0]], pos[t.pos[1]], pos[t.pos[2]], d, u, v) && d < best) {
-            best = d;
-            hit = &t;
-            hu = u;
-            hv = v;
-          }
-        }
-        if (hit == nullptr) continue;
-        ++stats.uvHits;
-        const uint8_t* bytes = model.surfaces[hit->surface].data();
-        const double w[3] = {1.0 - hu - hv, hu, hv};
-        for (size_t a = 4; a < 12; ++a) {
-          if (from.layout.at[a] < 0) continue;
-          double uu = 0, vv = 0;
-          for (int k = 0; k < 3; ++k) {
-            const uint16_t index = port::ReadBE16(bytes + hit->at[k] + size_t(from.layout.at[a]));
-            if (index >= uvCount) return Fail(error, "a texture coordinate index out of range");
-            uu += w[k] * double(port::ReadBEFloat(uvs.data() + size_t(index) * 8));
-            vv += w[k] * double(port::ReadBEFloat(uvs.data() + size_t(index) * 8 + 4));
-          }
-          maps[a] = int(uvs.size() / 8);
-          PutFloat(uvs, uu);
-          PutFloat(uvs, vv);
-        }
+        const int hit = outside(q, yOf(i), kPetalFrom[q] + 45.0, ringUv[size_t(q) * rings + i]);
+        if (hit < 0) return Fail(error, "a texture coordinate index out of range");
+        stats.uvHits += size_t(hit);
       }
     }
   }
@@ -911,6 +933,417 @@ bool LiveBarrel(const std::vector<uint8_t>& cmdl, const std::vector<uint8_t>& cs
       PutFloat(uvs, du);
       PutFloat(uvs, dv);
       stats.capLuminance = dark;
+    }
+  }
+  // Test 126: each petal closed between its shell and the bore. The shell's open edge: the edges of
+  // the petal's own triangles (every corner on its joint) one alone uses, corners within kShellWeld
+  // one; of their loops the longest, cut to its run off the front (the face closes the front) with
+  // the front corner on either end, running from the quarter's first side to its last; its back
+  // corners its first and last points at its least depth. The bore's open edge alike: its first line
+  // front to back, its back ring, its last line back to front. A wall between the two along each side
+  // and across the back, each on vertices of its own (so their corners stay hard), zipped by the share
+  // of their depth or angle passed.
+  //
+  // With the copied face the walls carry its profile on round the shell's edge (the user: "matching
+  // the sides with front muzzle", then on the preview "based on the line on the front muzzle, it's not
+  // aligned"): along each side's line the face is bands, the edges on the line of its triangles in
+  // the quarter, from the bore's front point out past the shell's front corner (the inner band to 3.9
+  // cm out, the dark step to 4.1, the ring to 5.4). Each wall is zipped band by band: from the bore to
+  // a line along the side as far out from the bore's grooves as the band's outer edge is from the
+  // bore's front (from its corner on the face back to the back ring's depth, as the bore widens), on
+  // to the next line, the last band out to the shell; across the back, arcs at the back ring's depth
+  // between the sides' lines' ends. Each band's vertices take the face's coordinates at its edges (the
+  // shell's the last band's at their distance out from the grooves), so its lines carry straight back
+  // from the face's. Else (no face, bands that don't run on, a line that wouldn't clear the bore or the
+  // shell) the walls are textured as the petal's outside at their depth.
+  std::map<std::pair<double, double>, int> plainUv;  // (u, v) -> its ringUv entry, every map alike
+  const auto plainEntry = [&](double u, double v) {
+    const auto it = plainUv.find({u, v});
+    if (it != plainUv.end()) return it->second;
+    std::array<int, 12> maps;
+    maps.fill(int(uvs.size() / 8));
+    PutFloat(uvs, u);
+    PutFloat(uvs, v);
+    ringUv.push_back(maps);
+    return plainUv[{u, v}] = int(ringUv.size() - 1);
+  };
+  struct Closure {
+    std::vector<V3> pos, nrm;
+    std::vector<int> uv;  // ringUv entries
+    std::vector<std::array<uint32_t, 3>> tris;
+  };
+  Closure closures[4];
+  for (int q = 0; q < 4; ++q) {
+    std::map<std::tuple<long long, long long, long long>, uint32_t> weld;
+    std::vector<V3> corner;
+    const auto idOf = [&](V3 p) {
+      const auto key = std::make_tuple(std::llround(p.x / kShellWeld), std::llround(p.y / kShellWeld),
+                                       std::llround(p.z / kShellWeld));
+      const auto found = weld.emplace(key, uint32_t(corner.size()));
+      if (found.second) corner.push_back(p);
+      return found.first->second;
+    };
+    std::map<std::pair<uint32_t, uint32_t>, int> uses;
+    for (const Tri& t : tris) {
+      if (rigid[t.pos[0]] != joints[q] || rigid[t.pos[1]] != joints[q] || rigid[t.pos[2]] != joints[q]) continue;
+      const uint32_t w[3] = {idOf(pos[t.pos[0]]), idOf(pos[t.pos[1]]), idOf(pos[t.pos[2]])};
+      if (w[0] == w[1] || w[1] == w[2] || w[2] == w[0]) continue;
+      for (int k = 0; k < 3; ++k) ++uses[{std::min(w[k], w[(k + 1) % 3]), std::max(w[k], w[(k + 1) % 3])}];
+    }
+    std::map<uint32_t, std::vector<uint32_t>> next;
+    for (const auto& [edge, n] : uses) {
+      if (n != 1) continue;
+      next[edge.first].push_back(edge.second);
+      next[edge.second].push_back(edge.first);
+    }
+    const char* why = next.empty() ? "its shell has no open edge" : nullptr;
+    for (const auto& [v, to] : next) {
+      if (to.size() != 2) why = "its shell's open edge isn't loops";
+    }
+    std::vector<uint32_t> loop;
+    if (why == nullptr) {
+      std::set<uint32_t> seen;
+      for (const auto& [start, to] : next) {
+        if (seen.count(start) != 0) continue;
+        std::vector<uint32_t> l{start};
+        seen.insert(start);
+        uint32_t prev = start, cur = to[0];
+        while (cur != start) {
+          l.push_back(cur);
+          seen.insert(cur);
+          const std::vector<uint32_t>& n = next.find(cur)->second;
+          const uint32_t step = n[0] == prev ? n[1] : n[0];
+          prev = cur;
+          cur = step;
+        }
+        if (l.size() > loop.size()) loop = std::move(l);
+      }
+    }
+    std::vector<V3> shell;
+    size_t backA = 0, backB = 0;
+    double shellBack = 1e30;
+    if (why == nullptr) {
+      const size_t n = loop.size();
+      const auto isFront = [&](size_t k) { return corner[loop[k % n]].y >= front - kLiveFront; };
+      size_t start = 0, runs = 0;
+      for (size_t k = 0; k < n; ++k) {
+        if (isFront(k) && !isFront(k + 1)) {
+          start = k;
+          ++runs;
+        }
+      }
+      if (runs != 1) {
+        why = "its shell's open edge doesn't leave the front once";
+      } else {
+        size_t k = start;
+        shell.push_back(corner[loop[k % n]]);
+        do {
+          ++k;
+          shell.push_back(corner[loop[k % n]]);
+        } while (!isFront(k));
+        const auto offset = [&](V3 p) {
+          const double off = std::atan2(p.z, p.x) * 180.0 / kPi - (kPetalFrom[q] + 45.0);
+          return off - 360.0 * std::round(off / 360.0);
+        };
+        if (offset(shell.front()) > offset(shell.back())) std::reverse(shell.begin(), shell.end());
+        for (const V3& p : shell) shellBack = std::min(shellBack, p.y);
+        backA = shell.size();
+        for (size_t i = 0; i < shell.size(); ++i) {
+          if (shell[i].y > shellBack + kLiveFront) continue;
+          backA = std::min(backA, i);
+          backB = std::max(backB, i);
+        }
+        if (backA == 0 || backA > backB || backB + 1 >= shell.size()) why = "its shell's open edge has no back between its sides";
+        for (const V3& p : shell) {
+          const double depth = std::clamp((boreY - p.y) / length, 0.0, 1.0);
+          if (std::hypot(p.x, p.z) < boreFront + widen * depth * length + kLiveInset) {
+            why = "its shell's open edge comes inside the bore";
+          }
+        }
+      }
+    }
+    if (why != nullptr) {
+      stats.closedWhy = std::string(kPetals[q]) + ": " + why;
+      continue;
+    }
+    std::vector<V3> bore;
+    for (size_t i = 0; i < rings; ++i) bore.push_back(ringPoint(size_t(q * per), i));
+    for (int j = 1; j < per; ++j) bore.push_back(ringPoint(size_t(q * per + j), rings - 1));
+    for (size_t i = rings - 1; i-- > 0;) bore.push_back(ringPoint(size_t(q * per + per - 1), i));
+    const size_t boreA = rings - 1, boreB = rings - 1 + size_t(per - 1);
+
+    Closure& c = closures[q];
+    std::map<std::pair<long long, long long>, int> sideUv;  // (depth, angle) -> its ringUv entry
+    bool bad = false;
+    const auto uvAt = [&](V3 p, double degrees) {
+      const double y = std::clamp(p.y, shellBack + kSideDepth, front - kSideDepth);
+      const auto key = std::make_pair(std::llround(y / kShellWeld), std::llround(degrees * 10.0));
+      const auto it = sideUv.find(key);
+      if (it != sideUv.end()) return it->second;
+      std::array<int, 12> maps;
+      maps.fill(-1);
+      bad = bad || outside(q, y, degrees, maps) < 0;
+      ringUv.push_back(maps);
+      return sideUv[key] = int(ringUv.size() - 1);
+    };
+    // Each point's share of the way along its edge: by depth, or by angle about the axis.
+    const auto along = [&](const std::vector<V3>& edge, bool byAngle) {
+      std::vector<double> t{0.0};
+      for (size_t i = 0; i + 1 < edge.size(); ++i) {
+        double d = std::fabs(edge[i + 1].y - edge[i].y);
+        if (byAngle) {
+          d = std::atan2(edge[i + 1].z, edge[i + 1].x) - std::atan2(edge[i].z, edge[i].x);
+          d = std::fabs(d - 2.0 * kPi * std::round(d / (2.0 * kPi)));
+        }
+        t.push_back(t.back() + d);
+      }
+      const double whole = t.back();
+      for (double& s : t) s = whole > 1e-12 ? s / whole : 0.0;
+      return t;
+    };
+    // A strip zipped between the points a and b (their ringUv entries aUv, bUv) by the share of their
+    // depth or angle passed, facing `facing`, on vertices of its own.
+    const auto strip = [&](const std::vector<V3>& a, const std::vector<int>& aUv, const std::vector<V3>& b,
+                           const std::vector<int>& bUv, bool byAngle, V3 facing) {
+      const uint32_t at = uint32_t(c.pos.size()), bt = at + uint32_t(a.size());
+      for (size_t i = 0; i < a.size(); ++i) {
+        c.pos.push_back(a[i]);
+        c.uv.push_back(aUv[i]);
+      }
+      for (size_t j = 0; j < b.size(); ++j) {
+        c.pos.push_back(b[j]);
+        c.uv.push_back(bUv[j]);
+      }
+      const std::vector<double> ta = along(a, byAngle), tb = along(b, byAngle);
+      size_t i = 0, j = 0;
+      while (i + 1 < a.size() || j + 1 < b.size()) {
+        const bool onA = j + 1 >= b.size() || (i + 1 < a.size() && ta[i + 1] <= tb[j + 1]);
+        const uint32_t p = at + uint32_t(i), s = bt + uint32_t(j), d = onA ? p + 1 : s + 1;
+        if (onA) {
+          ++i;
+        } else {
+          ++j;
+        }
+        if (Length(Cross(c.pos[s] - c.pos[p], c.pos[d] - c.pos[p])) < 1e-12) continue;
+        c.tris.push_back(Facing(c.pos, p, s, d, facing));
+      }
+    };
+    const auto part = [](const std::vector<V3>& from, size_t a, size_t b) {
+      return std::vector<V3>(from.begin() + std::ptrdiff_t(a), from.begin() + std::ptrdiff_t(b) + 1);
+    };
+    // The walls' edges on the bore and the shell: the first side's front to back, the back's across
+    // the quarter, the last side's back to front.
+    const std::vector<V3> boreEdge[3] = {part(bore, 0, boreA), part(bore, boreA, boreB), part(bore, boreB, bore.size() - 1)};
+    const std::vector<V3> shellEdge[3] = {part(shell, 0, backA), part(shell, backA, backB),
+                                          part(shell, backB, shell.size() - 1)};
+    const double first = kPetalFrom[q] * kPi / 180.0, last = (kPetalFrom[q] + 90.0) * kPi / 180.0;
+    const V3 facing[3] = {{std::sin(first), 0, -std::cos(first)}, {0, -1, 0}, {-std::sin(last), 0, std::cos(last)}};
+    const bool byAngle[3] = {false, true, false};
+    // A point's share of the way across the quarter (0 on its first line, 1 on its last).
+    const auto shareOf = [&](V3 p) {
+      double off = std::atan2(p.z, p.x) * 180.0 / kPi - kPetalFrom[q];
+      off -= 360.0 * std::floor(off / 360.0);
+      if (off > 270.0) off -= 360.0;
+      return std::clamp(off / 90.0, 0.0, 1.0);
+    };
+
+    // The face's bands along each side's line (0 the quarter's first, 1 its last).
+    struct Band {
+      double w = 0;                           // its outer edge this far out from the bore's front radius
+      double u0 = 0, v0 = 0, u1 = 0, v1 = 0;  // its coordinates at its inner and outer edge
+      V3 corner;                              // its outer edge's corner on the face
+    };
+    const size_t sideLine[2] = {size_t(q * per), size_t(q * per + per - 1)};
+    const auto bandsOf = [&](int side) {
+      std::vector<Band> bands;
+      const double degrees = kPetalFrom[q] + 90.0 * side;
+      const V3 from = lineFront[sideLine[side]];
+      const double r0 = std::hypot(from.x, from.z);
+      const V3 corner = side == 0 ? shell.front() : shell.back();
+      const double reach = std::hypot(corner.x, corner.z);
+      const auto onLine = [&](const FaceCorner& k) {
+        const double off = std::atan2(k.p.z, k.p.x) * 180.0 / kPi - degrees;
+        return std::fabs(off - 360.0 * std::round(off / 360.0)) <= kMuzzleLine;
+      };
+      struct Edge {
+        double ra, rb;
+        const FaceCorner* a;
+        const FaceCorner* b;
+      };
+      std::vector<Edge> edges;
+      for (const FaceTri& t : face) {
+        const V3 mid = (t[0].p + t[1].p + t[2].p) * (1.0 / 3.0);
+        double angle = std::atan2(mid.z, mid.x) * 180.0 / kPi;
+        if (angle < 0) angle += 360.0;
+        if (std::min(3, int(angle / 90.0)) != q) continue;
+        for (size_t k = 0; k < 3; ++k) {
+          const FaceCorner* a = &t[k];
+          const FaceCorner* b = &t[(k + 1) % 3];
+          if (!onLine(*a) || !onLine(*b)) continue;
+          double ra = std::hypot(a->p.x, a->p.z), rb = std::hypot(b->p.x, b->p.z);
+          if (ra > rb) {
+            std::swap(ra, rb);
+            std::swap(a, b);
+          }
+          if (rb - ra >= kBandLeast) edges.push_back({ra, rb, a, b});
+        }
+      }
+      for (double at = r0; at < reach;) {
+        const Edge* next = nullptr;
+        for (const Edge& e : edges) {
+          if (std::fabs(e.ra - at) <= kBandJoin && (next == nullptr || e.rb > next->rb)) next = &e;
+        }
+        if (next == nullptr) return std::vector<Band>{};
+        bands.push_back({next->rb - r0, next->a->u, next->a->v, next->b->u, next->b->v, next->b->p});
+        at = next->rb;
+      }
+      return bands;
+    };
+    std::vector<Band> bands[2];
+    if (copied) {
+      bands[0] = bandsOf(0);
+      bands[1] = bandsOf(1);
+    }
+    const size_t nb = bands[0].size();
+    bool banded = nb > 0 && bands[1].size() == nb;
+    // The bore's grooves' radius on a side's line at depth y (the bore widening back from its front),
+    // a point's distance out from them (between the sides by its share of the quarter), and a band's
+    // outer edge's offset at share s.
+    const auto grooveAt = [&](int side, double y) {
+      const V3 p = lineFront[sideLine[side]];
+      return std::hypot(p.x, p.z) + widen * std::max(0.0, p.y - y);
+    };
+    const auto outFrom = [&](V3 p) {
+      const double s = shareOf(p);
+      return std::hypot(p.x, p.z) - (grooveAt(0, p.y) * (1.0 - s) + grooveAt(1, p.y) * s);
+    };
+    const auto wAt = [&](size_t k, double s) { return bands[0][k].w * (1.0 - s) + bands[1][k].w * s; };
+    if (banded) {
+      // Every line between bands kBandClear clear of the bore's grooves and of the shell.
+      for (size_t k = 0; k + 1 < nb; ++k) banded = banded && std::min(bands[0][k].w, bands[1][k].w) >= kBandClear;
+      for (const V3& p : shell) {
+        if (nb >= 2 && outFrom(p) < wAt(nb - 2, shareOf(p)) + kBandClear) banded = false;
+      }
+    }
+    if (banded) {
+      // The lines between the bands along each side, front to back: from the band's corner on the
+      // face, then at each later ring's depth, at the corner's angle, the band's offset out from the
+      // grooves.
+      std::vector<std::vector<V3>> lines[2];
+      for (int side = 0; side < 2; ++side) {
+        for (size_t k = 0; k + 1 < nb; ++k) {
+          const Band& band = bands[side][k];
+          const double angle = std::atan2(band.corner.z, band.corner.x);
+          std::vector<V3> line{band.corner};
+          for (size_t i = 1; i < rings; ++i) {
+            const double y = ringPoint(sideLine[side], i).y;
+            const double r = grooveAt(side, y) + band.w;
+            line.push_back({r * std::cos(angle), y, r * std::sin(angle)});
+          }
+          lines[side].push_back(std::move(line));
+        }
+      }
+      // The arcs between them across the back: at the back ring's depth from the first side's line's
+      // end to the last's, between them on the back ring's lines, as far out from its grooves as the
+      // sides' lines are, by the share of the quarter passed.
+      std::vector<std::vector<V3>> arcs;
+      for (size_t k = 0; k + 1 < nb; ++k) {
+        std::vector<V3> arc{lines[0][k].back()};
+        for (int j = 1; j + 1 < per; ++j) {
+          const V3 p = lineFront[size_t(q * per + j)];
+          const double y = ringPoint(size_t(q * per + j), rings - 1).y;
+          const double r = std::hypot(p.x, p.z) + widen * (p.y - y) + wAt(k, double(j) / double(per - 1));
+          const double angle = std::atan2(p.z, p.x);
+          arc.push_back({r * std::cos(angle), y, r * std::sin(angle)});
+        }
+        arc.push_back(lines[1][k].back());
+        arcs.push_back(std::move(arc));
+      }
+      // Each wall band by band, its edges from the bore out (the last side's run back to front).
+      for (int w = 0; w < 3; ++w) {
+        const std::vector<Band>& own = bands[w == 2 ? 1 : 0];
+        std::vector<std::vector<V3>> edges{boreEdge[w]};
+        for (size_t k = 0; k + 1 < nb; ++k) {
+          if (w == 1) {
+            edges.push_back(arcs[k]);
+          } else {
+            std::vector<V3> line = lines[w == 2 ? 1 : 0][k];
+            if (w == 2) std::reverse(line.begin(), line.end());
+            edges.push_back(std::move(line));
+          }
+        }
+        edges.push_back(shellEdge[w]);
+        for (size_t k = 0; k < nb; ++k) {
+          const std::vector<V3>& a = edges[k];
+          const std::vector<V3>& b = edges[k + 1];
+          const std::vector<int> aUv(a.size(), plainEntry(own[k].u0, own[k].v0));
+          std::vector<int> bUv(b.size(), plainEntry(own[k].u1, own[k].v1));
+          if (k + 1 == nb) {
+            // The shell's edge: the last band's coordinates at its distance out from the grooves.
+            for (size_t j = 0; j < b.size(); ++j) {
+              const double s = shareOf(b[j]);
+              const double w0 = nb >= 2 ? wAt(nb - 2, s) : 0.0, w1 = wAt(nb - 1, s);
+              const double f = std::clamp((outFrom(b[j]) - w0) / std::max(w1 - w0, 1e-9), 0.0, 1.0);
+              bUv[j] = plainEntry(own[k].u0 + (own[k].u1 - own[k].u0) * f, own[k].v0 + (own[k].v1 - own[k].v0) * f);
+            }
+          }
+          strip(a, aUv, b, bUv, byAngle[w], facing[w]);
+        }
+      }
+      ++stats.banded;
+      stats.bands = nb;
+    } else {
+      // As the petal's outside at their depth: the sides kSideFace inside the quarter, the back at each
+      // point's own angle within it.
+      const double degreesOf[3] = {kPetalFrom[q] + kSideFace, -1.0, kPetalFrom[q] + 90.0 - kSideFace};
+      for (int w = 0; w < 3; ++w) {
+        const auto uvsOf = [&](const std::vector<V3>& edge) {
+          std::vector<int> list;
+          for (const V3& p : edge) {
+            const double at = degreesOf[w] >= 0 ? degreesOf[w]
+                                                : kPetalFrom[q] + std::clamp(shareOf(p) * 90.0, kSideFace, 90.0 - kSideFace);
+            list.push_back(uvAt(p, at));
+          }
+          return list;
+        };
+        strip(boreEdge[w], uvsOf(boreEdge[w]), shellEdge[w], uvsOf(shellEdge[w]), byAngle[w], facing[w]);
+      }
+    }
+    if (bad) return Fail(error, "a texture coordinate index out of range");
+    c.nrm.assign(c.pos.size(), V3{});
+    for (const auto& t : c.tris) {
+      const V3 n = Cross(c.pos[t[1]] - c.pos[t[0]], c.pos[t[2]] - c.pos[t[0]]);
+      for (const uint32_t v : t) c.nrm[v] = c.nrm[v] + n;
+    }
+    ++stats.closed;
+    stats.closing += c.tris.size();
+  }
+  // Test 126: the plug, a disc across kPlugJoint kPlugBack behind the bore's back, on that joint, so the
+  // tube's hollow doesn't show between the petals turned apart: its rim the tube's inside at that depth
+  // (straight out from the axis every 360 / kPlugSteps degrees, the nearest of the joint's own
+  // triangles met there, kPlugInset nearer), its middle on the axis, facing forward, as dark as the cap.
+  uint32_t plugJoint = 0;
+  std::vector<V3> plugRim;
+  const double plugY = y1 - kPlugBack;
+  if (const int found = skeleton.Find(kPlugJoint); found < 0) {
+    stats.plugWhy = std::string("no joint ") + kPlugJoint;
+  } else {
+    plugJoint = skeleton.joints[size_t(found)].id;
+    for (int k = 0; k < kPlugSteps; ++k) {
+      const double angle = 2.0 * kPi * k / kPlugSteps;
+      const V3 o{0, plugY, 0}, out{std::cos(angle), 0, std::sin(angle)};
+      double best = 1e30;
+      for (const Tri& t : tris) {
+        if (rigid[t.pos[0]] != plugJoint || rigid[t.pos[1]] != plugJoint || rigid[t.pos[2]] != plugJoint) continue;
+        double d = 0, u = 0, v = 0;
+        if (Ray(o, out, pos[t.pos[0]], pos[t.pos[1]], pos[t.pos[2]], d, u, v)) best = std::min(best, d);
+      }
+      if (best > 1e29 || best <= kPlugInset) {
+        plugRim.clear();
+        stats.plugWhy = std::string(kPlugJoint) + " doesn't go all round at the plug's depth";
+        break;
+      }
+      plugRim.push_back(o + out * (best - kPlugInset));
     }
   }
   // The copied face's own texture coordinates, each pair once.
@@ -930,7 +1363,8 @@ bool LiveBarrel(const std::vector<uint8_t>& cmdl, const std::vector<uint8_t>& cs
   Pad32(uvs);
 
   // The new vertices, petal by petal: the walls' rings, the front face (the copied one's corners in
-  // the petal's quarter, or test 124's inner and outer rings), the cap's middle and rim.
+  // the petal's quarter, or test 124's inner and outer rings), the cap's middle and rim, the closing
+  // walls' (test 126); then the plug's.
   std::vector<int> uvOf;  // each new vertex's coordinates (ringUv)
   for (int q = 0; q < 4; ++q) {
     const uint32_t first = uint32_t(newPos.size());
@@ -993,6 +1427,13 @@ bool LiveBarrel(const std::vector<uint8_t>& cmdl, const std::vector<uint8_t>& cs
       newNrm.push_back({0, 1, 0});
       uvOf.push_back(int(capUv));
     }
+    const Closure& closure = closures[q];
+    const uint32_t closeAt = uint32_t(newPos.size());
+    for (size_t i = 0; i < closure.pos.size(); ++i) {
+      newPos.push_back(closure.pos[i]);
+      newNrm.push_back(closure.nrm[i]);
+      uvOf.push_back(closure.uv[i]);
+    }
     newRuns.push_back(uint32_t(newPos.size()) - first);
 
     Piece walls{anchors[q].surface, anchors[q].at, {}};
@@ -1012,6 +1453,25 @@ bool LiveBarrel(const std::vector<uint8_t>& cmdl, const std::vector<uint8_t>& cs
       end.tris.push_back(Facing(newPos, middle, middle + 1 + uint32_t(k), middle + 2 + uint32_t(k), {0, 1, 0}));
     }
     pieces.push_back(std::move(end));
+    Piece closing{anchors[q].surface, anchors[q].at, {}};
+    for (const auto& t : closure.tris) closing.tris.push_back({closeAt + t[0], closeAt + t[1], closeAt + t[2]});
+    if (!closing.tris.empty()) pieces.push_back(std::move(closing));
+  }
+  // The plug's (test 126): its middle, then its rim, on kPlugJoint alone (a fifth run).
+  if (!plugRim.empty()) {
+    const uint32_t middle = uint32_t(newPos.size());
+    newPos.push_back({0, plugY, 0});
+    for (const V3& p : plugRim) newPos.push_back(p);
+    newNrm.resize(newPos.size(), V3{0, 1, 0});
+    uvOf.resize(newPos.size(), int(capUv));
+    newRuns.push_back(uint32_t(newPos.size()) - middle);
+    Piece plug{anchors[0].surface, anchors[0].at, {}};
+    const uint32_t n = uint32_t(plugRim.size());
+    for (uint32_t k = 0; k < n; ++k) {
+      plug.tris.push_back(Facing(newPos, middle, middle + 1 + k, middle + 1 + (k + 1) % n, {0, 1, 0}));
+    }
+    stats.plug = plug.tris.size();
+    pieces.push_back(std::move(plug));
   }
   if (nfp + newPos.size() > 0x10000) return Fail(error, "too many vertices for 16-bit indices");
   stats.vertices = newPos.size();
@@ -1090,14 +1550,14 @@ bool LiveBarrel(const std::vector<uint8_t>& cmdl, const std::vector<uint8_t>& cs
   for (const V3& p : newPos) Grow(model.header.data() + 0x0C, model.header.data() + 0x18, p);
   outCmdl = PortEchoesSuits::WriteCmdl(model);
 
-  // The skin: its runs, then each petal's new vertices on it alone.
-  Put32(outCskr, runCount + 4);
+  // The skin: its runs, then each petal's new vertices on it alone, then the plug's on its joint.
+  Put32(outCskr, runCount + uint32_t(newRuns.size()));
   outCskr.insert(outCskr.end(), cskr.begin() + 4, cskr.begin() + std::ptrdiff_t(skinEnd));
-  for (int q = 0; q < 4; ++q) {
+  for (size_t r = 0; r < newRuns.size(); ++r) {
     Put32(outCskr, 1);
-    Put32(outCskr, joints[q]);
+    Put32(outCskr, r < 4 ? joints[r] : plugJoint);
     PutFloat(outCskr, 1.0);
-    Put32(outCskr, newRuns[size_t(q)]);
+    Put32(outCskr, newRuns[r]);
   }
   const uint32_t vertices = uint32_t(nfp + newPos.size());
   for (const uint32_t word : {0xFFFFFFFFu, vertices, 0xFFFFFFFFu, vertices}) Put32(outCskr, word);

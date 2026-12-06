@@ -39,7 +39,8 @@ namespace PortCannonFill {
 // 2: test 124, the right half the mirror of the left.
 // 3: test 124, the barrels.
 // 4: test 125, the first-person guns' muzzle the Power Beam's cutscene cannon's.
-constexpr int kVersion = 4;
+// 5: test 126, each petal closed between its shell and the bore.
+constexpr int kVersion = 5;
 
 // The first-person gun's model space -> GUN_LCTR's at the third-person body's scale, row by row
 // (port_third_person_body.cpp's FirstPersonToGun: fitted on Corruption's PED pair, its first-person
@@ -101,6 +102,13 @@ struct BarrelStats {
   size_t rimCorners = 0;      // LiveBarrel: their outer corners, each put on a petals' front corner
   std::string muzzleWhy;      // LiveBarrel: why it has none, when it was given one
   int fadeLight = -1;         // LiveBarrel: the walls' fade's light texel (0-255), -1 without the fade
+  size_t closed = 0;          // LiveBarrel: petals closed between their shell and the bore (test 126)
+  size_t closing = 0;         // LiveBarrel: those closing walls' triangles (in `triangles` too)
+  std::string closedWhy;      // LiveBarrel: why a petal wasn't, when one wasn't
+  size_t banded = 0;          // LiveBarrel: petals whose closing walls carry the copied face's bands
+  size_t bands = 0;           // and how many (0: the walls textured as the outside)
+  size_t plug = 0;            // LiveBarrel: the plug's triangles (in `triangles` too; 0: none)
+  std::string plugWhy;        // LiveBarrel: why it has none
 };
 
 // The first-person gun's (after Mirror, or as it is when that finds it closed): a bore inside its
@@ -136,6 +144,28 @@ struct BarrelStats {
 // texture's three (to 64/92 of the light halfway, black at the back), and the cap takes that black
 // texel. Without such a face (stats.muzzleWhy) the muzzle stays test 124's; without a fade in the
 // texture the walls are textured as test 124's.
+//
+// Since test 126 (the user on ped-suit's cannon open for missiles: "gaps that needs to be covered")
+// each petal is closed: its shell is open towards the axis (its outside, back and sides bent in to
+// 4.7-5.4 cm from it, nothing nearer), so the bore's quarter left a slot 1-1.7 cm deep along each side
+// and across the back, which showed the shell's and the bore's insides and the ribs' sawtooth edge
+// once the petals turned apart. Three walls on the petal's joint close it, from the bore's first line,
+// back ring and last line to the shell's open edge beside them (the edges of the petal's own triangles
+// one alone uses, the face's front run left out), each zipped between the two by depth (the sides) or
+// angle (the back), on vertices of their own (hard corners between them) (stats.closed,
+// stats.closing; a petal whose shell has no such edge stays open, stats.closedWhy). With the copied
+// face they carry its profile on round the shell's edge (the user: "matching the sides with front
+// muzzle", then "based on the line on the front muzzle, it's not aligned"): its bands across each
+// side's line (the inner band, the dark step, the ring: the edges on the line of its triangles in the
+// quarter), each wall zipped band by band between lines along the side (from the band's corner on the
+// face back to the back ring, its offset out from the bore's grooves as the bore widens) and arcs
+// across the back, each band textured as the face at its edges, so the face's lines run straight back
+// along the sides (stats.banded, stats.bands); else as the petal's outside straight out from the axis
+// at their depth, 5 degrees inside the quarter at the sides. And a plug closes gCenterExt_SDK,
+// the tube the petals' backs sit in, whose hollow showed between them: a disc on that joint 4.8 cm
+// behind the bore's back (the missile animations slide the tube at most 4.2 cm further than the
+// petals), its rim 0.3 mm inside the tube, facing forward, as dark as the cap (stats.plug, else
+// stats.plugWhy).
 using TextureFetch = std::function<bool(uint32_t id, std::vector<uint8_t>& txtr)>;
 bool LiveBarrel(const std::vector<uint8_t>& cmdl, const std::vector<uint8_t>& cskr, const PortDread::PrimeSkeleton& skeleton,
                 const TextureFetch& texture, const std::vector<uint8_t>& muzzle, std::vector<uint8_t>& outCmdl,

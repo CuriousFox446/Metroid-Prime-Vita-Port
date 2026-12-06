@@ -355,10 +355,28 @@ void Collect(std::map<std::pair<uint32_t, uint32_t>, PortMods::LooseResource>& l
       } else {
         std::snprintf(walls, sizeof(walls), "%zu rings textured from the petals", barrel.uvHits);
       }
+      char closed[200];
+      char closedAs[64] = "";
+      if (barrel.banded != 0) {
+        std::snprintf(closedAs, sizeof(closedAs), "; %zu in the face's %zu bands", barrel.banded, barrel.bands);
+      }
+      if (barrel.closed == 4) {
+        std::snprintf(closed, sizeof(closed), "the petals closed (%zu triangles%s)", barrel.closing, closedAs);
+      } else {
+        std::snprintf(closed, sizeof(closed), "%zu of the petals closed (%zu triangles%s; %s)", barrel.closed,
+                      barrel.closing, closedAs, barrel.closedWhy.c_str());
+      }
+      char plug[160];
+      if (barrel.plug != 0) {
+        std::snprintf(plug, sizeof(plug), "a plug in the centre tube (%zu triangles)", barrel.plug);
+      } else {
+        std::snprintf(plug, sizeof(plug), "no plug (%s)", barrel.plugWhy.c_str());
+      }
       PortLog::Write("cannon fill: %s from %s: a barrel in its nozzle: %zu ribs, %zu triangles and %zu vertices "
-                     "added (the petals' front at %.3f, their edge %.1f-%.1f mm out; %s; %s; the cap's texel %d)\n",
+                     "added (the petals' front at %.3f, their edge %.1f-%.1f mm out; %s; %s; the cap's texel %d; %s; "
+                     "%s)\n",
                      gun.what, model.From().c_str(), barrel.ribs, barrel.triangles, barrel.vertices, barrel.front,
-                     barrel.inner * 1000.0, barrel.outer * 1000.0, face, walls, barrel.capLuminance);
+                     barrel.inner * 1000.0, barrel.outer * 1000.0, face, walls, barrel.capLuminance, closed, plug);
     } else {
       PortLog::Write("cannon fill: %s from %s: no barrel: %s\n", gun.what, model.From().c_str(), barrelWhy.c_str());
     }

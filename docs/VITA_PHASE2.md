@@ -7762,3 +7762,57 @@ Checked on the PC with the harness over the same code, the guns put into the cut
 and drawn two-sided with every back face red: test 124's guns show 2000-2300 red pixels at the
 rim, the first try 3400-4300, this test 0-2 at six angles (the cutscene cannon 0); first person
 (third-person surfaces skipped) pixel for pixel the same at nine pitches on all three guns.
+
+## 0.46.0 test 126: the open cannon closed
+
+The user, with ped-suit on test 125 and two photos of the third-person cannon open for missiles,
+red arrows on them: "gaps that needs to be covered". Then, on the previews: "I was thinking of
+matching the sides with front muzzle", and, a line drawn on the render, "based on the line on the
+front muzzle, it's not aligned. I even drew a line where that line should be".
+
+What showed: each nozzle petal's shell is open towards the barrel's axis (its outside, back and
+sides bent in to 4.7-5.4 cm from it, nothing nearer), so test 124's bore quarter on it left a slot
+1-1.7 cm deep along each side and across the back. Closed, the petals hide it; open (Echoes' and
+ped-suit's missile animations turn each petal 45 degrees about the barrel and move it 2 cm out) the
+slots showed the shell's and the bore's insides and the ribs' sawtooth edge, and between the four
+quarters the hollow of gCenterExt_SDK, the tube the petals' backs sit in (the "diagonal bar").
+
+This test (PortCannonFill::LiveBarrel; kVersion 5, so the cache is made again):
+- **Each petal closed**: three walls on the petal's joint, from the bore's first line, back ring and
+  last line out to the shell's open edge beside them (the edges of the petal's own triangles one
+  alone uses, its corners welded within 0.1 mm, the longest loop cut to its run off the front, which
+  the face closes), zipped between the two by depth (the sides) or angle (the back), each on vertices
+  of its own so the corners stay hard. A petal whose shell has no such edge stays open, logged.
+- **Its walls carry the face on round the edge**: along each side's line the copied face is bands,
+  the edges on the line of its triangles in the quarter, from the bore's front point out past the
+  shell's front corner: the inner band (3.55-3.93 cm out), the dark step (to 4.07), the ring (to
+  5.42). Each wall is zipped band by band: from the bore to a line along the side as far out from the
+  bore's grooves as the band's outer edge is from the bore's front (starting on the band's corner on
+  the face and running back to the back ring's depth, out with the bore as it widens), on to the next
+  line, the last band out to the shell; across the back, arcs at the back ring's depth between the
+  sides' lines' ends. Each band takes the face's coordinates at its edges (the shell's edge the ring's
+  at its distance out from the grooves), so the face's dark line turns the corner and runs straight
+  back along each side and round the back. The first try textured the walls as the petal's outside,
+  the second stretched the ring alone from the bore to the shell (no line). Without the copied face,
+  or with bands that don't run on or a line that wouldn't clear the bore and the shell by 0.5 mm, the
+  walls are textured as the petal's outside at their depth.
+- **A plug in the centre tube**: a disc across gCenterExt_SDK on that joint, 4.8 cm behind the
+  bore's back, its rim 0.3 mm inside the tube (64 corners, each the nearest of the joint's own
+  triangles straight out from the axis), facing forward, on the cap's black texel; a fifth skin run.
+  The missile animations slide the tube at most 4.2 cm further than the petals (Echoes' and
+  ped-suit's opening: 6.8 cm against 2.6-2.9; Prime's own: 6.9 against 10), so it stays behind the
+  bore's back in every pose but the shot's recoil (the petals back 12 cm: the plug, still inside the
+  tube, then cuts the bore 9 cm in for a moment). Without the joint, or a tube all round at that
+  depth, no plug, logged.
+- The log line adds "the petals closed (N triangles; 4 in the face's 3 bands)" and "a plug in the
+  centre tube (64 triangles)", or why not.
+
+Each gun now gets 2672 triangles and 2401 vertices in its one barrel surface (test 125: 1168 and
+824): 1440 of them the closing walls', 64 the plug's. Checked on the PC with the harness over the
+same code: 4 of 4 petals closed in the face's 3 bands on all three guns (Prime's without a face: as
+the outside, 296 triangles); posed with Echoes' and ped-suit's open, shot and reload and Prime's own
+open (the petals flowering 55 degrees), shot and reload, drawn two-sided with every back face red: no
+slot shows, the X between the petals shows the plug, and each petal alone face-on shows the face's
+bands straight along its sides and round its back; first person (third-person surfaces skipped)
+pixel for pixel the same as test 125's at nine pitches on all three guns. Still showing between the
+open petals: the tube's own inside in front of the plug (its panels, drawn two-sided).
