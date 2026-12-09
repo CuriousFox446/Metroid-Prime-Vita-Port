@@ -7848,3 +7848,25 @@ Hooks (TARGET_PC): CSamusHud::InitializeFrameGlueMutable attaches the selected f
 nothing happens), UninitializeFrameGlueMutable and ~CSamusHud detach, Update runs it after the selected
 frame's own update, ShowDamage passes the hit's position. One log line when a frame has the parts:
 "[cohud] Corruption HUD parts: ...".
+
+## 0.46.0 test 128: the mods' files read through a few kept open (2026-12-09)
+
+The user's two crash dumps from test 127 with the corruption-hud mod's round 3: both a data abort in
+CModel's constructor (MakeTexturesFromMats reading a null material set) on one of the mod's added models
+(434F4D31 and 434F4D33, the 50th and 52nd it adds), its buffer zeros from the first byte to the last (992
+and 1216 bytes), from CResFactory::AsyncIdle. Each of the game's async reads is a DVD handle of its own
+(CDvdFile::AsyncSeekRead), and its PortMods::Reader kept the last mod file it read open until the game took
+the resource. A HUD frame asks for dozens of the mod's small files at once and the DVD worker reads them
+faster than the game takes them, so the open files piled up; past the PS Vita's open-file limit (some 64 a
+process with the game's own 14, going by the dumps: newlib's own table holds 256) the next open failed,
+Reader::ReadSegment zero-filled the segment as if past the file's end, and the read finished as a success.
+
+- PortMods::ReadHostFile (port_mods_pak.cpp): the mods' files are read through at most 6 kept open for every
+  reader, the least recently read closing first; a failed open or read closes the rest and tries once more.
+  Past a file's end (a file that shrank since the scan) still reads as zeros.
+- A file that cannot be read fails the read (the DVD layer's fatal error, as a damaged disc image's) with a
+  log line, "mods: cannot read <path> (<errno text>); the read fails", instead of handing the game zeros.
+- PortMods::Initialize closes the kept files, so a rescan opens changed files afresh.
+- tests/port_mods.cpp TestHostFiles: a hundred live readers on a hundred files each read whole with at most
+  6 open; a reader reads again after its file was closed; a missing file fails the read and the handler
+  hears of it; a shrunk file reads as zeros past its end.

@@ -752,6 +752,11 @@ void FinishReload() {
 }
 
 void Initialize() {
+  SetHostReadFailureHandler([](const char* path, int error) {
+    PortLog::Write("mods: cannot read %s (%s); the read fails\n", path,
+                   error != 0 ? std::strerror(error) : "no error code");
+  });
+  CloseHostFiles();
   ++sResourceGeneration;
   sResourceProviders.clear();
   sRoomEffectsProviders.clear();

@@ -9,9 +9,13 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <mutex>
+#include <vector>
 
 namespace PortMods {
 namespace {
@@ -296,12 +300,116 @@ std::vector<std::vector<const LooseResource*>> SplitAdded(const std::vector<cons
   return groups;
 }
 
-// --- Reader ---------------------------------------------------------------------
+// --- Host files -------------------------------------------------------------------
 
-struct Reader::Host {
+namespace {
+
+// The mods' own files, a few kept open for every reader. Each of the game's async reads is a DVD
+// handle of its own (CDvdFile::AsyncSeekRead) whose reader lives until the game takes the
+// resource, and each reader used to keep the last file it read open. A HUD frame of the
+// corruption-hud mod (dozens of its small files asked for at once, read faster than the game
+// takes them) then kept one file open a read, past the PS Vita's open-file limit (some 64 a
+// process with the game's own: 0.46 test 127's two crash dumps, 14 other files open and the
+// 50th model's open failing), and the read went on as zeros: the model's parse crashed on them.
+// Now at most kOpenHostFiles stay open, the least recently read closing first, and a failed open
+// or read closes the rest and tries once more before the read fails.
+constexpr size_t kOpenHostFiles = 6;
+
+struct OpenHost {
   std::string path;
   std::ifstream in;
+  uint64_t lastRead = 0;
 };
+
+std::mutex sHostMutex;
+std::vector<std::unique_ptr<OpenHost>> sHosts;
+uint64_t sHostReads = 0;
+void (*sHostFailure)(const char*, int) = nullptr;
+
+OpenHost* FindHostLocked(const std::string& path) {
+  for (const auto& host : sHosts) {
+    if (host->path == path) {
+      return host.get();
+    }
+  }
+  return nullptr;
+}
+
+OpenHost* OpenHostLocked(const std::string& path, int& error) {
+  if (sHosts.size() >= kOpenHostFiles) {
+    sHosts.erase(std::min_element(sHosts.begin(), sHosts.end(),
+                                  [](const auto& a, const auto& b) { return a->lastRead < b->lastRead; }));
+  }
+  auto host = std::make_unique<OpenHost>();
+  errno = 0;
+  host->in.open(FromUtf8(path), std::ios::binary);
+  if (!host->in.is_open()) {
+    error = errno;
+    return nullptr;
+  }
+  host->path = path;
+  sHosts.push_back(std::move(host));
+  return sHosts.back().get();
+}
+
+void CloseHostLocked(const OpenHost* host) {
+  sHosts.erase(std::find_if(sHosts.begin(), sHosts.end(), [host](const auto& open) { return open.get() == host; }));
+}
+
+} // namespace
+
+bool ReadHostFile(const std::string& path, uint64_t offset, uint8_t* buffer, size_t length) {
+  if (length == 0) {
+    return true;
+  }
+  std::lock_guard<std::mutex> lock(sHostMutex);
+  int error = 0;
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    if (attempt > 0) {
+      sHosts.clear(); // out of files, perhaps: give back every one kept here
+    }
+    OpenHost* host = FindHostLocked(path);
+    if (host == nullptr && (host = OpenHostLocked(path, error)) == nullptr) {
+      continue;
+    }
+    host->lastRead = ++sHostReads;
+    host->in.clear();
+    host->in.seekg(std::streamoff(offset));
+    errno = 0;
+    host->in.read(reinterpret_cast<char*>(buffer), std::streamsize(length));
+    const size_t got = size_t(std::max<std::streamsize>(host->in.gcount(), 0));
+    if (got == length) {
+      return true;
+    }
+    if (host->in.eof() && !host->in.bad()) {
+      std::memset(buffer + got, 0, length - got); // shorter than at the scan
+      return true;
+    }
+    error = errno;
+    CloseHostLocked(host);
+  }
+  if (sHostFailure != nullptr) {
+    sHostFailure(path.c_str(), error);
+  }
+  return false;
+}
+
+void CloseHostFiles() {
+  std::lock_guard<std::mutex> lock(sHostMutex);
+  sHosts.clear();
+}
+
+size_t OpenHostFileCount() {
+  std::lock_guard<std::mutex> lock(sHostMutex);
+  return sHosts.size();
+}
+
+void SetHostReadFailureHandler(void (*handler)(const char* path, int error)) {
+  std::lock_guard<std::mutex> lock(sHostMutex);
+  sHostFailure = handler;
+}
+
+// --- Reader ---------------------------------------------------------------------
 
 Reader::Reader(std::shared_ptr<const VirtualFile> file, const SourceIo* io) : mFile(std::move(file)), mIo(io) {}
 
@@ -380,25 +488,15 @@ int64_t Reader::ReadSegment(const Segment& segment, uint64_t at, uint8_t* buffer
     return mIo->readAt(mSource, segment.sourceOffset + at, buffer, length);
   }
   case Segment::kHost: {
-    if (mHost == nullptr) {
-      mHost = std::make_unique<Host>();
-    }
     const uint64_t offset = segment.sourceOffset + at;
     // Past the file's end (the 32-byte padding, or a file that shrank since
-    // startup) reads as zeros, so the table's sizes stay true.
+    // startup) reads as zeros, so the table's sizes stay true. A file that
+    // cannot be read fails the read: it used to read as zeros too.
     size_t fromFile = 0;
     if (offset < segment.hostSize) {
       fromFile = size_t(std::min<uint64_t>(length, segment.hostSize - offset));
-      if (mHost->path != segment.hostPath || !mHost->in.is_open()) {
-        mHost->in = std::ifstream(FromUtf8(segment.hostPath), std::ios::binary);
-        mHost->path = segment.hostPath;
-      }
-      mHost->in.clear();
-      mHost->in.seekg(std::streamoff(offset));
-      mHost->in.read(reinterpret_cast<char*>(buffer), std::streamsize(fromFile));
-      const size_t got = size_t(std::max<std::streamsize>(mHost->in.gcount(), 0));
-      if (got < fromFile) {
-        std::memset(buffer + got, 0, fromFile - got);
+      if (!ReadHostFile(segment.hostPath, offset, buffer, fromFile)) {
+        return -1;
       }
     }
     std::memset(buffer + fromFile, 0, length - fromFile);

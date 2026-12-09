@@ -121,7 +121,8 @@ struct SourceIo {
   void (*close)(void* handle) = nullptr;
 };
 
-// One open handle on a virtual file. Not thread safe; each open gets its own.
+// One open handle on a virtual file. Not thread safe; each open gets its own. Its kHost
+// segments read through ReadHostFile, so a live reader keeps no file open.
 class Reader {
 public:
   Reader(std::shared_ptr<const VirtualFile> file, const SourceIo* io);
@@ -140,9 +141,19 @@ private:
   uint64_t mPos = 0;
   void* mSource = nullptr;
   bool mSourceTried = false;
-  struct Host;
-  std::unique_ptr<Host> mHost;
 };
+
+// The mods' own files (kHost segments), a few kept open for every reader. Thread safe.
+// Reads [offset, offset + length) of the file at path into buffer; past the file's end (a
+// file that shrank since the scan) reads as zeros. False if it cannot be opened or read,
+// even after closing the others and trying again.
+bool ReadHostFile(const std::string& path, uint64_t offset, uint8_t* buffer, size_t length);
+// Closes the files kept open (a rescan opens changed files afresh).
+void CloseHostFiles();
+// How many are open now (the unit test's check of the bound).
+size_t OpenHostFileCount();
+// Told of a file ReadHostFile could not read (its path and errno), under the pool's lock.
+void SetHostReadFailureHandler(void (*handler)(const char* path, int error));
 
 // --- Startup --------------------------------------------------------------------
 

@@ -6,6 +6,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -296,6 +297,78 @@ void TestSplit() {
 }
 } // namespace
 
+// Many live readers, each on a host file of its own (a HUD frame's burst of the game's async
+// reads, each its own DVD handle): every read whole, never more than a few files open (0.46
+// test 127: one open a reader passed the PS Vita's open-file limit and reads came back as
+// zeros); a file gone since the scan fails its read instead, and one that shrank reads as
+// zeros past its end.
+std::string sFailedPath;
+int sFailures = 0;
+
+void TestHostFiles(const fs::path& dir) {
+  PortMods::SetHostReadFailureHandler([](const char* path, int) {
+    sFailedPath = path;
+    ++sFailures;
+  });
+  std::vector<std::unique_ptr<PortMods::Reader>> readers;
+  bool whole = true;
+  size_t mostOpen = 0;
+  for (int i = 0; i < 100; ++i) {
+    const fs::path path = dir / ("host" + std::to_string(i) + ".CMDL");
+    const std::string body(40 + i % 64, char('a' + i % 26));
+    std::ofstream(path, std::ios::binary) << body;
+    PortMods::VirtualFile file;
+    file.size = 128 + 32;
+    PortMods::Segment segment;
+    segment.kind = PortMods::Segment::kHost;
+    segment.start = 32;
+    segment.length = 128;
+    segment.hostPath = path.string();
+    segment.hostSize = body.size();
+    PortMods::Segment head;
+    head.kind = PortMods::Segment::kMemory;
+    head.start = 0;
+    head.length = 32;
+    head.memory = 0;
+    file.memory.push_back(std::vector<uint8_t>(32, 0x5a));
+    file.segments = {head, segment};
+    readers.push_back(std::make_unique<PortMods::Reader>(std::make_shared<const PortMods::VirtualFile>(file), &sIo));
+    std::vector<uint8_t> out(file.size);
+    whole = whole && readers.back()->Read(out.data(), out.size()) == int64_t(out.size()) &&
+            std::string(out.begin() + 32, out.begin() + 32 + body.size()) == body && out[0] == 0x5a &&
+            std::all_of(out.begin() + 32 + body.size(), out.end(), [](uint8_t b) { return b == 0; });
+    mostOpen = std::max(mostOpen, PortMods::OpenHostFileCount());
+  }
+  CHECK_MSG(whole, "a hundred live readers read their host files whole");
+  CHECK_MSG(mostOpen > 0 && mostOpen <= 6, "a few host files open at most");
+
+  // Read again from the first reader after the others: its file opens again.
+  std::vector<uint8_t> again(16);
+  CHECK_MSG(readers[0]->Seek(32, 0) == 32 && readers[0]->Read(again.data(), again.size()) == 16 &&
+                again[0] == 'a' && again[15] == 'a',
+            "a reader reads again after its file was closed");
+
+  // Gone since the scan: the read fails (it used to read as zeros) and the handler hears of it.
+  PortMods::CloseHostFiles();
+  CHECK_MSG(PortMods::OpenHostFileCount() == 0, "closed");
+  const fs::path gone = dir / "host5.CMDL";
+  fs::remove(gone);
+  std::vector<uint8_t> out(16);
+  readers[5]->Seek(32, 0);
+  CHECK_MSG(readers[5]->Read(out.data(), out.size()) == -1, "a missing host file fails the read");
+  CHECK_MSG(sFailures == 1 && sFailedPath == gone.string(), "the failure handler names the file");
+
+  // Shrunk since the scan: zeros past its new end.
+  const fs::path shrunk = dir / "host7.CMDL";
+  std::ofstream(shrunk, std::ios::binary | std::ios::trunc) << std::string(10, 'z');
+  std::vector<uint8_t> part(40, 0xff);
+  readers[7]->Seek(32, 0);
+  CHECK_MSG(readers[7]->Read(part.data(), part.size()) == 40 && part[9] == 'z' && part[10] == 0 && part[39] == 0,
+            "a shrunk host file reads as zeros past its end");
+  CHECK_MSG(sFailures == 1, "no failure for a shrunk file");
+  PortMods::SetHostReadFailureHandler(nullptr);
+}
+
 void TestImportStamp() {
   CHECK_MSG(PortMods::ImportStampStale("", 2), "missing stamp is stale");
   CHECK_MSG(PortMods::ImportStampStale("1\nabc123\n", 2), "older is stale");
@@ -318,6 +391,7 @@ int main() {
   TestAdd(dir);
   TestNewPak(dir);
   TestSplit();
+  TestHostFiles(dir);
   TestImportStamp();
   fs::remove_all(dir, ec);
   if (port_test::Failures() == 0) {
