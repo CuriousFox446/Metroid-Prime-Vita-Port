@@ -114,6 +114,10 @@ CHudMissileInterface::CHudMissileInterface(CGuiFrame& hud, int capacity, int mis
   x70_model_missilearrowdown =
       static_cast< CGuiModel* >(hud.FindWidget(rstl::string_l(skMissileArrowDownWidgetName)));
   x74_basewidget_missileicon = hud.FindWidget(rstl::string_l(skMissileIconWidgetName));
+#ifdef TARGET_PC
+  x78_port_textpane_missilemax =
+      static_cast< CGuiTextPane* >(hud.FindWidget(rstl::string_l("textpane_missilemax")));
+#endif
   x58_27_hasArrows = x6c_model_missilearrowup && x70_model_missilearrowdown;
   x58_28_notXRay = type != kHT_XRay;
   x10_missileIconXf = x74_basewidget_missileicon->GetO2PTransform();
@@ -124,6 +128,17 @@ CHudMissileInterface::CHudMissileInterface(CGuiFrame& hud, int capacity, int mis
   // @ fn_800E5780 800E5984..800E598C: Trilogy draws the digits without the depth test.
   if (PortDisc::IsTrilogy(PortDisc::Current())) {
     x60_textpane_missiledigits->SetDepthTest(false);
+  }
+  // Port: the capacity pane drawn as the count's.
+  if (x78_port_textpane_missilemax) {
+    x78_port_textpane_missilemax->TextSupport().SetFontColor(
+        gpTweakGuiColors->GetMissileDigitsFont());
+    x78_port_textpane_missilemax->TextSupport().SetOutlineColor(
+        gpTweakGuiColors->GetMissileDigitsOutline());
+    if (PortDisc::IsTrilogy(PortDisc::Current())) {
+      x78_port_textpane_missilemax->SetDepthTest(false);
+    }
+    PortSetMissileMax();
   }
 #endif
   x74_basewidget_missileicon->SetColor(gpTweakGuiColors->GetMissileIconColorInactive());
@@ -150,10 +165,38 @@ CHudMissileInterface::CHudMissileInterface(CGuiFrame& hud, int capacity, int mis
   x44_latestStatus = GetMissileInventoryStatus();
 }
 
-void CHudMissileInterface::SetMissileCapacity(int capacity) { x4_missileCapacity = capacity; }
+void CHudMissileInterface::SetMissileCapacity(int capacity) {
+  x4_missileCapacity = capacity;
+#ifdef TARGET_PC
+  PortSetMissileMax();
+#endif
+}
+
+#ifdef TARGET_PC
+// Port (the corruption-hud mod): Corruption writes the capacity as it writes the count, two digits at
+// least ("05" over "05").
+void CHudMissileInterface::PortSetMissileMax() {
+  if (x78_port_textpane_missilemax) {
+    char digits[8];
+    sprintf(digits, "%02d", CMath::Clamp(0, x4_missileCapacity, 999));
+    x78_port_textpane_missilemax->TextSupport().SetText(rstl::string(digits));
+  }
+}
+#endif
 
 void CHudMissileInterface::SetNumMissiles(int missiles, const CStateManager& mgr) {
 #ifdef TARGET_PC
+  // Port: with Corruption's capacity pane (the corruption-hud mod) the count is Corruption's, "%02d"
+  // (infinity alone for infinite ammo), on any disc.
+  if (x78_port_textpane_missilemax) {
+    if (CPlayerState::PortInfiniteAmmo(CPlayerState::kIT_Missiles)) {
+      x60_textpane_missiledigits->TextSupport().SetText(rstl::wstring(L"\x221E"));
+    } else {
+      char digits[8];
+      sprintf(digits, "%02d", CMath::Clamp(0, missiles, 999));
+      x60_textpane_missiledigits->TextSupport().SetText(rstl::string(digits));
+    }
+  } else
   // Port: infinite ammo shows infinity in place of the count (CSamusHud passes the
   // capacity, so the meter reads full); Trilogy keeps "/capacity".
   if (CPlayerState::PortInfiniteAmmo(CPlayerState::kIT_Missiles)) {

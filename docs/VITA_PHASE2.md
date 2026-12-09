@@ -7870,3 +7870,23 @@ Reader::ReadSegment zero-filled the segment as if past the file's end, and the r
 - tests/port_mods.cpp TestHostFiles: a hundred live readers on a hundred files each read whole with at most
   6 open; a reader reads again after its file was closed; a missing file fails the read and the handler
   hears of it; a shrunk file reads as zeros past its end.
+
+## 0.46.0 test 129: Corruption's lock-on and missile capacity (2026-12-09)
+
+The user on the corruption-hud mod's round 3 (test 127's lock-on brackets swung 36 degrees in, closing on
+the screen's middle): "not supposed to appear in the center, supposed to appear on the sides and appear
+regardless when you press the lock on button, if there's something to lock onto and turns red when it does
+lock onto something"; and "missing the max rocket counts that shows you how much you have under the number
+of how much you have left". The mod's round 4 makes the brackets' models white under coloured groups and
+adds Corruption's textpane_missilemax under the missile count.
+
+- PortCorruptionHud: the lock-on blend follows lock-on held (an orbit button down, ControlMapper's
+  OrbitClose, OrbitFar or OrbitObject, or an orbit still running), not a lock, so the brackets show with or
+  without a target. They swing 11 degrees in (was 36), their inner edges at x 80 and 880 of 960 as in the
+  user's Corruption screenshot, fading in with the swing; their groups' colour turns from Corruption's
+  lock-on blue (0.538, 0.84, 1, alpha 0.627) to red (0.663, 0.165, 0, alpha 0.788) on a lock, at the same
+  rate (a fifth of a second, eased).
+- CHudMissileInterface (TARGET_PC): a frame with a textpane_missilemax (the mod's combat, X-ray and thermal
+  frames) shows the capacity there, "%02d", coloured as the count, refreshed when the capacity changes; the
+  count is then written as Corruption writes it, "%02d" (infinity alone for infinite ammo) on any disc.
+  Frames without the pane are unchanged.

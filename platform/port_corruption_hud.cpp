@@ -6,6 +6,7 @@
 #include "Kyoto/Math/CRelAngle.hpp"
 #include "Kyoto/Math/CTransform4f.hpp"
 #include "Kyoto/Math/CVector3f.hpp"
+#include "MetroidPrime/CControlMapper.hpp"
 #include "MetroidPrime/CStateManager.hpp"
 #include "MetroidPrime/Player/CPlayer.hpp"
 
@@ -15,12 +16,18 @@
 namespace PortCorruptionHud {
 namespace {
 
-// The lock-on brackets' swing at a full lock, in degrees. Corruption takes it from TweakTargeting (+416),
-// whose value the disc doesn't store (Standard.ntwk keeps 13 of its values, not this one); the frame rests
-// them 54 degrees out, so 54 would close them on the screen's centre, over the target. 36 brings their
-// points to the screen's quarter lines, pointing in at the target.
-const float kLockSwing = 36.f;
-const float kLockRate = 5.f;      // the lock blend's speed (a fifth of a second), eased
+// The lock-on brackets' swing in, in degrees. Corruption takes it from TweakTargeting (+416), whose value
+// the disc doesn't store (Standard.ntwk keeps 13 of its values, not this one); the frame rests them 54
+// degrees out. The user's Corruption screenshot (test 127's 36 closed them on the middle: "not supposed to
+// appear in the center, supposed to appear on the sides") shows them 11 in: their inner edges at x 80 and
+// 880 of 960.
+const float kLockSwing = 11.f;
+const float kLockRate = 5.f;      // the blends' speed (a fifth of a second), eased
+// Their groups' colours (test 129): Corruption's lock-on blue while lock-on is held, red on a lock (the
+// user: "appear regardless when you press the lock on button, if there's something to lock onto and turns
+// red when it does lock onto something").
+const CColor kLockHeld(0.538f, 0.84f, 1.f, 0.627f);
+const CColor kLockLocked(0.663f, 0.165f, 0.f, 0.788f);
 const float kXRayLockRate = 6.f;  // Corruption's X-ray lock blend: +-6 a second
 const float kXRayFadeRate = 1.f;  // Corruption's X-ray fade-in: +1 a second
 const float kXRayBracket = 9.f;   // the X-ray brackets' and stripes' swing, degrees
@@ -46,10 +53,11 @@ struct State {
   Part xBracketModelL, xBracketModelR, xStripeModelL, xStripeModelR;
   Part scopeFrame, scopeRing, bigRing, xFrame, xFrameTop;
   float lock;
+  float red;
   float hit[3];
   float scan;
   float xrayA, xrayV;
-  State() : frame(nullptr), lock(0.f), scan(0.f), xrayA(0.f), xrayV(0.f) {
+  State() : frame(nullptr), lock(0.f), red(0.f), scan(0.f), xrayA(0.f), xrayV(0.f) {
     hit[0] = hit[1] = hit[2] = 0.f;
   }
 };
@@ -171,15 +179,27 @@ void Update(float dt, const CStateManager& mgr) {
   const CPlayer& player = *mgr.GetPlayer();
   const bool locked = player.GetOrbitTargetId() != kInvalidUniqueId;
 
-  // Lock-on (0x801bd0d4): the left bracket turned by -angle, the right by +angle about their pivots, shown
-  // while the angle isn't 0.
+  // Lock-on (0x801bd0d4): the left bracket turned by -angle, the right by +angle about their pivots. Test
+  // 129: the blend follows lock-on held (an orbit button down, or an orbit still running), with or without
+  // a target, and fades them in as they swing; their colour turns from blue to red on a lock. Shown while
+  // the blend isn't 0.
   if (s.lockL.w != nullptr) {
-    s.lock = Approach(s.lock, locked ? 1.f : 0.f, kLockRate * dt);
-    const float angle = Ease(s.lock) * kLockSwing;
-    Pose(s.lockL, RotZ(-angle));
-    Pose(s.lockR, RotZ(angle));
-    s.lockL.w->SetVisibility(angle != 0.f, kTM_Children);
-    s.lockR.w->SetVisibility(angle != 0.f, kTM_Children);
+    const CFinalInput& input = mgr.GetFinalInput();
+    const bool held = player.GetOrbitState() != CPlayer::kOS_NoOrbit ||
+                      ControlMapper::GetDigitalInput(ControlMapper::kC_OrbitClose, input) ||
+                      ControlMapper::GetDigitalInput(ControlMapper::kC_OrbitFar, input) ||
+                      ControlMapper::GetDigitalInput(ControlMapper::kC_OrbitObject, input);
+    s.lock = Approach(s.lock, held ? 1.f : 0.f, kLockRate * dt);
+    s.red = Approach(s.red, locked ? 1.f : 0.f, kLockRate * dt);
+    const float k = Ease(s.lock);
+    Pose(s.lockL, RotZ(-k * kLockSwing));
+    Pose(s.lockR, RotZ(k * kLockSwing));
+    const CColor c = CColor::Lerp(kLockHeld, kLockLocked, Ease(s.red));
+    const CColor shown = c.WithAlphaOf(c.GetAlpha() * k);
+    s.lockL.w->SetColor(shown);
+    s.lockR.w->SetColor(shown);
+    s.lockL.w->SetVisibility(k != 0.f, kTM_Children);
+    s.lockR.w->SetVisibility(k != 0.f, kTM_Children);
   }
 
   // Damage (0x801c1a70): each arc's alpha its hit's intensity, fading.

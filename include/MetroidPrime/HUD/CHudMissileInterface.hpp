@@ -33,6 +33,9 @@ private:
   enum EInventoryStatus { kIS_Normal, kIS_Warning, kIS_Depleted };
   EInventoryStatus GetMissileInventoryStatus();
   void UpdateVisibility(const CStateManager& mgr);
+#ifdef TARGET_PC
+  void PortSetMissileMax();
+#endif
 
   EHudType x0_hudType;
   int x4_missileCapacity;
@@ -57,6 +60,11 @@ private:
   CGuiModel* x6c_model_missilearrowup;
   CGuiModel* x70_model_missilearrowdown;
   CGuiWidget* x74_basewidget_missileicon;
+#ifdef TARGET_PC
+  // Port: Corruption's capacity under the count, in a frame that has textpane_missilemax (the
+  // corruption-hud mod), else null.
+  CGuiTextPane* x78_port_textpane_missilemax;
+#endif
 };
 CHECK_SIZEOF(CHudMissileInterface, 0x78)
 
