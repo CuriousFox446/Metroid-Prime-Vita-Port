@@ -54,6 +54,7 @@
 
 #ifdef TARGET_PC
 #include "MetroidPrime/CActor.hpp"
+#include "port_corruption_hud.h"
 #include "port_debug.h"
 #include "port_disc.h"
 #include "port_probe.h"
@@ -335,9 +336,16 @@ void CSamusHud::InitializeFrameGlueMutable(const CStateManager& mgr) {
     UninitializeFrameGlueMutable();
     break;
   }
+#ifdef TARGET_PC
+  // The corruption-hud mod's moving parts, when this visor's frame has them.
+  PortCorruptionHud::Attach(x2bc_nextState != kHS_None ? x288_loadedSelectedHud : nullptr);
+#endif
 }
 
 void CSamusHud::UninitializeFrameGlueMutable() {
+#ifdef TARGET_PC
+  PortCorruptionHud::Detach();
+#endif
   x2b4_bossEnergyIntf = nullptr;
   x28c_energyIntf = nullptr;
   x29c_decoIntf = nullptr;
@@ -551,6 +559,9 @@ void CSamusHud::UpdateEnergyLow(float dt, const CStateManager& mgr) {
 }
 
 CSamusHud::~CSamusHud() {
+#ifdef TARGET_PC
+  PortCorruptionHud::Detach();
+#endif
   if (x3a4_damageSfx) {
     CSfxManager::RemoveEmitter(x3a4_damageSfx);
   }
@@ -1612,6 +1623,9 @@ void CSamusHud::Update(float dt, const CStateManager& mgr, uint helmetVis, bool 
     x274_loadedFrmeBaseHud->Update(dt);
     if (x288_loadedSelectedHud != nullptr) {
       x288_loadedSelectedHud->Update(dt);
+#ifdef TARGET_PC
+      PortCorruptionHud::Update(dt, mgr);
+#endif
     }
   }
   PORT_ZONE_TIMED("HUD update: the interfaces and menus");
@@ -2048,6 +2062,9 @@ int CSamusHud::GetRelativeDirection(const CVector3f& position, const CStateManag
 
 void CSamusHud::ShowDamage(CVector3f position, float damage, float previousDamage,
                            const CStateManager& mgr) {
+#ifdef TARGET_PC
+  PortCorruptionHud::OnDamage(position, mgr);
+#endif
   const int direction = GetRelativeDirection(position, mgr);
   const CFirstPersonCamera* const camera =
       TCastToConstPtr< CFirstPersonCamera >(mgr.GetCameraManager()->GetCurrentCamera(mgr));

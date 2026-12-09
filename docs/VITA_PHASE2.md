@@ -7816,3 +7816,35 @@ slot shows, the X between the petals shows the plug, and each petal alone face-o
 bands straight along its sides and round its back; first person (third-person surfaces skipped)
 pixel for pixel the same as test 125's at nine pitches on all three guns. Still showing between the
 open petals: the tube's own inside in front of the plug (its panels, drawn two-sided).
+
+## 0.46.0 test 127: the corruption-hud mod's moving parts (2026-12-09)
+
+The user, on the corruption-hud mod (round 2, a look only): "When I say 1:1, I want the HUD to work like it
+does in Corruption. Not just a simple texture replace." and "I really need you to go into the files of
+Corruption and pull that HUD data and make it work". Round 3 of the mod carries the parts Corruption's code
+moves by Corruption's own names, groups and pivots (build_cohud.py co_subtree: each widget at ROOT times its
+Corruption world, ROOT widening Corruption's 4:3 frame to 16:9 about the camera's axis and moving it to
+Prime's camera, so a pivot's local rotation happens in Corruption's space before the widening), and the new
+platform/port_corruption_hud.cpp (PortCorruptionHud) moves them as Corruption's main.dol does:
+
+- Lock-on (0x801bd0d4): basewidget_lockon_left/right turned by -/+ the lock blend times the swing about their
+  pivots (CTransform4f::RotateZ, Corruption's 0x803de5d4), shown while the angle isn't 0. The swing is
+  TweakTargeting +416, which the disc doesn't store (Standard.ntwk keeps 13 of its values); the frame rests
+  the brackets 54 degrees out; 36 is used (their points at the screen's quarter lines). Blend 0.2 s, eased.
+- Damage (0x801c5ac8 keeps the hit's direction, 0x801c1a70 lights the arcs): model_damage1 (top, -21..22
+  degrees), 2 (lower right, 95..151), 3 (lower left, -152..-95) lit by a hit from ahead / the right and
+  behind / the left and behind (a hit with no direction lights all three), fading over a second.
+- X-ray (0x801c0274): a = lock blend (+-6 a second), v = fade-in (+1 a second); brackets -/+9a degrees,
+  stripes -/+4.5a more, scope frame and ring scaled 1 + a, big ring turning with Samus's yaw (RotateY,
+  0x803de538) at alpha (1 - a)v, scope ring turning -2x yaw; the rest at alpha v. The zoom frames are left
+  out of the mod (nothing in Prime zooms the X-ray visor).
+- Scan (0x800d218c; widgets from its init 0x800d1bdc): while a target is scanned the brackets close in
+  (basewidget_scanframe_left -13.5, right +13.5 degrees at the full blend) and model_scanframe fades; the
+  blend rises in half the time it falls (0.25 s / 0.5 s here: TweakGui's time isn't stored).
+- Frames per visor as Corruption's per-visor table (0x805c6a50): the scan visor without the frame's sides,
+  radar and map box; the X-ray visor without the sides (mod data).
+
+Hooks (TARGET_PC): CSamusHud::InitializeFrameGlueMutable attaches the selected frame (no Corruption parts:
+nothing happens), UninitializeFrameGlueMutable and ~CSamusHud detach, Update runs it after the selected
+frame's own update, ShowDamage passes the hit's position. One log line when a frame has the parts:
+"[cohud] Corruption HUD parts: ...".

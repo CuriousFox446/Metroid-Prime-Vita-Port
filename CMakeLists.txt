@@ -397,6 +397,7 @@ set(MP_PORT_SOURCES
     platform/port_font_accent_file.cpp
     platform/port_hud_bars.cpp
     platform/port_hud_bars_file.cpp
+    platform/port_corruption_hud.cpp
     platform/port_speedrun_timer.cpp
     platform/port_imgui_fonts.cpp
     platform/port_remastered_font.cpp
