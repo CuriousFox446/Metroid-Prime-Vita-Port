@@ -123,6 +123,9 @@ private:
   static TUniqueId PortTriResolveScanTarget(TUniqueId id, const CStateManager& mgr);
   void PortTriDrawScan(const CMatrix3f& rot, const CStateManager& mgr) const;
   bool xPortTri = false;
+  // Round 5 (test 130): the corruption-hud mod's scan visor on a GameCube disc: its ring and corner
+  // brackets (CMDL 434F5300-02) moved and drawn by the Trilogy scan code above, the rest GameCube's.
+  bool xPortCoScan = false;
   TCachedToken< CModel > x3e0_scanRing;
   TCachedToken< CModel > x3ec_scanBracket;
   TCachedToken< CModel > x3f8_scanProgress;

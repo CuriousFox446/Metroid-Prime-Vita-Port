@@ -18,6 +18,7 @@
 
 #ifdef TARGET_PC
 #include "MetroidPrime/Factories/CScannableObjectInfo.hpp"
+#include "port_corruption_hud.h"
 #include "port_debug.h"
 #include "port_disc.h"
 #endif
@@ -328,6 +329,12 @@ CHudDecoInterfaceScan::CHudDecoInterfaceScan(CGuiFrame& hud)
   }
 #endif
   x218_leftsidePosition = x24c_basewidget_leftside->GetO2PTransform().GetTranslation();
+#ifdef TARGET_PC
+  // Round 5 (test 130): the corruption-hud mod's side panels keep their frame's own shape (no
+  // turn, no squeeze); they only slide, and only for scans with pictures (Update).
+  xPortCo = PortCorruptionHud::IsCorruptionFrame(hud);
+  if (!xPortCo) {
+#endif
   x24c_basewidget_leftside->SetO2PTransform(
       CTransform4f(CMatrix3f::RotateZ(CRelAngle::FromRadians(gpTweakGui->GetScanSidesAngle())),
                    x218_leftsidePosition));
@@ -342,7 +349,13 @@ CHudDecoInterfaceScan::CHudDecoInterfaceScan(CGuiFrame& hud)
     widget->SetO2PTransform(
         CTransform4f(CMatrix3f::Scale(gpTweakGui->GetScanSidesXScale(), 1.f, 1.f), position));
   }
+#ifdef TARGET_PC
+  }
+#endif
   x224_rightsidePosition = x250_basewidget_rightside->GetO2PTransform().GetTranslation();
+#ifdef TARGET_PC
+  if (!xPortCo) {
+#endif
   x250_basewidget_rightside->SetO2PTransform(CTransform4f(
       CMatrix3f::RotateZ(CRelAngle::FromRadians(-1.f * gpTweakGui->GetScanSidesAngle())),
       x224_rightsidePosition));
@@ -356,6 +369,9 @@ CHudDecoInterfaceScan::CHudDecoInterfaceScan(CGuiFrame& hud)
     widget->SetO2PTransform(
         CTransform4f(CMatrix3f::Scale(gpTweakGui->GetScanSidesXScale(), 1.f, 1.f), position));
   }
+#ifdef TARGET_PC
+  }
+#endif
   const CVector3f sidesPos(x234_sidesPositioner, 0.f, 0.f);
   x24c_basewidget_leftside->SetLocalPosition(x218_leftsidePosition +
                                              x24c_basewidget_leftside->RotateO2P(sidesPos));
@@ -491,6 +507,20 @@ void CHudDecoInterfaceScan::Update(float dt, const CStateManager& mgr) {
     x250_basewidget_rightside->SetLocalPosition(x224_rightsidePosition -
                                                 x250_basewidget_rightside->RotateO2P(sidesPos));
   }
+#ifdef TARGET_PC
+  if (xPortCo) {
+    // Round 5 (the user's choice): the side panels only for scans with pictures, shown while
+    // they slide in and out for one.
+    if (scanState == CPlayer::kSS_Scanning || scanState == CPlayer::kSS_ScanComplete)
+      xPortCoPictures = PortCorruptionHud::ScanHasPictures(mgr);
+    const bool sides = xPortCoPictures && x230_sidesTimer > 0.f;
+    if (sides != xPortCoSides) {
+      xPortCoSides = sides;
+      x24c_basewidget_leftside->SetVisibility(sides, kTM_Children);
+      x250_basewidget_rightside->SetVisibility(sides, kTM_Children);
+    }
+  }
+#endif
   x244_camera->SetHudO2WTransform(
       CSamusHud::BuildFinalCameraTransform(x1e4_rotation, x1f4_pivotPosition + x200_offset,
                                            x20c_camPos),
@@ -617,6 +647,40 @@ void CHudDecoInterfaceScan::UpdateScanDisplay(const CStateManager& mgr, float dt
   } else {
     x258_flat_basewidget_scanguage->SetVisibility(false, kTM_Children);
   }
+#ifdef TARGET_PC
+  if (xPortCo) {
+    // Round 5: Corruption's prompt on the status line while a scannable is framed in range with
+    // nothing locked, scanned or shown there; the status line and the bar fade out while the
+    // scan's text box is up.
+    const float keep = 1.f - x18_scanDisplay.GetBodyAlpha();
+    const TUniqueId framed = PortCorruptionHud::ScanFrameTarget();
+    const float framedFade = PortCorruptionHud::ScanFrameFade();
+    const bool prompt =
+        x238_scanningTextAlpha <= 0.f && scanState == CPlayer::kSS_NotScanning &&
+        orbitTarget == kInvalidUniqueId && framed != kInvalidUniqueId && framedFade > 0.f &&
+        const_cast< CPlayer* >(player)->ObjectInScanningRange(framed, mgr);
+    if (prompt != xPortCoPrompt) {
+      xPortCoPrompt = prompt;
+      if (prompt) {
+        x254_flat_textpane_scanning->TextSupport().SetText(
+            rstl::wstring_l(L"Press &image=SI,1.0,1.0,46434ED3; to Scan"));
+        x254_flat_textpane_scanning->TextSupport().SetTypeWriteEffectOptions(false, 0.f, 40.f);
+      }
+    }
+    if (prompt) {
+      x254_flat_textpane_scanning->SetColor(
+          CColor::White().WithAlphaOf(rstl::min_val(1.f, framedFade) * keep));
+      x254_flat_textpane_scanning->SetIsVisible(true);
+    } else if (x238_scanningTextAlpha > 0.f) {
+      x254_flat_textpane_scanning->SetColor(
+          CColor::White().WithAlphaOf(rstl::min_val(1.f, x238_scanningTextAlpha) * keep));
+    }
+    if (x23c_scanBarAlpha > 0.f) {
+      x258_flat_basewidget_scanguage->SetColor(
+          CColor::White().WithAlphaOf(rstl::min_val(1.f, x23c_scanBarAlpha) * keep));
+    }
+  }
+#endif
 }
 
 const CScannableObjectInfo* CHudDecoInterfaceScan::GetCurrScanInfo(const CStateManager& mgr) const {

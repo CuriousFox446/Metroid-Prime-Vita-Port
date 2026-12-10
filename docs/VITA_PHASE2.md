@@ -7890,3 +7890,43 @@ adds Corruption's textpane_missilemax under the missile count.
   frames) shows the capacity there, "%02d", coloured as the count, refreshed when the capacity changes; the
   count is then written as Corruption writes it, "%02d" (infinity alone for infinite ammo) on any disc.
   Frames without the pane are unchanged.
+
+## 0.46.0 test 130: Corruption's scan visor (2026-12-10)
+
+The user on the corruption-hud mod's round 5: "This is the scan visor, it highlights scannable objects,
+green when something was already scanned and blue when something hasn't been scanned before"; their
+choices on the approved preview: "Grey it out, it doesn't effect scannable objects", Prime's marker tinted
+for scannables without a model, and the side panels and the frame's pull-in only for scans with pictures.
+The mod's round 5 adds Corruption's scan ring, corner bracket and progress models (CMDL 434F5300-02), the
+category icons (co_scanicon_l/r_*) and its scan visor frame. Everything below runs only with those
+models present (PortCorruptionHud::ScanAssets) or in the mod's frame (basewidget_corruption).
+
+- CCompoundTargetReticle (xPortCoScan): on a GameCube disc the mod's ring and brackets take Trilogy's scan
+  reticle slots and its code (PortTriUpdateScan, PortTriUpdateScanBounds, PortTriDrawScan; the pointer ray
+  only in the scan visor). The ring turns bright again while a scan runs (Lerp to the framed colour by
+  fade * (1 - scanning)), the brackets' clamp is Trilogy's 120 of 640 as a share of the viewport's width,
+  and the ring's distance takes Trilogy's orbit zone height 180. Prime's lock confirm on the scanned target
+  is left out in the scan visor; the framed target and its fade go to PortCorruptionHud for the icons and
+  the prompt.
+- CPlayerVisor::PortDrawCorruptionScan, in place of the window, its dim and frame: the screen's luma copied
+  (I8); under GX's RGBA6 pixel format for the pass alone (for the frame, every opaque draw would blend on
+  the Vita) the alpha set to the grey's strength (0.8 times the visor's transition) and the scannables'
+  models drawn flat into it, k * (1 - their fade-in), in the world's view and pose (SetupViewForDraw,
+  CPortActorRenderScope, skinned once for all passes), the projection pulled 0.5% toward the eye to pass
+  their own depth; that alpha copied (A8), depth stamped at 0.1251 (behind the reticle's 0.125 + epsilon)
+  where it is under k - 2/255 (the Vita compares in half precision), the luma, video range expanded
+  ((Y - 16/255) * 2 * 148/255), blended over the view by the EFB's alpha; then each scannable outlined by
+  four flat copies moved 1.5 px diagonally and pulled 1% forward, blue (0.30, 0.42, 1) unscanned, green
+  (0.42, 0.90, 0.46) scanned, alpha 0.85 times its fade and the transition, depth-tested. The pixel format,
+  colour and alpha updates, dst alpha, view and depth range are restored. Scannables without a model keep
+  Prime's marker in those colours (half as bright out of range, no shield); the sharp scan window
+  (PortScanZoom) is off.
+- PortCorruptionHud: the scan frame's pull-in only for scans with pictures; its corner chevrons
+  (model_scanframe{left,right}{top,bottom}) turn 65 degrees into "[" corners and move 5 px out and 2 px apart
+  with it (fitted to the user's Corruption screenshot, ~/cohud/tools/chevfit.py), under the brackets'
+  swing; the category icons show the framed target's logbook category once scanned (1-2 lore, 3 creature,
+  4 research, else generic), the question mark before, fading with the brackets.
+- CHudDecoInterfaceScan: in the mod's frame the side panels keep their own shape (no turn or squeeze), only
+  slide, and show only for scans with pictures; "Press [L] to Scan" on the status line while a scannable is
+  framed in range with nothing locked or shown there; the status line and the scan bar fade out while the
+  scan's text box is up.

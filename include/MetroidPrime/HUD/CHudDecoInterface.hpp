@@ -137,6 +137,13 @@ private:
   CGuiModel* x26c_flat_model_xmark;
   CGuiModel* x270_flat_model_abutton;
   CGuiModel* x274_flat_model_dash;
+#ifdef TARGET_PC
+  // Round 5 (test 130): the corruption-hud mod's scan HUD (its frame has basewidget_corruption).
+  bool xPortCo = false;
+  bool xPortCoPictures = false; // the last scan had pictures
+  bool xPortCoSides = true;     // the side panels shown (as the frame loads them)
+  bool xPortCoPrompt = false;   // the status line holds the scan prompt
+#endif
 };
 CHECK_SIZEOF(CHudDecoInterfaceScan, 0x278)
 

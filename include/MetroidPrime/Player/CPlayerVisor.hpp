@@ -90,6 +90,11 @@ private:
   void UpdateScanWindow(float dt, const CStateManager& mgr);
   void UpdateScanObjectIndicators(const CStateManager& mgr, float dt);
   bool DrawScanObjectIndicators(const CStateManager& mgr) const;
+#ifdef TARGET_PC
+  // Round 5 (test 130): the corruption-hud mod's scan visor, in place of the window: the screen
+  // greyed but for the scannable objects' models, outlined blue (not scanned) or green (scanned).
+  void PortDrawCorruptionScan(const CStateManager& mgr) const;
+#endif
   int FindCachedInactiveScanTarget(TUniqueId uid) const;
   int FindEmptyInactiveScanTarget() const;
 

@@ -46,6 +46,7 @@
 #include <cmath>
 #include <vector>
 #include "port_mouse.h"
+#include "port_corruption_hud.h"
 #include "port_disc.h"
 #include "port_radial.h"
 #include "port_tri_reticle.h"
@@ -221,6 +222,12 @@ CCompoundTargetReticle::CCompoundTargetReticle(const CStateManager& mgr)
     x3e0_scanRing = gpSimplePool->GetObj(skTriScanRingAssetName);
     x3ec_scanBracket = gpSimplePool->GetObj(skTriScanBracketAssetName);
     x3f8_scanProgress = gpSimplePool->GetObj(skTriScanProgressAssetName);
+  } else if (PortCorruptionHud::ScanAssets()) {
+    // Round 5 (test 130): the corruption-hud mod's ring, bracket and progress models in Trilogy's slots.
+    xPortCoScan = true;
+    x3e0_scanRing = gpSimplePool->GetObj(SObjectTag('CMDL', static_cast< CAssetId >(0x434F5300)));
+    x3ec_scanBracket = gpSimplePool->GetObj(SObjectTag('CMDL', static_cast< CAssetId >(0x434F5301)));
+    x3f8_scanProgress = gpSimplePool->GetObj(SObjectTag('CMDL', static_cast< CAssetId >(0x434F5302)));
   }
 #endif
 }
@@ -290,13 +297,24 @@ void CCompoundTargetReticle::Update(float dt, const CStateManager& mgr) {
     PortTriUpdateScanPointer(mgr);
     PortTriUpdateScan(dt, mgr);
     PortTriUpdateCombat(dt, mgr); // fn_80235DB0: next-target then locked, before retained groups.
+  } else if (xPortCoScan) {
+    // The mod's scan reticle: its pointer ray (a world ray cast) only where the scan visor uses it.
+    if (mgr.GetPlayerState()->GetCurrentVisor() == CPlayerState::kPV_Scan) {
+      PortTriUpdateScanPointer(mgr);
+    }
+    PortTriUpdateScan(dt, mgr);
   }
 #endif
   UpdateCurrLockOnGroup(dt, mgr);
   UpdateNextLockOnGroup(dt, mgr);
 #ifdef TARGET_PC
-  if (xPortTri) {
+  if (xPortTri || xPortCoScan) {
     PortTriUpdateScanBounds(mgr);
+  }
+  if (xPortCoScan) {
+    // The framed target and the brackets' fade, for the HUD's category icons and its scan prompt.
+    PortCorruptionHud::SetScanFrame(x440_scanTargetCount != 0 ? x444_scanTargets[0] : kInvalidUniqueId,
+                                    x404_scanFade);
   }
 #endif
   UpdateOrbitZoneGroup(dt, mgr);
@@ -746,9 +764,19 @@ void CCompoundTargetReticle::Draw(const CStateManager& mgr, bool hideLockon) con
       } else
 #endif
       {
+#ifdef TARGET_PC
+      // Round 5: the mod's scan visor shows Corruption's ring and brackets alone, without Prime's lock
+      // confirm on the scanned target.
+      if (!(xPortCoScan && x20_prevState == kRS_Scan))
+#endif
       DrawCurrLockOnGroup(rot, mgr);
       DrawNextLockOnGroup(rot, mgr);
       DrawOrbitZoneGroup(rot, mgr);
+#ifdef TARGET_PC
+      if (xPortCoScan) {
+        PortTriDrawScan(rot, mgr);
+      }
+#endif
       }
     }
 
@@ -1288,8 +1316,8 @@ void CCompoundTargetReticle::DrawNextLockOnGroup(const CMatrix3f& rot,
 #ifdef TARGET_PC
   // Trilogy's next-target group (fn_80237EC4) draws no scan lines: its reticle code has no line
   // primitives and no 20.5 arm length. Its scan reticle is the ring and brackets
-  // (PortTriDrawScan).
-  if (xPortTri) {
+  // (PortTriDrawScan). So is the corruption-hud mod's (round 5).
+  if (xPortTri || xPortCoScan) {
     scanRet = false;
   }
 #endif
@@ -2346,12 +2374,14 @@ void CCompoundTargetReticle::PortTriDrawCrosshairs(const CMatrix3f& rot, const C
 // The camera Trilogy reads (fn_8006298C, cam +0x2C) is the port's reticle view, the frame the
 // pointer ray (PortTriUpdateScanPointer) and Draw's view matrix use.
 // @ fn_80239C84
-static float PortTriScanRingDistance(const CStateManager& mgr) {
+static float PortTriScanRingDistance(const CStateManager& mgr, bool corruption) {
   const CGameCamera& cam = mgr.GetCameraManager()->GetCurrentCamera(mgr);
   // Trilogy's GetOrbitZoneHeight (fn_80254158) scales the tweak value by 0.65 (lbl_805C6EE0)
   // and truncates (fctiwz): 180 -> 116 (0.65f * 180 is 116.99999 in single precision), so the
-  // ring sits farther out and draws smaller than the raw tweak value would put it.
-  const int height = static_cast< int >(0.65f * CCast::LtoF(gpTweakPlayer->GetOrbitZoneHeight(0)));
+  // ring sits farther out and draws smaller than the raw tweak value would put it. The
+  // corruption-hud mod's ring takes Trilogy's 180, as its approved preview did, whatever the disc's.
+  const uint zoneHeight = corruption ? 180u : gpTweakPlayer->GetOrbitZoneHeight(0);
+  const int height = static_cast< int >(0.65f * CCast::LtoF(zoneHeight));
   float dist = 224.f /* lbl_805C6CF0 */ / CCast::LtoF(height);
   return dist / CMath::SlowTangentR(cam.GetRenderFov() * 0.5f /* lbl_805C6C80 */ *
                                     (1.f / 360.f) /* lbl_805C6CF4 */ * (2.f * M_PIF) /* lbl_805C6C94 */);
@@ -2413,10 +2443,13 @@ void CCompoundTargetReticle::PortTriDrawScan(const CMatrix3f& rot, const CStateM
   // the pointer as drawn, so the ring stays on the scan window that follows it between ticks.
   const CTransform4f camXf = PortReticleCameraXf(mgr);
   const CVector3f ringPos =
-      camXf.GetTranslation() + PortTriScanRingDistance(mgr) * PortTriPointerDir(camXf, mgr, true);
+      camXf.GetTranslation() +
+      PortTriScanRingDistance(mgr, xPortCoScan) * PortTriPointerDir(camXf, mgr, true);
 
-  // 0x80239014..0x802390AC
-  CColor ringColor = CColor::Lerp(skTriScanRingColor, skTriScanLockedColor, x404_scanFade);
+  // 0x80239014..0x802390AC. The corruption-hud mod's ring turns bright again while a scan runs (the
+  // user's Corruption screenshots; round 5's preview), where Trilogy's keeps the framed colour.
+  const float ringFade = xPortCoScan ? x404_scanFade * (1.f - x40c_scanning) : x404_scanFade;
+  CColor ringColor = CColor::Lerp(skTriScanRingColor, skTriScanLockedColor, ringFade);
   ringColor.SetAlpha(PortTriAlphaU8(intensity * ringColor.GetAlphau8()));
   // The brackets lerp the other way (0x80239050: from 0x370 to 0x36c): faint on the pointer,
   // full once they frame a target.
@@ -2438,8 +2471,11 @@ void CCompoundTargetReticle::PortTriDrawScan(const CMatrix3f& rot, const CStateM
   const float it = 1.f - t;
   const CVector3f centre = x41c_scanCentre * it + x410_scanPrevCentre * t;
   const CVector3f size = x434_scanSize * it + x428_scanPrevSize * t;
-  const float s = CalculateClampedScale(centre, 1.f, 120.f /* lbl_805C6CC8 */,
-                                        120.f /* lbl_805C6CC8 */, mgr);
+  // The clamp is Trilogy's share of a 640-wide screen; on a GameCube disc CalculateClampedScale
+  // measures against the viewport's own width, so the mod's clamp takes the same share of it.
+  const float clamp = xPortCoScan ? 120.f * static_cast< float >(CGraphics::GetViewport().mWidth) / 640.f
+                                  : 120.f /* lbl_805C6CC8 */;
+  const float s = CalculateClampedScale(centre, 1.f, clamp, clamp, mgr);
   const float hx = 0.5f * rstl::max_val(0.f, 0.85f /* lbl_805C6CDC */ * size.GetX());
   const float hz = 0.5f * rstl::max_val(0.f, 0.85f /* lbl_805C6CDC */ * size.GetZ());
   const CVector3f halfExt(hx, 0.f, -hz);

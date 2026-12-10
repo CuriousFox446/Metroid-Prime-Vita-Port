@@ -35,6 +35,15 @@
 
 #include "Kyoto/Graphics/CCubeMaterial.hpp"
 #include "Kyoto/Graphics/CCubeModel.hpp"
+#include "port_corruption_hud.h"
+
+#include "Kyoto/Animation/CSkinnedModel.hpp"
+#include "Kyoto/Animation/CVertexMorphEffect.hpp"
+#include "MetroidPrime/CActor.hpp"
+#include "MetroidPrime/CAnimData.hpp"
+#include "MetroidPrime/CModelData.hpp"
+#include <dolphin/gx/GXPixel.h>
+#include <dolphin/gx/GXVert.h>
 
 // Port: Trilogy's scan lens clock (CPlayerVisor +0x660): reset as the scan visor comes in,
 // advanced by UpdateScanWindow (fn_801A5460); TriDrawScanLens animates by it.
@@ -439,6 +448,9 @@ static int sPortScanZoomHeight = 0;
 bool CPlayerVisor::PortScanZoom(const CStateManager& mgr, float& zoom, int& width,
                                 int& height) const {
   sPortScanZoomCopied = false;
+  // Round 5: the corruption-hud mod's scan visor has no window.
+  if (PortCorruptionHud::ScanAssets())
+    return false;
   float pointerX, pointerY;
   // The zoomed pass zooms about the view's centre, so a window following the pointer takes
   // the screen copy instead.
@@ -656,8 +668,314 @@ static void TriDrawScanLens(float t, float open, float cx, float cy, float px) {
 }
 #endif
 
+#ifdef TARGET_PC
+// Round 5 (test 130): the corruption-hud mod's scan visor. The user: "it highlights scannable
+// objects, green when something was already scanned and blue when something hasn't been scanned
+// before"; their choice for the rest of the view: "Grey it out, it doesn't effect scannable
+// objects". Drawn over the world in place of the window and its dim, on GX alone:
+//  0. the screen's luma copied (I8) while the EFB has no alpha;
+//  1. under GX's alpha pixel format for this pass alone (asked for the whole frame, it would blend
+//     every opaque draw on the Vita: vita_draw's efb_alpha), the alpha set to the grey's
+//     strength k over the view;
+//  2. the scannables' models drawn flat into the alpha alone, k * (1 - their fade-in),
+//     depth-tested against the world (pulled toward the eye a little, to pass their own depth);
+//  3. that alpha copied (A8): the mask;
+//  4. depth stamped where the mask is a scannable's, behind the reticle and before the world, so
+//     the outlines (6) leave their insides alone;
+//  5. the luma, its video range expanded, blended over the view by the EFB's alpha (DSTALPHA, as
+//     DoThermalBlendHot);
+//  6. each scannable outlined: its model flat in its colour, four times moved 1.5 px diagonally
+//     and pulled toward the eye, depth-tested (the world hides what it hides of them).
+// Scannables without a model keep Prime's marker, tinted (DrawScanObjectIndicators).
+namespace {
+const CColor kPortCoUnscanned(0.30f, 0.42f, 1.f, 0.85f);
+const CColor kPortCoScanned(0.42f, 0.90f, 0.46f, 0.85f);
+const float kPortCoGrey = 0.8f;         // the grey's strength with the visor fully in
+const float kPortCoMaskPull = 0.005f;   // the mask's pull toward the eye, a share of the depth
+const float kPortCoOutlinePull = 0.01f; // the outlines'
+const float kPortCoOutlinePx = 1.5f;    // the outlines' moves, in pixels
+const float kPortCoStampDepth = 0.1251f; // behind the reticle's 0.125 + FLT_EPSILON
+u8 sPortCoGreyCopy[32];
+u8 sPortCoMaskCopy[32];
+
+// Whether the world draw shows `actor`'s model (CActor::Render; xe7_27_enableRender has no getter:
+// only a Magdolite under lava and an Omega Pirate platform clear it, both hidden by depth).
+bool PortCoDrawsModel(const CActor& actor) {
+  if (!actor.HasModelData() || actor.NullModel() || !actor.IsDrawEnabled() ||
+      actor.GetPreRenderClipped())
+    return false;
+  const CModelFlags& flags = actor.GetModelFlags();
+  return flags.GetBlendMode() <= CModelFlags::kT_Four || flags.GetColorRef().GetAlpha() > 0.01f;
+}
+
+// `proj` drawing each point at (1 - pull) of its depth (its extents, near and far scaled alike keep
+// its picture), its picture moved (dx, dy) pixels in a width x height viewport.
+CGraphics::CProjectionState PortCoProjection(const CGraphics::CProjectionState& proj, float pull,
+                                             float dx, float dy, int width, int height) {
+  const float s = 1.f / (1.f - pull);
+  const float sx = -dx * (proj.GetRight() - proj.GetLeft()) / static_cast< float >(width);
+  const float sy = -dy * (proj.GetTop() - proj.GetBottom()) / static_cast< float >(height);
+  return CGraphics::CProjectionState(proj.IsPerspective(), (proj.GetLeft() + sx) * s,
+                                     (proj.GetRight() + sx) * s, (proj.GetTop() + sy) * s,
+                                     (proj.GetBottom() + sy) * s, proj.GetNear() * s,
+                                     proj.GetFar() * s);
+}
+
+struct SPortCoFlatContext {
+  CSkinnedModel* model;
+  const CModelFlags* flags;
+  const CGraphics::CProjectionState* passes;
+  int count;
+};
+
+void PortCoFlatCallback(const float* positions, const float* normals,
+                        const SPortCoFlatContext* ctx) {
+  const CModel& model = **ctx->model->GetModel();
+  for (int i = 0; i < ctx->count; ++i) {
+    CGraphics::SetProjectionState(ctx->passes[i]);
+    gpRender->DrawModelFlat(model, *ctx->flags, false, positions, normals);
+  }
+}
+
+// `actor`'s model as the world draws it (CActor::RenderInternal: its rendering model, transform and
+// pose), flat, once under each projection of `passes`, skinned once.
+void PortCoDrawFlat(const CStateManager& mgr, const CActor& actor, const CModelFlags& flags,
+                    const CGraphics::CProjectionState* passes, int count) {
+  const CModelData& modelData = *actor.GetModelData();
+  const CModelData::EWhichModel which = CModelData::GetRenderingModel(mgr);
+  gpRender->SetModelMatrix(modelData.PortScaledXf(which, actor.GetTransform()));
+  CGraphics::DisableAllLights();
+  if (modelData.HasAnimation()) {
+    CSkinnedModel& model = modelData.PickAnimatedModel(which);
+    modelData.GetAnimationData()->SetupRender(model, rstl::optional_object< CVertexMorphEffect >(),
+                                              nullptr);
+    SPortCoFlatContext ctx = {&model, &flags, passes, count};
+    model.Draw(reinterpret_cast< TDrawFunc >(PortCoFlatCallback), &ctx);
+  } else {
+    const CModel& model = **modelData.PickStaticModel(which);
+    for (int i = 0; i < count; ++i) {
+      CGraphics::SetProjectionState(passes[i]);
+      gpRender->DrawModelFlat(model, flags, false, nullptr, nullptr);
+    }
+  }
+}
+
+// The quads' view: the viewport in pixels, no view or model transform (DoThermalBlendHot's).
+void PortCoScreenView(int width, int height) {
+  CGraphics::SetOrtho(0.f, static_cast< float >(width), 0.f, static_cast< float >(height), -4096.f,
+                      4096.f);
+  CGraphics::SetViewPointMatrix(CTransform4f::Identity());
+  CGraphics::SetModelMatrix(CTransform4f::Identity());
+  static const GXVtxDescList vtxDesc[3] = {
+      {GX_VA_POS, GX_DIRECT},
+      {GX_VA_TEX0, GX_DIRECT},
+      {GX_VA_NULL, GX_NONE},
+  };
+  CGX::SetVtxDescv(vtxDesc);
+  CGX::SetNumChans(0);
+  CGX::SetNumIndStages(0);
+  CGX::SetTevDirect(GX_TEVSTAGE0);
+  CGX::SetTevDirect(GX_TEVSTAGE1);
+  CGX::SetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX3x4, GX_TG_TEX0, GX_IDENTITY, false, GX_PTIDENTITY);
+}
+
+// A quad over the viewport, its texture coordinates a copy's of the viewport.
+void PortCoScreenQuad(int width, int height) {
+  CGX::Begin(GX_TRIANGLEFAN, GX_VTXFMT0, 4);
+  GXPosition3f32(0.f, 0.5f, 0.f);
+  GXTexCoord2f32(0.f, 0.f);
+  GXPosition3f32(0.f, 0.5f, static_cast< float >(height));
+  GXTexCoord2f32(0.f, 1.f);
+  GXPosition3f32(static_cast< float >(width), 0.5f, static_cast< float >(height));
+  GXTexCoord2f32(1.f, 1.f);
+  GXPosition3f32(static_cast< float >(width), 0.5f, 0.f);
+  GXTexCoord2f32(1.f, 0.f);
+  CGX::End();
+}
+
+void PortCoCopy(const CViewport& vp, GXTexFmt fmt, void* key) {
+  GXSetTexCopySrc(static_cast< u16 >(vp.mLeft), static_cast< u16 >(vp.mTop),
+                  static_cast< u16 >(vp.mWidth), static_cast< u16 >(vp.mHeight));
+  GXSetTexCopyDst(static_cast< u16 >(vp.mWidth), static_cast< u16 >(vp.mHeight), fmt, GX_FALSE);
+  GXCopyTex(key, GX_FALSE);
+  GXPixModeSync();
+}
+} // namespace
+
+void CPlayerVisor::PortDrawCorruptionScan(const CStateManager& mgr) const {
+  const float transFactor = mgr.GetPlayerState()->GetVisorTransitionFactor();
+  if (transFactor <= 0.f)
+    return;
+  const float k = kPortCoGrey * transFactor;
+  const uchar kByte = static_cast< uchar >(k * 255.f + 0.5f);
+
+  const CViewport screen = CGraphics::GetViewport();
+  const CTransform4f backupView = CGraphics::GetViewMatrix();
+  const int width = screen.mWidth;
+  const int height = screen.mHeight;
+
+  // 0. The luma.
+  PortCoCopy(screen, GX_TF_I8, sPortCoGreyCopy);
+
+  // 1. The alpha: k everywhere.
+  GXSetPixelFmt(GX_PF_RGBA6_Z24, GX_ZC_LINEAR);
+  GXSetDstAlpha(GX_FALSE, 0);
+  GXSetColorUpdate(GX_FALSE);
+  GXSetAlphaUpdate(GX_TRUE);
+  PortCoScreenView(width, height);
+  CGX::SetNumTevStages(1);
+  CGX::SetNumTexGens(0);
+  CGX::SetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD_NULL, GX_TEXMAP_NULL, GX_COLOR_NULL);
+  const GXColor kColor = {kByte, kByte, kByte, kByte};
+  CGX::SetTevKColor(GX_KCOLOR0, kColor);
+  CGX::SetTevKColorSel(GX_TEVSTAGE0, GX_TEV_KCSEL_K0);
+  CGX::SetTevKAlphaSel(GX_TEVSTAGE0, GX_TEV_KASEL_K0_A);
+  CGX::SetTevColorIn(GX_TEVSTAGE0, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO);
+  CGX::SetTevAlphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_KONST);
+  CGX::SetStandardTevColorAlphaOp(GX_TEVSTAGE0);
+  CGX::SetAlphaCompare(GX_ALWAYS, 0, GX_AOP_AND, GX_ALWAYS, 0);
+  CGX::SetZMode(false, GX_ALWAYS, false);
+  CGX::SetBlendMode(GX_BM_BLEND, GX_BL_ONE, GX_BL_ZERO, GX_LO_CLEAR);
+  PortCoScreenQuad(width, height);
+
+  // 2. The scannables' models into the alpha, in the world's view (its scan magnification too).
+  mgr.SetupViewForDraw(screen);
+  const CViewport world = CGraphics::GetViewport();
+  const CGraphics::CProjectionState worldProj = CGraphics::GetProjectionState();
+  const CTransform4f worldView = CGraphics::GetViewMatrix();
+  const CGraphics::CProjectionState maskProj =
+      PortCoProjection(worldProj, kPortCoMaskPull, 0.f, 0.f, world.mWidth, world.mHeight);
+  bool any = false;
+  for (int i = 0; i < x13c_scanTargets.size(); ++i) {
+    const SScanObjectIndicatorInfo& target = x13c_scanTargets[i];
+    if (target.x4_timer == 0.f)
+      continue;
+    const CActor* const actor = TCastToConstPtr< CActor >(mgr.GetObjectById(target.x0_objId));
+    if (actor == nullptr || !actor->GetMaterialList().HasMaterial(kMT_Scannable) ||
+        !PortCoDrawsModel(*actor))
+      continue;
+    any = true;
+    CPortActorRenderScope presented(*actor);
+    PortCoDrawFlat(mgr, *actor,
+                   CModelFlags(CModelFlags::kT_Opaque, CColor(0.f, 0.f, 0.f, k * (1.f - target.x4_timer)))
+                       .DepthCompareUpdate(true, false),
+                   &maskProj, 1);
+  }
+
+  gpRender->SetViewport(screen.mLeft, screen.mTop, screen.mWidth, screen.mHeight);
+  PortCoScreenView(width, height);
+  CGX::SetNumTexGens(1);
+  if (any) {
+    // 3. The mask.
+    PortCoCopy(screen, GX_CTF_A8, sPortCoMaskCopy);
+    // 4. The depth stamp where the mask is under k (2/255 short of it: the background is k
+    // exactly, but the Vita's programs compare in half precision).
+    CGraphics::LoadDolphinSpareTexture(width, height, GX_TF_I8, sPortCoMaskCopy,
+                                       CGraphics::kSpareBufferTexMapID);
+    GXSetAlphaUpdate(GX_FALSE);
+    CGraphics::SetDepthRange(kPortCoStampDepth, kPortCoStampDepth);
+    CGX::SetNumTevStages(1);
+    CGX::SetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD0, CGraphics::kSpareBufferTexMapID, GX_COLOR_NULL);
+    CGX::SetTevColorIn(GX_TEVSTAGE0, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO);
+    CGX::SetTevAlphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_TEXA);
+    CGX::SetStandardTevColorAlphaOp(GX_TEVSTAGE0);
+    CGX::SetAlphaCompare(GX_LESS, static_cast< uchar >(kByte > 2 ? kByte - 2 : 0), GX_AOP_AND,
+                         GX_ALWAYS, 0);
+    CGX::SetZMode(true, GX_ALWAYS, true);
+    CGX::SetBlendMode(GX_BM_BLEND, GX_BL_ONE, GX_BL_ZERO, GX_LO_CLEAR);
+    PortCoScreenQuad(width, height);
+    CGX::SetAlphaCompare(GX_ALWAYS, 0, GX_AOP_AND, GX_ALWAYS, 0);
+  }
+
+  // 5. The grey: (Y - 16/255) * 2 * 148/255 (255/219, the video range's), by the EFB's alpha.
+  CGraphics::LoadDolphinSpareTexture(width, height, GX_TF_I8, sPortCoGreyCopy,
+                                     CGraphics::kSpareBufferTexMapID);
+  GXSetColorUpdate(GX_TRUE);
+  GXSetAlphaUpdate(GX_FALSE);
+  CGX::SetNumTevStages(2);
+  CGX::SetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD0, CGraphics::kSpareBufferTexMapID, GX_COLOR_NULL);
+  CGX::SetTevOrder(GX_TEVSTAGE1, GX_TEXCOORD_NULL, GX_TEXMAP_NULL, GX_COLOR_NULL);
+  const GXColor kVideoBlack = {16, 16, 16, 16};
+  const GXColor kVideoGain = {148, 148, 148, 148};
+  CGX::SetTevKColor(GX_KCOLOR0, kVideoBlack);
+  CGX::SetTevKColor(GX_KCOLOR1, kVideoGain);
+  CGX::SetTevKColorSel(GX_TEVSTAGE0, GX_TEV_KCSEL_K0);
+  CGX::SetTevColorIn(GX_TEVSTAGE0, GX_CC_KONST, GX_CC_ZERO, GX_CC_ZERO, GX_CC_TEXC);
+  CGX::SetTevColorOp(GX_TEVSTAGE0, GX_TEV_SUB, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+  CGX::SetTevAlphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO);
+  CGX::SetTevAlphaOp(GX_TEVSTAGE0, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+  CGX::SetTevKColorSel(GX_TEVSTAGE1, GX_TEV_KCSEL_K1);
+  CGX::SetTevColorIn(GX_TEVSTAGE1, GX_CC_ZERO, GX_CC_CPREV, GX_CC_KONST, GX_CC_ZERO);
+  CGX::SetTevColorOp(GX_TEVSTAGE1, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_2, GX_TRUE, GX_TEVPREV);
+  CGX::SetTevAlphaIn(GX_TEVSTAGE1, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_APREV);
+  CGX::SetTevAlphaOp(GX_TEVSTAGE1, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+  CGX::SetZMode(false, GX_ALWAYS, false);
+  CGX::SetBlendMode(GX_BM_BLEND, GX_BL_DSTALPHA, GX_BL_INVDSTALPHA, GX_LO_CLEAR);
+  PortCoScreenQuad(width, height);
+  CGX::SetStandardTevColorAlphaOp(GX_TEVSTAGE0);
+  CGX::SetStandardTevColorAlphaOp(GX_TEVSTAGE1);
+  CGX::SetNumTevStages(1);
+
+  // 6. The outlines, in the world's view again.
+  if (any) {
+    gpRender->SetViewport(world.mLeft, world.mTop, world.mWidth, world.mHeight);
+    CGraphics::SetViewPointMatrix(worldView);
+    CGraphics::SetDepthRange(0.125f, 1.f);
+    const float d = kPortCoOutlinePx;
+    const CGraphics::CProjectionState passes[4] = {
+        PortCoProjection(worldProj, kPortCoOutlinePull, -d, -d, world.mWidth, world.mHeight),
+        PortCoProjection(worldProj, kPortCoOutlinePull, d, -d, world.mWidth, world.mHeight),
+        PortCoProjection(worldProj, kPortCoOutlinePull, -d, d, world.mWidth, world.mHeight),
+        PortCoProjection(worldProj, kPortCoOutlinePull, d, d, world.mWidth, world.mHeight),
+    };
+    for (int i = 0; i < x13c_scanTargets.size(); ++i) {
+      const SScanObjectIndicatorInfo& target = x13c_scanTargets[i];
+      if (target.x4_timer == 0.f)
+        continue;
+      const CActor* const actor = TCastToConstPtr< CActor >(mgr.GetObjectById(target.x0_objId));
+      if (actor == nullptr || !actor->GetMaterialList().HasMaterial(kMT_Scannable) ||
+          !PortCoDrawsModel(*actor))
+        continue;
+      const CScannableObjectInfo* const scanInfo = actor->GetScannableObjectInfo();
+      const bool scanned =
+          scanInfo != nullptr &&
+          mgr.GetPlayerState()->GetScanTime(scanInfo->GetScannableObjectId()) == 1.f;
+      const CColor& color = scanned ? kPortCoScanned : kPortCoUnscanned;
+      CPortActorRenderScope presented(*actor);
+      PortCoDrawFlat(mgr, *actor,
+                     CModelFlags::AlphaBlended(color.WithAlphaOf(color.GetAlpha() * target.x4_timer *
+                                                                 transFactor))
+                         .DepthCompareUpdate(true, false),
+                     passes, 4);
+    }
+  }
+
+  GXSetColorUpdate(GX_TRUE);
+  GXSetAlphaUpdate(GX_TRUE);
+  GXSetDstAlpha(GX_TRUE, 0);
+  GXSetPixelFmt(gpRender->IsRGBA6Current() ? GX_PF_RGBA6_Z24 : GX_PF_RGB8_Z24, GX_ZC_LINEAR);
+  mgr.ResetViewAfterDraw(screen, backupView);
+  CGraphics::SetViewPointMatrix(backupView);
+  CGraphics::SetDepthRange(0.015625f, 0.03125f);
+}
+#endif
+
 void CPlayerVisor::DrawScanEffect(const CStateManager& mgr,
                                   const CTargetingManager* const tgtMgr) const {
+#ifdef TARGET_PC
+  if (PortCorruptionHud::ScanAssets()) {
+    // Round 5: the mod's scan visor has no window, dim or frame; its reticle draws in front of the
+    // world as Prime's does.
+    PortDrawCorruptionScan(mgr);
+    DrawScanObjectIndicators(mgr);
+    if (tgtMgr != nullptr) {
+      CGraphics::SetDepthRange(0.125f + FLT_EPSILON, 0.125f + FLT_EPSILON);
+      tgtMgr->Draw(mgr, false);
+    }
+    CGraphics::SetDepthRange(0.015625f, 0.03125f);
+    return;
+  }
+#endif
   const bool indicatorsDrawn = DrawScanObjectIndicators(mgr);
   if (tgtMgr != nullptr && indicatorsDrawn) {
     CGraphics::SetDepthRange(0.125f + FLT_EPSILON, 0.125f + FLT_EPSILON);
@@ -1085,6 +1403,9 @@ bool CPlayerVisor::DrawScanObjectIndicators(const CStateManager& mgr) const {
   gpRender->SetViewportOrtho(true, 0.f, 4096.f);
   const float fit = ScanWindowFit(CGraphics::GetViewportWidth(), CGraphics::GetViewportHeight());
 #ifdef TARGET_PC
+  // Round 5: the corruption-hud mod's scan visor has no window (no shield), and marks only the
+  // scannables without a model (the rest are outlined: PortDrawCorruptionScan), in its colours.
+  const bool portCo = PortCorruptionHud::ScanAssets();
   // The shield masks the reticle lines outside the window by depth: it moves with the window.
   float pointerX = 0.f;
   float pointerY = 0.f;
@@ -1095,6 +1416,7 @@ bool CPlayerVisor::DrawScanObjectIndicators(const CStateManager& mgr) const {
   gpRender->SetModelMatrix(
       CTransform4f::Scale(17.f * fit * x48_interpWindowDims.GetX() * PortWindowShapeX(), 1.f,
                           17.f * fit * x48_interpWindowDims.GetY() * PortWindowShapeY()));
+  if (!portCo)
 #else
   gpRender->SetModelMatrix(CTransform4f::Scale(17.f * fit * x48_interpWindowDims.GetX(), 1.f,
                                                17.f * fit * x48_interpWindowDims.GetY()));
@@ -1126,15 +1448,36 @@ bool CPlayerVisor::DrawScanObjectIndicators(const CStateManager& mgr) const {
     if (const CActor* const actor = TCastToConstPtr< CActor >(mgr.GetObjectById(target.x0_objId))) {
       if (!actor->GetMaterialList().HasMaterial(kMT_Scannable))
         continue;
+#ifdef TARGET_PC
+      if (portCo && PortCoDrawsModel(*actor))
+        continue;
+#endif
       const CScannableObjectInfo* scanInfo = actor->GetScannableObjectInfo();
       const CModel* const model = scanInfo->IsImportant() ? x130_scanIconCritical.GetObject()
                                                           : x124_scanIconNoncritical.GetObject();
+#ifdef TARGET_PC
+      // The mod's colours (their alpha the marker's own), half as bright out of range.
+      const bool portScanned =
+          mgr.GetPlayerState()->GetScanTime(scanInfo->GetScannableObjectId()) == 1.f;
+      const CColor portTint = (portScanned ? kPortCoScanned : kPortCoUnscanned).WithAlphaOf(1.f);
+      const CColor portDim(0.5f * portTint.GetRed(), 0.5f * portTint.GetGreen(),
+                           0.5f * portTint.GetBlue(), 1.f);
+      const CColor& color = portCo ? portTint
+                            : scanInfo->IsImportant()
+                                ? gpTweakGuiColors->GetScanIconCriticalColor()
+                                : gpTweakGuiColors->GetScanIconNoncriticalColor();
+      const CColor& dimColor = portCo ? portDim
+                               : scanInfo->IsImportant()
+                                   ? gpTweakGuiColors->GetScanIconCriticalDimColor()
+                                   : gpTweakGuiColors->GetScanIconNoncriticalDimColor();
+#else
       const CColor& color = scanInfo->IsImportant()
                                 ? gpTweakGuiColors->GetScanIconCriticalColor()
                                 : gpTweakGuiColors->GetScanIconNoncriticalColor();
       const CColor& dimColor = scanInfo->IsImportant()
                                    ? gpTweakGuiColors->GetScanIconCriticalDimColor()
                                    : gpTweakGuiColors->GetScanIconNoncriticalDimColor();
+#endif
       CVector3f scanPosition = actor->GetScanObjectIndicatorPosition(mgr);
 #ifdef TARGET_PC
       // Drawn through the presented camera, so follow the presented actor, not its last tick.
@@ -1184,6 +1527,11 @@ bool CPlayerVisor::DrawScanObjectIndicators(const CStateManager& mgr) const {
         farT = CMath::Clamp(0.f, 1.f - (distance - scanRange) / farRange, 1.f);
       CColor iconColor = CColor::Lerp(color, dimColor, target.x8_inRangeTimer);
       float iconAlpha = target.x4_timer;
+#ifdef TARGET_PC
+      if (portCo) {
+        // The mod's markers keep their alpha whether scanned or not: the colour tells.
+      } else
+#endif
       if (mgr.GetPlayerState()->GetScanTime(scanInfo->GetScannableObjectId()) == 1.f) {
         iconAlpha *= 0.25f;
       } else {
