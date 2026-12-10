@@ -228,6 +228,12 @@ CCompoundTargetReticle::CCompoundTargetReticle(const CStateManager& mgr)
     x3e0_scanRing = gpSimplePool->GetObj(SObjectTag('CMDL', static_cast< CAssetId >(0x434F5300)));
     x3ec_scanBracket = gpSimplePool->GetObj(SObjectTag('CMDL', static_cast< CAssetId >(0x434F5301)));
     x3f8_scanProgress = gpSimplePool->GetObj(SObjectTag('CMDL', static_cast< CAssetId >(0x434F5302)));
+    // Round 7 (test 132): held for good. Only Trilogy's are locked on entering the scan visor, so these
+    // never loaded and TryCache found nothing: test 131 drew no scan reticle (the user: "the scan visor's
+    // crosshair and targeting reticle is missing"). Three small models.
+    x3e0_scanRing.Lock();
+    x3ec_scanBracket.Lock();
+    x3f8_scanProgress.Lock();
   }
 #endif
 }
@@ -2426,7 +2432,8 @@ void CCompoundTargetReticle::PortTriDrawScan(const CMatrix3f& rot, const CStateM
   const_cast< TCachedToken< CModel >& >(x3f8_scanProgress).TryCache();
   const CModel* ring = x3e0_scanRing.GetObject();
   const CModel* bracket = x3ec_scanBracket.GetObject();
-  // The progress model must be loaded but is never drawn (0x80238FD0).
+  // The progress model must be loaded but is never drawn (0x80238FD0); the corruption-hud mod's is,
+  // as Corruption's hexagon bars (round 7, after the ring).
   if (!ring || !bracket || !x3f8_scanProgress.GetObject()) {
     return;
   }
@@ -2446,10 +2453,10 @@ void CCompoundTargetReticle::PortTriDrawScan(const CMatrix3f& rot, const CStateM
       camXf.GetTranslation() +
       PortTriScanRingDistance(mgr, xPortCoScan) * PortTriPointerDir(camXf, mgr, true);
 
-  // 0x80239014..0x802390AC. The corruption-hud mod's ring turns bright again while a scan runs (the
-  // user's Corruption screenshots; round 5's preview), where Trilogy's keeps the framed colour.
-  const float ringFade = xPortCoScan ? x404_scanFade * (1.f - x40c_scanning) : x404_scanFade;
-  CColor ringColor = CColor::Lerp(skTriScanRingColor, skTriScanLockedColor, ringFade);
+  // 0x80239014..0x802390AC: the ring keeps the framed colour through a scan. (Round 5 brightened
+  // the corruption-hud mod's ring while a scan ran, from the user's Corruption screenshots; what
+  // lights there is Corruption's six hexagon bars, drawn after the ring since round 7.)
+  CColor ringColor = CColor::Lerp(skTriScanRingColor, skTriScanLockedColor, x404_scanFade);
   ringColor.SetAlpha(PortTriAlphaU8(intensity * ringColor.GetAlphau8()));
   // The brackets lerp the other way (0x80239050: from 0x370 to 0x36c): faint on the pointer,
   // full once they frame a target.
@@ -2485,6 +2492,27 @@ void CCompoundTargetReticle::PortTriDrawScan(const CMatrix3f& rot, const CStateM
                            CTransform4f::Scale(1.8f /* lbl_805C6CE0 */ * skTriScanRingScale));
   // CModelFlags(7, 0, 0, colour): no depth compare or update, so the HUD draws over the world.
   ring->Draw(CModelFlags::AdditiveDepthCompareUpdate(ringColor, false, false));
+  if (xPortCoScan) {
+    // Round 7: Corruption's draw (0x80297704) also lays the progress model six times about the ring,
+    // turned -60 degrees apiece about the view axis, in the brackets' colour; bar i is lit by the scan's
+    // progress p as clamp(6p - 5 + i): bar 5 over the first sixth, bar 0 over the last. p is the scanning
+    // time over the target's download time, so the bars stay full on a complete scan until it is let go
+    // (the scanning time goes back to 0): the user's picture shows them about the hexagon.
+    const CModel* progress = x3f8_scanProgress.GetObject();
+    const float p = PortCorruptionHud::ScanProgress(mgr);
+    for (int i = 0; i < 6; ++i) {
+      const float level = CMath::Clamp(0.f, 6.f * p - 5.f + static_cast< float >(i), 1.f);
+      if (level <= 0.f) {
+        continue;
+      }
+      CColor barColor = bracketColor;
+      barColor.SetAlpha(PortTriAlphaU8(level * bracketColor.GetAlphau8()));
+      gpRender->SetModelMatrix(
+          CTransform4f(rot, ringPos) * CTransform4f::Scale(1.8f * skTriScanRingScale) *
+          CTransform4f::RotateY(CRelAngle(-60.f * static_cast< float >(i) * (3.14159265f / 180.f))));
+      progress->Draw(CModelFlags::AdditiveDepthCompareUpdate(barColor, false, false));
+    }
+  }
 
   // 0x802392F0..0x80239490: project the box corners, clamped to the NDC unit disc.
   CVector3f corners[4];

@@ -1,5 +1,6 @@
 #include "port_corruption_hud.h"
 
+#include "GuiSys/CAuiEnergyBarT01.hpp"
 #include "GuiSys/CGuiFrame.hpp"
 #include "GuiSys/CGuiWidget.hpp"
 #include "Kyoto/CResFactory.hpp"
@@ -15,6 +16,8 @@
 #include "MetroidPrime/Player/CPlayer.hpp"
 #include "MetroidPrime/Player/CPlayerState.hpp"
 #include "MetroidPrime/TCastTo.hpp"
+#include "MetroidPrime/Tweaks/CTweakGui.hpp"
+#include "MetroidPrime/Tweaks/CTweakGuiColors.hpp"
 
 #include <math.h>
 #include <cstdio>
@@ -54,6 +57,12 @@ const int kCornerCount = 4;
 const char* const kCornerNames[kCornerCount] = {"model_scanframerighttop", "model_scanframeleftbottom",
                                                 "model_scanframerightbottom", "model_scanframelefttop"};
 const float kCornerTurn[kCornerCount] = {-60.f, -60.f, 60.f, 60.f};
+// Round 7: the category icons spin about their up axes, both by one angle, a turn in eight seconds
+// (0x801c84a4: pi/4 a second); the mod sets each at Corruption's own rest turn (basewidget_activeicon/1).
+const float kIconSpin = 45.f;
+// The scan's corner meters (the mod's co_scanmeter_l/r): Corruption's missile meter and its mirror, which its
+// scan visor fills with the scan (0x801c6e60).
+const char* const kMeterNames[2] = {"co_scanmeter_l", "co_scanmeter_r"};
 
 struct Part {
   CGuiWidget* w;
@@ -74,6 +83,8 @@ struct State {
   Part scanL, scanR, scanFrame;
   Part corner[kCornerCount];
   Part icon[2][kIconCount];
+  Part blinkL, blinkR;            // round 7: the scan frame's two blink lights
+  CAuiEnergyBarT01* meter[2];     // round 7: the scan's corner meters, left and right
   Part xBracketL, xBracketR, xStripeL, xStripeR;
   Part xBracketModelL, xBracketModelR, xStripeModelL, xStripeModelR;
   Part scopeFrame, scopeRing, bigRing, xFrame, xFrameTop;
@@ -83,6 +94,7 @@ struct State {
   float scanA;   // the brackets' blend (Corruption's x164)
   float scanB;   // the corners' (x168)
   int iconShown;
+  float spin;    // round 7: the icons' turn, degrees (Corruption's HUD+1576)
   float xrayA, xrayV;
   State()
   : frame(nullptr)
@@ -91,9 +103,11 @@ struct State {
   , scanA(0.f)
   , scanB(0.f)
   , iconShown(-1)
+  , spin(0.f)
   , xrayA(0.f)
   , xrayV(0.f) {
     hit[0] = hit[1] = hit[2] = 0.f;
+    meter[0] = meter[1] = nullptr;
   }
 };
 
@@ -102,6 +116,8 @@ State s;
 // frame's state: the reticle outlives visor frames.
 TUniqueId sScanTarget = kInvalidUniqueId;
 float sScanFade = 0.f;
+// Round 7: the hint shows (CSamusHud, before each update); kept apart from the frame's state too.
+bool sHintShown = false;
 
 // Corruption's icon for a scan's logbook category (SCAN's category: 1 pirate data, 2 Chozo lore, 3
 // creatures, 4 research).
@@ -191,6 +207,30 @@ void Attach(CGuiFrame* frame) {
       }
     }
   }
+  // Round 7: the scan's corner meters, set up as Corruption sets its missile meter (the same tweak colours
+  // and speeds), with the scan visor's maximum of 1 (0x801c24ec); empty and hidden. The blink lights.
+  int meters = 0;
+  for (int i = 0; i < 2; ++i) {
+    CGuiWidget* w = frame->FindWidget(kMeterNames[i]);
+    if (w == nullptr || w->GetWidgetTypeID() != 'ENRG') {
+      continue;
+    }
+    CAuiEnergyBarT01* bar = static_cast< CAuiEnergyBarT01* >(w);
+    bar->SetMaxEnergy(1.f);
+    bar->SetFilledColor(gpTweakGuiColors->GetMissileBarFilled());
+    bar->SetEmptyColor(gpTweakGuiColors->GetMissileBarEmpty());
+    bar->SetShadowColor(gpTweakGuiColors->GetMissileBarShadow());
+    bar->SetFilledDrainSpeed(gpTweakGui->GetEnergyBarFilledSpeed());
+    bar->SetShadowDrainSpeed(gpTweakGui->GetEnergyBarShadowSpeed());
+    bar->SetShadowDrainDelay(gpTweakGui->GetEnergyBarDrainDelay());
+    bar->SetIsAlwaysResetTimer(true);
+    bar->SetCurrEnergy(0.f, CAuiEnergyBarT01::kSM_Instant);
+    bar->SetVisibility(false, kTM_Children);
+    s.meter[i] = bar;
+    ++meters;
+  }
+  Find(frame, "model_scanblinkleft", s.blinkL);
+  Find(frame, "model_scanblinkright", s.blinkR);
   const bool xray = Find(frame, "basewidget_xraybracket_left", s.xBracketL) &
                     Find(frame, "basewidget_xraybracket_right", s.xBracketR);
   Find(frame, "basewidget_xraystripe_left", s.xStripeL);
@@ -213,9 +253,10 @@ void Attach(CGuiFrame* frame) {
     corners += s.corner[i].w != nullptr ? 1 : 0;
   }
   std::fprintf(stderr,
-               "[cohud] Corruption HUD parts: lock-on %s, damage arcs %d, scan brackets %s (corners %d, icons %d), "
-               "X-ray scope %s\n",
-               lock ? "yes" : "no", arcs, scan ? "yes" : "no", corners, icons, xray ? "yes" : "no");
+               "[cohud] Corruption HUD parts: lock-on %s, damage arcs %d, scan brackets %s (corners %d, icons %d, "
+               "meters %d, blinks %d), X-ray scope %s\n",
+               lock ? "yes" : "no", arcs, scan ? "yes" : "no", corners, icons, meters,
+               (s.blinkL.w != nullptr ? 1 : 0) + (s.blinkR.w != nullptr ? 1 : 0), xray ? "yes" : "no");
   // As Corruption starts them: brackets out and hidden, arcs dark, the X-ray scope fading in.
   if (lock) {
     s.lockL.w->SetVisibility(false, kTM_Children);
@@ -319,7 +360,8 @@ void Update(float dt, const CStateManager& mgr) {
   }
 
   // Round 5: the category icons follow the scan reticle's framed target, fading with its brackets: the
-  // question mark until the target is scanned, its category's icon after.
+  // question mark until the target is scanned, its category's icon after. Round 7: both spin by one angle
+  // (0x801c84a4), each from its own rest turn; Corruption draws none while a message shows (0x801c9874).
   if (s.icon[0][kIconUnknown].w != nullptr || s.icon[1][kIconUnknown].w != nullptr) {
     if (const CActor* actor = TCastToConstPtr< CActor >(mgr.GetObjectById(sScanTarget))) {
       if (const CScannableObjectInfo* info = actor->GetScannableObjectInfo()) {
@@ -327,7 +369,8 @@ void Update(float dt, const CStateManager& mgr) {
         s.iconShown = scanned ? CategoryIcon(info->GetCategory()) : kIconUnknown;
       }
     }
-    const float fade = s.iconShown >= 0 ? sScanFade : 0.f;
+    s.spin = fmodf(s.spin + kIconSpin * dt, 360.f);
+    const float fade = s.iconShown >= 0 && !sHintShown ? sScanFade : 0.f;
     for (int side = 0; side < 2; ++side) {
       for (int i = 0; i < kIconCount; ++i) {
         Part& part = s.icon[side][i];
@@ -338,9 +381,35 @@ void Update(float dt, const CStateManager& mgr) {
         part.w->SetVisibility(shown, kTM_Children);
         if (shown) {
           Fade(part, fade);
+          Pose(part, RotZ(s.spin));
         }
       }
     }
+  }
+
+  // Round 7: the scan's corner meters (0x800d218c's end, 0x801c6e60): the scanning object's progress, none
+  // once it is complete or with nothing scanning; shown while not none. Both blink lights pulse three times
+  // over a scan under way, (1 + sin(2 pi 3 f)) / 2, and rest lit.
+  if (s.meter[0] != nullptr || s.meter[1] != nullptr || s.blinkL.w != nullptr || s.blinkR.w != nullptr) {
+    float f = 0.f;
+    if (const CActor* actor = TCastToConstPtr< CActor >(mgr.GetObjectById(player.GetScanningObjectId()))) {
+      if (const CScannableObjectInfo* info = actor->GetScannableObjectInfo()) {
+        const float total = info->GetTotalDownloadTime();
+        f = total > 0.f ? player.GetScanTimer() / total : 1.f;
+        if (fabsf(f - 1.f) < 1e-5f) {
+          f = 0.f;
+        }
+      }
+    }
+    for (int i = 0; i < 2; ++i) {
+      if (s.meter[i] != nullptr) {
+        s.meter[i]->SetVisibility(f != 0.f, kTM_Children);
+        s.meter[i]->SetCurrEnergy(f, CAuiEnergyBarT01::kSM_Normal);
+      }
+    }
+    const float blink = f != 0.f ? 0.5f * (1.f + sinf(6.2831853f * 3.f * f)) : 1.f;
+    Fade(s.blinkL, blink);
+    Fade(s.blinkR, blink);
   }
 
   // X-ray (0x801c0274): a, the lock blend (+-6 a second); v, the fade-in (+1 a second). The brackets close
@@ -414,6 +483,25 @@ void SetScanFrame(TUniqueId target, float fade) {
 TUniqueId ScanFrameTarget() { return sScanTarget; }
 
 float ScanFrameFade() { return sScanFade; }
+
+void SetHintShown(bool shown) { sHintShown = shown; }
+
+bool ScanAllowed() { return s.frame == nullptr || !sHintShown; }
+
+float ScanProgress(const CStateManager& mgr) {
+  const CPlayer& player = *mgr.GetPlayer();
+  TUniqueId id = player.GetScanningObjectId();
+  if (id == kInvalidUniqueId) {
+    id = player.GetOrbitTargetId();
+  }
+  const CActor* actor = TCastToConstPtr< CActor >(mgr.GetObjectById(id));
+  const CScannableObjectInfo* info = actor != nullptr ? actor->GetScannableObjectInfo() : nullptr;
+  if (info == nullptr || !(info->GetTotalDownloadTime() > 0.f)) {
+    return 0.f;
+  }
+  const float p = player.GetScanTimer() / info->GetTotalDownloadTime();
+  return p < 0.f ? 0.f : p > 1.f ? 1.f : p;
+}
 
 bool ScanHasPictures(const CStateManager& mgr) {
   const CPlayer& player = *mgr.GetPlayer();

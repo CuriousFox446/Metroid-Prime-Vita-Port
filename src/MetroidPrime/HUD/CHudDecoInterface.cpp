@@ -532,6 +532,16 @@ void CHudDecoInterfaceScan::Update(float dt, const CStateManager& mgr) {
       return;
     }
   }
+#ifdef TARGET_PC
+  if (xPortCo) {
+    // Round 7: with the corruption-hud mod the prompt and the scan's text box (the hint's box) sway with
+    // the HUD, as the hint does; Prime's flat frame keeps still.
+    x10_loadedScanHudFlat->GetFrameCamera()->SetHudO2WTransform(
+        CSamusHud::BuildFinalCameraTransform(x1e4_rotation, x1f4_pivotPosition + x200_offset,
+                                             x20c_camPos),
+        x20c_camPos);
+  }
+#endif
   x10_loadedScanHudFlat->Update(dt);
   UpdateScanDisplay(mgr, dt);
 }
@@ -542,6 +552,12 @@ void CHudDecoInterfaceScan::PortApplyHudLag() {
       CSamusHud::BuildFinalCameraTransform(x1e4_rotation, x1f4_pivotPosition + x200_offset,
                                            x20c_camPos),
       x20c_camPos);
+  if (xPortCo && x10_loadedScanHudFlat != nullptr) {
+    x10_loadedScanHudFlat->GetFrameCamera()->SetHudO2WTransform(
+        CSamusHud::BuildFinalCameraTransform(x1e4_rotation, x1f4_pivotPosition + x200_offset,
+                                             x20c_camPos),
+        x20c_camPos);
+  }
 }
 #endif
 
@@ -651,13 +667,15 @@ void CHudDecoInterfaceScan::UpdateScanDisplay(const CStateManager& mgr, float dt
   if (xPortCo) {
     // Round 5: Corruption's prompt on the status line while a scannable is framed in range with
     // nothing locked, scanned or shown there; the status line and the bar fade out while the
-    // scan's text box is up.
+    // scan's text box is up. Round 7: no prompt while a hint shows (no scan can start then); the
+    // straight bar goes, Corruption shows a scan on its corner meters and the reticle's hexagon.
     const float keep = 1.f - x18_scanDisplay.GetBodyAlpha();
     const TUniqueId framed = PortCorruptionHud::ScanFrameTarget();
     const float framedFade = PortCorruptionHud::ScanFrameFade();
     const bool prompt =
         x238_scanningTextAlpha <= 0.f && scanState == CPlayer::kSS_NotScanning &&
         orbitTarget == kInvalidUniqueId && framed != kInvalidUniqueId && framedFade > 0.f &&
+        PortCorruptionHud::ScanAllowed() &&
         const_cast< CPlayer* >(player)->ObjectInScanningRange(framed, mgr);
     if (prompt != xPortCoPrompt) {
       xPortCoPrompt = prompt;
@@ -675,10 +693,7 @@ void CHudDecoInterfaceScan::UpdateScanDisplay(const CStateManager& mgr, float dt
       x254_flat_textpane_scanning->SetColor(
           CColor::White().WithAlphaOf(rstl::min_val(1.f, x238_scanningTextAlpha) * keep));
     }
-    if (x23c_scanBarAlpha > 0.f) {
-      x258_flat_basewidget_scanguage->SetColor(
-          CColor::White().WithAlphaOf(rstl::min_val(1.f, x23c_scanBarAlpha) * keep));
-    }
+    x258_flat_basewidget_scanguage->SetVisibility(false, kTM_Children);
   }
 #endif
 }

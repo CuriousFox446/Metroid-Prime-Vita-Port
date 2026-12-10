@@ -1629,6 +1629,10 @@ void CSamusHud::Update(float dt, const CStateManager& mgr, uint helmetVis, bool 
   }
   {
     PORT_ZONE_TIMED("HUD update: the frames' widgets");
+#ifdef TARGET_PC
+    // Round 7: the corruption-hud mod keeps scans from starting, and its icons out, while the hint shows.
+    PortCorruptionHud::SetHintShown(x598_base_basewidget_message->GetIsVisible());
+#endif
     x274_loadedFrmeBaseHud->Update(dt);
     if (x288_loadedSelectedHud != nullptr) {
       x288_loadedSelectedHud->Update(dt);

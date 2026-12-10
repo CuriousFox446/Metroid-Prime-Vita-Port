@@ -26,6 +26,12 @@ class CVector3f;
 // their depth axes (0x800d218c); the helmet's four lights show the battery (CHudHelmetInterface, BatteryLevel);
 // the missile meter takes Corruption's low and empty colours (CHudMissileInterface); the Morph Ball frame's boss
 // panel is filled (CSamusHud).
+//
+// Round 7 (test 132, the user's notes on test 131 with Corruption pictures): the scan reticle shows (its
+// models were never locked, so it never drew) with its hexagon's six progress bars (0x80297704); the scan
+// frame's two corner meters fill with the scan and go when it completes (Corruption's missile meter and its
+// mirror, 0x801c6e60), its two blink lights pulse meanwhile; the category icons spin (0x801c84a4) and stay
+// out while a hint shows (0x801c9874); no scan starts while a hint shows (0x801c6d94), lock-on still works.
 namespace PortCorruptionHud {
 // The selected visor frame, once loaded (CSamusHud::InitializeFrameGlueMutable); null detaches.
 void Attach(CGuiFrame* frame);
@@ -53,4 +59,13 @@ bool ScanHasPictures(const CStateManager& mgr);
 // 10%, else 0; 4 when there is no battery to read (the PS Vita's own reading, SDL's elsewhere). A system call:
 // read it every few seconds.
 int BatteryLevel();
+// Round 7: whether the base frame's hint (Prime's hint memo, basewidget_message) shows, set by CSamusHud
+// before each update.
+void SetHintShown(bool shown);
+// Whether a scan may start (CPlayer::UpdateScanningState): not while the Corruption HUD shows a hint, as
+// Corruption starts none while a transmission shows (0x801c6d94). Only the start: a scan under way goes on.
+bool ScanAllowed();
+// How far the scan of the scanning object (else the orbit target) has come, 0 to 1: the player's scanning
+// time over the scan's download time, 0 with neither (Corruption's reticle, 0x80297704).
+float ScanProgress(const CStateManager& mgr);
 } // namespace PortCorruptionHud

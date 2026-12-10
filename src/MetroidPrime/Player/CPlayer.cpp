@@ -2,6 +2,7 @@
 
 #include "port_profile.h"
 #include "port_console.h"
+#include "port_corruption_hud.h"
 #include "port_debug.h"
 #include "port_disc.h"
 #include "port_dread_samus_mod.h"
@@ -3263,7 +3264,9 @@ void CPlayer::UpdateScanningState(const CFinalInput& input, CStateManager& mgr, 
 
   switch (x3a8_scanState) {
   case kSS_NotScanning:
-    if (ValidateScanning(input, mgr)) {
+    // Port (round 7, the corruption-hud mod): no scan starts while its HUD shows a hint, as in
+    // Corruption (0x801c6d94); the lock-on is left alone.
+    if (ValidateScanning(input, mgr) && PortCorruptionHud::ScanAllowed()) {
       if (const CActor* act = TCastToConstPtr< CActor >(mgr.ObjectById(GetOrbitTargetId()))) {
         const CScannableObjectInfo* scanInfo = act->GetScannableObjectInfo();
         float scanTime = mgr.GetPlayerState()->GetScanTime(scanInfo->GetScannableObjectId());
