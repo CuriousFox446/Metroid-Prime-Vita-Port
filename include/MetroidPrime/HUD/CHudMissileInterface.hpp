@@ -2,6 +2,9 @@
 #define _CHUDMISSILEINTERFACE
 
 #include "Kyoto/Math/CTransform4f.hpp"
+#ifdef TARGET_PC
+#include "Kyoto/Graphics/CColor.hpp"
+#endif
 #include "MetroidPrime/HUD/CHudInterface.hpp"
 #include "rstl/pair.hpp"
 #include "types.h"
@@ -35,6 +38,7 @@ private:
   void UpdateVisibility(const CStateManager& mgr);
 #ifdef TARGET_PC
   void PortSetMissileMax();
+  void PortCorruptionColors(const CColor& group);
 #endif
 
   EHudType x0_hudType;
@@ -64,6 +68,13 @@ private:
   // Port: Corruption's capacity under the count, in a frame that has textpane_missilemax (the
   // corruption-hud mod), else null.
   CGuiTextPane* x78_port_textpane_missilemax;
+  // Port (round 6, the corruption-hud mod): Corruption's missile icon and divider (co_missileicon,
+  // co_missiledivider) and their own colours, the meter coloured by Corruption's low and empty rules
+  // (PortCorruptionColors); null in other frames.
+  CGuiWidget* x7c_port_coIcon;
+  CGuiWidget* x80_port_coDivider;
+  CColor x84_port_coIconColor;
+  CColor x88_port_coDividerColor;
 #endif
 };
 CHECK_SIZEOF(CHudMissileInterface, 0x78)

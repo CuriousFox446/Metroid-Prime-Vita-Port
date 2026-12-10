@@ -1,6 +1,5 @@
 #include "port_corruption_hud.h"
 
-#include "GuiSys/CGuiCamera.hpp"
 #include "GuiSys/CGuiFrame.hpp"
 #include "GuiSys/CGuiWidget.hpp"
 #include "Kyoto/CResFactory.hpp"
@@ -19,6 +18,12 @@
 
 #include <math.h>
 #include <cstdio>
+
+#if defined(__vita__)
+#include <psp2/power.h>
+#else
+#include <SDL3/SDL_power.h>
+#endif
 
 namespace PortCorruptionHud {
 namespace {
@@ -43,38 +48,18 @@ const float kScanSwing = 13.5f;   // the scan brackets' swing, degrees (0x8067fa
 const float kScanTime = 0.5f;     // closing in takes half of it, opening it all (TweakGui's time isn't stored)
 const float kDamageFade = 1.f;    // a lit damage arc fades over a second
 const float kDegrees = 3.14159265f / 180.f;
-// Round 5: the scan frame's corner chevrons, pulled in with the brackets, turn into "[" corners: fitted to
-// the user's Corruption screenshot (~/cohud/tools/chevfit.py, front faces 77%; Corruption's main.dol moves
-// no chevron, so this is the look, not its code): 65 degrees, 5 px out and 2 px apart (Vita pixels, a
-// 544-high screen), before the brackets' swing.
-const float kChevronTurn = 65.f;
-const float kChevronOut = 5.f;
-const float kChevronApart = 2.f;
-const float kScreenHeight = 544.f;
+// Round 6: the scan frame's four corner pieces as Corruption's code turns them (0x800d218c): about their own
+// depth axes by these angles times the corners' blend, in Corruption's list order (0x80577b40).
+const int kCornerCount = 4;
+const char* const kCornerNames[kCornerCount] = {"model_scanframerighttop", "model_scanframeleftbottom",
+                                                "model_scanframerightbottom", "model_scanframelefttop"};
+const float kCornerTurn[kCornerCount] = {-60.f, -60.f, 60.f, 60.f};
 
 struct Part {
   CGuiWidget* w;
   CTransform4f rest;
   CColor color;
   Part() : w(nullptr), rest(CTransform4f::Identity()), color(CColor::White()) {}
-};
-
-// A corner chevron: L(k) = parent_rest^-1 * T(P + k shift) * RotateY(k turn) * T(-P) * W_rest, its local
-// transform under its (swinging) parent, so the swing carries the turned corner as it carries the rest.
-struct Chevron {
-  CGuiWidget* w;
-  CTransform4f parentInv; // its parent's rest world transform, inverted (general: the frame is widened)
-  CTransform4f world;     // W_rest
-  CVector3f pivot;        // P, its rest origin
-  CVector3f shift;        // the move out, in world units
-  float turn;             // degrees, RotateY's sense (clockwise as seen for the left top)
-  Chevron()
-  : w(nullptr)
-  , parentInv(CTransform4f::Identity())
-  , world(CTransform4f::Identity())
-  , pivot(CVector3f::Zero())
-  , shift(CVector3f::Zero())
-  , turn(0.f) {}
 };
 
 // The category icons in the bottom corners (co_scanicon_l/r_*): the scan's logbook category once it is
@@ -87,7 +72,7 @@ struct State {
   Part lockL, lockR;
   Part damage[3];
   Part scanL, scanR, scanFrame;
-  Chevron chevron[4];
+  Part corner[kCornerCount];
   Part icon[2][kIconCount];
   Part xBracketL, xBracketR, xStripeL, xStripeR;
   Part xBracketModelL, xBracketModelR, xStripeModelL, xStripeModelR;
@@ -95,11 +80,19 @@ struct State {
   float lock;
   float red;
   float hit[3];
-  float scan;
+  float scanA;   // the brackets' blend (Corruption's x164)
+  float scanB;   // the corners' (x168)
   int iconShown;
   float xrayA, xrayV;
   State()
-  : frame(nullptr), lock(0.f), red(0.f), scan(0.f), iconShown(-1), xrayA(0.f), xrayV(0.f) {
+  : frame(nullptr)
+  , lock(0.f)
+  , red(0.f)
+  , scanA(0.f)
+  , scanB(0.f)
+  , iconShown(-1)
+  , xrayA(0.f)
+  , xrayV(0.f) {
     hit[0] = hit[1] = hit[2] = 0.f;
   }
 };
@@ -124,37 +117,6 @@ int CategoryIcon(int category) {
   default:
     return kIconGeneric;
   }
-}
-
-void FindChevron(CGuiFrame* frame, const char* name, bool left, bool top, Chevron& c) {
-  c.w = frame->FindWidget(name);
-  if (c.w == nullptr) {
-    return;
-  }
-  const CGuiCamera* camera = frame->GetFrameCamera();
-  const float fov = camera != nullptr ? camera->GetParms().perspective.fov : 65.f;
-  const float camY = camera != nullptr ? camera->GetWorldPosition().GetY() : -20.f;
-  c.world = c.w->GetWorldTransform();
-  const CGuiObject* parent = c.w->GetParent();
-  c.parentInv = parent != nullptr ? parent->GetWorldTransform().GetInverse() : CTransform4f::Identity();
-  c.pivot = c.world.GetTranslation();
-  // World units a screen pixel spans at the chevron's depth.
-  const float upp = 2.f * (c.pivot.GetY() - camY) * tanf(0.5f * fov * kDegrees) / kScreenHeight;
-  const float dx = left ? -kChevronOut : kChevronOut;
-  const float dy = top ? -kChevronApart : kChevronApart; // screen y runs down
-  c.shift = CVector3f(dx * upp, 0.f, -dy * upp);
-  c.turn = left == top ? kChevronTurn : -kChevronTurn;
-}
-
-void PoseChevron(const Chevron& c, float k) {
-  if (c.w == nullptr) {
-    return;
-  }
-  const CVector3f at = c.pivot + c.shift * k;
-  const CTransform4f turned = CTransform4f::Translate(at) *
-                              CTransform4f::RotateY(CRelAngle(c.turn * k * kDegrees)) *
-                              CTransform4f::Translate(-c.pivot.GetX(), -c.pivot.GetY(), -c.pivot.GetZ());
-  c.w->SetLocalTransform(c.parentInv * turned * c.world);
 }
 
 bool Find(CGuiFrame* frame, const char* name, Part& part) {
@@ -190,6 +152,8 @@ float Ease(float t) { return t * t * (3.f - 2.f * t); }
 
 CTransform4f RotZ(float degrees) { return CTransform4f::RotateZ(CRelAngle(degrees * kDegrees)); }
 
+CTransform4f RotY(float degrees) { return CTransform4f::RotateY(CRelAngle(degrees * kDegrees)); }
+
 CTransform4f ScaleXZ(float k) { return CTransform4f::Scale(k, 1.f, k); }
 
 } // namespace
@@ -212,11 +176,10 @@ void Attach(CGuiFrame* frame) {
   const bool scan = Find(frame, "basewidget_scanframe_left", s.scanL) &
                     Find(frame, "basewidget_scanframe_right", s.scanR);
   Find(frame, "model_scanframe", s.scanFrame);
-  // Round 5: the chevrons at the parts' rest (the frame as loaded), and the category icons, hidden.
-  FindChevron(frame, "model_scanframelefttop", true, true, s.chevron[0]);
-  FindChevron(frame, "model_scanframeleftbottom", true, false, s.chevron[1]);
-  FindChevron(frame, "model_scanframerighttop", false, true, s.chevron[2]);
-  FindChevron(frame, "model_scanframerightbottom", false, false, s.chevron[3]);
+  // Round 6: the corner pieces at their rest (the frame as loaded); round 5: the category icons, hidden.
+  for (int i = 0; i < kCornerCount; ++i) {
+    Find(frame, kCornerNames[i], s.corner[i]);
+  }
   int icons = 0;
   for (int side = 0; side < 2; ++side) {
     for (int i = 0; i < kIconCount; ++i) {
@@ -245,14 +208,14 @@ void Attach(CGuiFrame* frame) {
     s = State();
     return;
   }
-  int chevrons = 0;
-  for (int i = 0; i < 4; ++i) {
-    chevrons += s.chevron[i].w != nullptr ? 1 : 0;
+  int corners = 0;
+  for (int i = 0; i < kCornerCount; ++i) {
+    corners += s.corner[i].w != nullptr ? 1 : 0;
   }
   std::fprintf(stderr,
-               "[cohud] Corruption HUD parts: lock-on %s, damage arcs %d, scan brackets %s (chevrons %d, icons %d), "
+               "[cohud] Corruption HUD parts: lock-on %s, damage arcs %d, scan brackets %s (corners %d, icons %d), "
                "X-ray scope %s\n",
-               lock ? "yes" : "no", arcs, scan ? "yes" : "no", chevrons, icons, xray ? "yes" : "no");
+               lock ? "yes" : "no", arcs, scan ? "yes" : "no", corners, icons, xray ? "yes" : "no");
   // As Corruption starts them: brackets out and hidden, arcs dark, the X-ray scope fading in.
   if (lock) {
     s.lockL.w->SetVisibility(false, kTM_Children);
@@ -325,21 +288,33 @@ void Update(float dt, const CStateManager& mgr) {
     }
   }
 
-  // Scan (0x800d218c): while a target is scanned the brackets close in (left -13.5, right +13.5 degrees at
-  // the full blend) and the middle frame fades; the blend rises in half the time it falls. Round 5 (the
-  // user's choice): only a scan with pictures pulls the frame in, its corner chevrons turning into "["
-  // corners with the blend.
+  // Scan (0x800d218c), on every scan (round 6; round 5 pulled the frame in only for scans with pictures):
+  // a, the brackets' blend, and b, the corners'. While a scan runs (scanning, or complete with the button
+  // still held) a rises over half of kScanTime, then b over the next half; with none, a falls over kScanTime
+  // and b is set a step below a, so the corners turn back with the brackets (a scan given up before the
+  // brackets close turns them part way at once and back: Corruption's code). The left bracket turns -13.5a
+  // degrees and the right +13.5a about their pivots, the middle frame fades by a, and each corner turns about
+  // its own depth axis by its angle times b (their parents carry them with the brackets).
   if (s.scanL.w != nullptr) {
     const CPlayer::EPlayerScanState scanState = player.GetPlayerScanState();
     const bool scanning =
         scanState == CPlayer::kSS_Scanning || scanState == CPlayer::kSS_ScanComplete;
-    const bool pull = scanning && ScanHasPictures(mgr);
-    s.scan = Approach(s.scan, pull ? 1.f : 0.f, (pull ? 2.f : 1.f) * dt / kScanTime);
-    Pose(s.scanL, RotZ(-kScanSwing * s.scan));
-    Pose(s.scanR, RotZ(kScanSwing * s.scan));
-    Fade(s.scanFrame, 1.f - s.scan);
-    for (int i = 0; i < 4; ++i) {
-      PoseChevron(s.chevron[i], s.scan);
+    if (scanning) {
+      const float step = dt / (0.5f * kScanTime);
+      s.scanA = s.scanA + step < 1.f ? s.scanA + step : 1.f;
+      if (s.scanA == 1.f) {
+        s.scanB = s.scanB + step < 1.f ? s.scanB + step : 1.f;
+      }
+    } else {
+      const float step = dt / kScanTime;
+      s.scanA = s.scanA - step > 0.f ? s.scanA - step : 0.f;
+      s.scanB = s.scanA - step > 0.f ? s.scanA - step : 0.f;
+    }
+    Pose(s.scanL, RotZ(-kScanSwing * s.scanA));
+    Pose(s.scanR, RotZ(kScanSwing * s.scanA));
+    Fade(s.scanFrame, 1.f - s.scanA);
+    for (int i = 0; i < kCornerCount; ++i) {
+      Pose(s.corner[i], RotY(kCornerTurn[i] * s.scanB));
     }
   }
 
@@ -412,6 +387,24 @@ bool ScanAssets() {
 }
 
 bool IsCorruptionFrame(CGuiFrame& frame) { return frame.FindWidget("basewidget_corruption") != nullptr; }
+
+int BatteryLevel() {
+  int percent = -1;
+#if defined(__vita__)
+  percent = scePowerGetBatteryLifePercent(); // negative: an error
+#else
+  int seconds = 0;
+  const SDL_PowerState state = SDL_GetPowerInfo(&seconds, &percent);
+  if (state != SDL_POWERSTATE_ON_BATTERY && state != SDL_POWERSTATE_CHARGING &&
+      state != SDL_POWERSTATE_CHARGED) {
+    percent = -1;
+  }
+#endif
+  if (percent < 0) {
+    return 4;
+  }
+  return percent > 75 ? 4 : percent > 50 ? 3 : percent > 25 ? 2 : percent > 10 ? 1 : 0;
+}
 
 void SetScanFrame(TUniqueId target, float fade) {
   sScanTarget = target;

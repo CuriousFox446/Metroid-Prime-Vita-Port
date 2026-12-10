@@ -18,8 +18,14 @@ class CVector3f;
 // already scanned and blue when something hasn't been scanned before"): with the mod's scan reticle models
 // present the scan visor draws Corruption's ring and corner brackets (CCompoundTargetReticle), outlines the
 // scannable objects over a greyed world (CPlayerVisor), prompts "Press [L] to Scan"
-// (CHudDecoInterfaceScan) and shows the category icons in the bottom corners; the side panels and the
-// frame's pull-in open only for scans with pictures (the user's choice).
+// (CHudDecoInterfaceScan) and shows the category icons in the bottom corners; the side panels open only for
+// scans with pictures (the user's choice).
+//
+// Round 6 (test 131): the scan frame closes as Corruption's code closes it, on every scan (the user: "scanning
+// some objects don't do the scan animation"): the brackets, then the four corner pieces turning 60 degrees about
+// their depth axes (0x800d218c); the helmet's four lights show the battery (CHudHelmetInterface, BatteryLevel);
+// the missile meter takes Corruption's low and empty colours (CHudMissileInterface); the Morph Ball frame's boss
+// panel is filled (CSamusHud).
 namespace PortCorruptionHud {
 // The selected visor frame, once loaded (CSamusHud::InitializeFrameGlueMutable); null detaches.
 void Attach(CGuiFrame* frame);
@@ -41,6 +47,10 @@ void SetScanFrame(TUniqueId target, float fade);
 TUniqueId ScanFrameTarget();
 float ScanFrameFade();
 // Whether the scan in progress (the player's scanning object) has pictures: only those open the side
-// panels and pull the frame in.
+// panels.
 bool ScanHasPictures(const CStateManager& mgr);
+// The battery as Corruption's helmet shows the Wii Remote's: 4 above 75%, 3 above 50%, 2 above 25%, 1 above
+// 10%, else 0; 4 when there is no battery to read (the PS Vita's own reading, SDL's elsewhere). A system call:
+// read it every few seconds.
+int BatteryLevel();
 } // namespace PortCorruptionHud

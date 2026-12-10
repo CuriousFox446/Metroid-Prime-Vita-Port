@@ -264,6 +264,15 @@ void CSamusHud::InitializeFrameGlueMutable(const CStateManager& mgr) {
     bool hasBombs = state.HasPowerUp(CPlayerState::kIT_MorphBallBombs);
     bool pbReady = ballGun.IsPowerBombReady() &&
                    mgr.GetPlayer()->GetMorphballTransitionState() == CPlayer::kMS_Morphed;
+#ifdef TARGET_PC
+    // Port (round 6, the corruption-hud mod): Corruption's Morph Ball frame has the boss's panel too
+    // (its group, bar and name); Prime's has none.
+    if (x288_loadedSelectedHud->FindWidget("basewidget_bossenergystuff") != nullptr &&
+        x288_loadedSelectedHud->FindWidget("energybart01_bossbar") != nullptr &&
+        x288_loadedSelectedHud->FindWidget("textpane_boss") != nullptr) {
+      x2b4_bossEnergyIntf = rs_new CHudBossEnergyInterface(*x288_loadedSelectedHud);
+    } else
+#endif
     x2b4_bossEnergyIntf = nullptr;
     x2b0_ballIntf = rs_new CHudBallInterface(*x288_loadedSelectedHud, powerBombs, capacity, bombs,
                                              pbReady, hasBombs);

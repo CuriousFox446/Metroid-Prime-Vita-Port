@@ -2,6 +2,9 @@
 #define _CHUDHELMETINTERFACE
 
 #include "Kyoto/Math/CMatrix3f.hpp"
+#ifdef TARGET_PC
+#include "Kyoto/Graphics/CColor.hpp"
+#endif
 #include "types.h"
 
 class CGuiFrame;
@@ -40,6 +43,16 @@ private:
   CGuiWidget* x48_BaseWidget_Helmet;
   CGuiWidget* x4c_BaseWidget_Glow;
   CGuiWidget* x50_BaseWidget_HelmetLight;
+#ifdef TARGET_PC
+  // Port (the corruption-hud mod, round 6): Corruption's four battery lights, co_battery1-4 from the
+  // left, showing the battery as Corruption's show the Wii Remote's (PortShowBattery); null in other
+  // helmets.
+  void PortShowBattery();
+  CGuiWidget* x54_port_battery[4];
+  CColor x64_port_batteryColor; // co_battery1's own colour
+  float x68_port_batteryTimer;  // seconds to the next reading
+  int x6c_port_batteryLevel;    // PortCorruptionHud::BatteryLevel's 0-4
+#endif
 };
 CHECK_SIZEOF(CHudHelmetInterface, 0x54)
 

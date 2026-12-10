@@ -7930,3 +7930,40 @@ models present (PortCorruptionHud::ScanAssets) or in the mod's frame (basewidget
   slide, and show only for scans with pictures; "Press [L] to Scan" on the status line while a scannable is
   framed in range with nothing locked or shown there; the status line and the scan bar fade out while the
   scan's text box is up.
+
+## 0.46.0 test 131: Corruption's battery lights, missile meter, scan corners and Morph Ball boss bar (2026-12-10)
+
+The user's notes on the corruption-hud mod's round 5, with six pictures of Corruption: "missing the 4
+little light bars on top of the helmet hud and there is no rocket meter based on how man rockets you have
+and it'll go down the more you use it and will start flashing when you're running out and stays red when
+you run out", the scan visor's four corner pieces, the Morph Ball HUD and the boss bars; and on test 130:
+"scanning some objects don't do the scan animation". The mod's round 6 adds Corruption's battery lights to
+the helmet (co_battery1-4), names the missile corner's icon and divider (co_missileicon,
+co_missiledivider), brings Corruption's Morph Ball frame (BF687554, orthographic) with its boss panel,
+moves the hint's pieces to the message box's depth and makes the missile meter's fill pale. Without the
+mod nothing changes.
+
+- PortCorruptionHud: the scan frame closes on every scan, as Corruption's code closes it (0x800d218c): a,
+  the brackets' blend, rises over half of kScanTime while a scan runs (scanning, or complete with the
+  button held), then b, the corners', over the next half; with none, a falls over kScanTime and b is set a
+  step below a (Corruption's own: a scan given up before the brackets close turns the corners part way at
+  once, then back). The brackets turn -/+13.5a degrees and the middle frame fades by a as before; the four
+  corner pieces turn about their own depth axes (RotateY, 0x803de538) by -60b (right top, left bottom) or
+  +60b (right bottom, left top), Corruption's list order (0x80577b40), carried by the brackets. Round 5's
+  fitted corner move (65 degrees, 5 px out, 2 px apart: main.dol was thought not to move them) and its
+  pull-in only for scans with pictures are gone; the side panels still show only for scans with pictures.
+- CHudHelmetInterface (TARGET_PC): a helmet with co_battery1-4 shows the battery as Corruption's shows the
+  Wii Remote's: max(level, 1) lights lit from the left, the first yellow (1, 1, 0) at level 1 and red
+  (1, 0, 0) at 0, its own colour above. The level comes from PortCorruptionHud::BatteryLevel every 5
+  seconds (scePowerGetBatteryLifePercent on the Vita, SDL_GetPowerInfo elsewhere): 4 above 75%, 3 above
+  50%, 2 above 25%, 1 above 10%, else 0; 4 with no battery to read. It is applied after the glow's
+  visibility (which shows all four every frame).
+- CHudMissileInterface (TARGET_PC): with co_missileicon and co_missiledivider in the frame, Corruption's
+  meter colours (0x801bf350). Low while 0 < count <= capacity / 5: the icon, the divider, the count, the
+  capacity and the meter's empty part lerp toward orange (247, 165, 98) by (1 + sin(2 pi t / 1.5)) / 2.
+  With none left (and a launcher) the icon, the numbers and the empty part are red (253, 82, 79), the
+  divider as it is. The group is drawn white meanwhile and each part starts from the look Prime's group
+  colour gives it. The digits' glyphs are white and their panes carry the colour, so the pulse never lays
+  the text out again.
+- CSamusHud (TARGET_PC): a Morph Ball frame with basewidget_bossenergystuff, energybart01_bossbar and
+  textpane_boss gets the boss energy interface; Prime's ball frame has none.

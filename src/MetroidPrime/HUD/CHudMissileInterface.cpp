@@ -20,6 +20,7 @@
 #ifdef TARGET_PC
 #include "MetroidPrime/HUD/CSamusHud.hpp"
 #include "port_disc.h"
+#include <math.h>
 #include <wchar.h>
 #endif
 
@@ -117,6 +118,14 @@ CHudMissileInterface::CHudMissileInterface(CGuiFrame& hud, int capacity, int mis
 #ifdef TARGET_PC
   x78_port_textpane_missilemax =
       static_cast< CGuiTextPane* >(hud.FindWidget(rstl::string_l("textpane_missilemax")));
+  x7c_port_coIcon = hud.FindWidget(rstl::string_l("co_missileicon"));
+  x80_port_coDivider = hud.FindWidget(rstl::string_l("co_missiledivider"));
+  if (x7c_port_coIcon == nullptr || x80_port_coDivider == nullptr) {
+    x7c_port_coIcon = nullptr;
+    x80_port_coDivider = nullptr;
+  }
+  x84_port_coIconColor = x7c_port_coIcon ? x7c_port_coIcon->GetColor() : CColor::White();
+  x88_port_coDividerColor = x80_port_coDivider ? x80_port_coDivider->GetColor() : CColor::White();
 #endif
   x58_27_hasArrows = x6c_model_missilearrowup && x70_model_missilearrowdown;
   x58_28_notXRay = type != kHT_XRay;
@@ -139,6 +148,16 @@ CHudMissileInterface::CHudMissileInterface(CGuiFrame& hud, int capacity, int mis
       x78_port_textpane_missilemax->SetDepthTest(false);
     }
     PortSetMissileMax();
+  }
+  // Round 6: with Corruption's icon the digits' glyphs are white and their panes carry the colour
+  // (PortCorruptionColors), which changes every frame while low without laying the text out again.
+  if (x7c_port_coIcon) {
+    x60_textpane_missiledigits->TextSupport().SetFontColor(CColor::White());
+    x60_textpane_missiledigits->SetColor(gpTweakGuiColors->GetMissileDigitsFont());
+    if (x78_port_textpane_missilemax) {
+      x78_port_textpane_missilemax->TextSupport().SetFontColor(CColor::White());
+      x78_port_textpane_missilemax->SetColor(gpTweakGuiColors->GetMissileDigitsFont());
+    }
   }
 #endif
   x74_basewidget_missileicon->SetColor(gpTweakGuiColors->GetMissileIconColorInactive());
@@ -173,6 +192,47 @@ void CHudMissileInterface::SetMissileCapacity(int capacity) {
 }
 
 #ifdef TARGET_PC
+// Port (round 6, the corruption-hud mod): Corruption's missile meter colours (0x801bf350). Low while
+// 0 < count <= a fifth of the capacity: the icon, the divider, the count, the capacity and the meter's
+// empty part pulse toward orange by (1 + sin(2 pi t / 1.5)) / 2; with none left (and a launcher) the
+// icon, the count, the capacity and the empty part are red, the divider as it is. Corruption colours the
+// parts themselves, so the group is drawn white meanwhile and each part starts from the look Prime's
+// group colour (group) gives it.
+void CHudMissileInterface::PortCorruptionColors(const CColor& group) {
+  static const CColor kOrange(247.f / 255.f, 165.f / 255.f, 98.f / 255.f, 1.f);
+  static const CColor kRed(253.f / 255.f, 82.f / 255.f, 79.f / 255.f, 1.f);
+  const bool none = x4_missileCapacity > 0 && x8_numMissiles <= 0;
+  const bool low = x8_numMissiles > 0 && float(x8_numMissiles) <= 0.2f * float(x4_missileCapacity);
+  const CColor& digitsFont = gpTweakGuiColors->GetMissileDigitsFont();
+  const CColor& empty = gpTweakGuiColors->GetMissileBarEmpty();
+  if (!low && !none) {
+    // Prime's look: the group's colour over the parts' own.
+    x7c_port_coIcon->SetColor(x84_port_coIconColor);
+    x80_port_coDivider->SetColor(x88_port_coDividerColor);
+    x60_textpane_missiledigits->SetColor(digitsFont);
+    if (x78_port_textpane_missilemax) {
+      x78_port_textpane_missilemax->SetColor(digitsFont);
+    }
+    x64_energybart01_missilebar->SetEmptyColor(empty);
+    return;
+  }
+  const CColor icon = CColor::Modulate(group, x84_port_coIconColor);
+  const CColor divider = CColor::Modulate(group, x88_port_coDividerColor);
+  const CColor digits = CColor::Modulate(group, digitsFont);
+  x74_basewidget_missileicon->SetColor(CColor::White());
+  const float phase = CMath::ModF(CGraphics::GetSecondsMod900(), 1.5f) / 1.5f;
+  const float f = low ? 0.5f * (1.f + sinf(6.2831853f * phase)) : 1.f;
+  const CColor target = low ? kOrange : kRed;
+  x7c_port_coIcon->SetColor(CColor::Lerp(icon, target, f));
+  x80_port_coDivider->SetColor(low ? CColor::Lerp(divider, kOrange, f) : divider);
+  const CColor text = CColor::Lerp(digits, target, f);
+  x60_textpane_missiledigits->SetColor(text);
+  if (x78_port_textpane_missilemax) {
+    x78_port_textpane_missilemax->SetColor(text);
+  }
+  x64_energybart01_missilebar->SetEmptyColor(CColor::Lerp(empty, target, f));
+}
+
 // Port (the corruption-hud mod): Corruption writes the capacity as it writes the count, two digits at
 // least ("05" over "05").
 void CHudMissileInterface::PortSetMissileMax() {
@@ -296,6 +356,11 @@ void CHudMissileInterface::Update(float dt, const CStateManager& mgr) {
     const CColor color = CColor::Add(gpTweakGuiColors->GetMissileIconColorInactive(), addColor);
     x74_basewidget_missileicon->SetColor(color);
   }
+#ifdef TARGET_PC
+  if (x7c_port_coIcon) {
+    PortCorruptionColors(x74_basewidget_missileicon->GetColor());
+  }
+#endif
   x50_missileIconAltDeplete = rstl::max_val(0.f, x50_missileIconAltDeplete - dt);
   x64_energybart01_missilebar->SetMaxEnergy(x4_missileCapacity);
   x64_energybart01_missilebar->SetCurrEnergy(x8_numMissiles, CAuiEnergyBarT01::kSM_Normal);

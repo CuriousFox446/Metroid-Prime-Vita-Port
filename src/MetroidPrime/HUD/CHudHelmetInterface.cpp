@@ -6,6 +6,15 @@
 #include "MetroidPrime/Tweaks/CTweakGuiColors.hpp"
 #include "rstl/string.hpp"
 
+#ifdef TARGET_PC
+#include "port_corruption_hud.h"
+
+#include <stdio.h>
+
+// The battery is read this often, in seconds.
+static const float skPortBatteryPeriod = 5.f;
+#endif
+
 static const char skPivotWidgetName[] = "BaseWidget_Pivot";
 static const char skHelmetWidgetName[] = "BaseWidget_Helmet";
 static const char skGlowWidgetName[] = "BaseWidget_Glow";
@@ -28,6 +37,22 @@ CHudHelmetInterface::CHudHelmetInterface(CGuiFrame& frame)
   x24_pivotPosition = x44_BaseWidget_Pivot->GetIdleXform().GetTranslation();
   x50_BaseWidget_HelmetLight->SetColor(gpTweakGuiColors->GetHelmetLightColor());
 #ifdef TARGET_PC
+  // The battery lights when all four are there.
+  bool battery = true;
+  for (int i = 0; i < 4; ++i) {
+    char name[16];
+    sprintf(name, "co_battery%d", i + 1);
+    x54_port_battery[i] = frame.FindWidget(rstl::string_l(name));
+    battery = battery && x54_port_battery[i] != nullptr;
+  }
+  if (!battery) {
+    for (int i = 0; i < 4; ++i) {
+      x54_port_battery[i] = nullptr;
+    }
+  }
+  x64_port_batteryColor = battery ? x54_port_battery[0]->GetColor() : CColor::White();
+  x68_port_batteryTimer = skPortBatteryPeriod;
+  x6c_port_batteryLevel = battery ? PortCorruptionHud::BatteryLevel() : 4;
   // Below 4:3 the shell and its glass would slide by their own heights and come apart.
   frame.SetSpreadSlideTree(x48_BaseWidget_Helmet);
   frame.SetSpreadSlideTree(x4c_BaseWidget_Glow);
@@ -50,7 +75,28 @@ void CHudHelmetInterface::UpdateVisibility() {
   const bool glow = x3c_26_glowVisibleDebug && x3c_27_glowVisibleGame;
   x48_BaseWidget_Helmet->SetVisibility(helmet, kTM_Children);
   x4c_BaseWidget_Glow->SetVisibility(glow, kTM_Children);
+#ifdef TARGET_PC
+  PortShowBattery();
+#endif
 }
+
+#ifdef TARGET_PC
+// Corruption's battery gauge: max(level, 1) lights lit from the left, the first yellow at level 1 and
+// red at 0 (its own colour above). After the glow's visibility, which shows all four.
+void CHudHelmetInterface::PortShowBattery() {
+  if (x54_port_battery[0] == nullptr) {
+    return;
+  }
+  const bool glow = x3c_26_glowVisibleDebug && x3c_27_glowVisibleGame;
+  const int lit = x6c_port_batteryLevel > 1 ? x6c_port_batteryLevel : 1;
+  for (int i = 0; i < 4; ++i) {
+    x54_port_battery[i]->SetIsVisible(glow && i < lit);
+  }
+  x54_port_battery[0]->SetColor(x6c_port_batteryLevel == 1   ? CColor(1.f, 1.f, 0.f, 1.f)
+                                : x6c_port_batteryLevel == 0 ? CColor(1.f, 0.f, 0.f, 1.f)
+                                                             : x64_port_batteryColor);
+}
+#endif
 
 void CHudHelmetInterface::UpdateCameraDebugSettings(float fov, float y, float z) {
   CGuiCamera::UCameraParms parms = x40_camera->GetParms();
@@ -76,6 +122,19 @@ void CHudHelmetInterface::SetHudLagOffset(const CVector3f& offset) {
 }
 
 void CHudHelmetInterface::Update(float dt) {
+#ifdef TARGET_PC
+  if (x54_port_battery[0] != nullptr) {
+    x68_port_batteryTimer -= dt;
+    if (x68_port_batteryTimer <= 0.f) {
+      x68_port_batteryTimer = skPortBatteryPeriod;
+      const int level = PortCorruptionHud::BatteryLevel();
+      if (level != x6c_port_batteryLevel) {
+        x6c_port_batteryLevel = level;
+        PortShowBattery();
+      }
+    }
+  }
+#endif
   if (x3c_28_hudLagDirty) {
     x3c_28_hudLagDirty = false;
     x44_BaseWidget_Pivot->SetIdleXform(
