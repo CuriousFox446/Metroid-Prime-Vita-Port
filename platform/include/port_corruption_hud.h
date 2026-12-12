@@ -45,6 +45,10 @@ void OnDamage(const CVector3f& position, const CStateManager& mgr);
 // True while the mod's scan reticle models (CMDL 434F5300 ring, 434F5301 bracket, 434F5302 progress) are
 // loadable: the scan visor is then Corruption's.
 bool ScanAssets();
+// Round 11 (test 133): true while the mod's next-target and lock-on models (CMDL 434F5303 arm, 434F5304 base,
+// 434F5305 brackets, 434F5306 tech) are loadable: the targeting reticle then draws Corruption's arms and
+// lock-on (CCompoundTargetReticle) in place of Prime's next-target and lock-on groups.
+bool LockAssets();
 // True for a frame the mod built (it carries basewidget_corruption).
 bool IsCorruptionFrame(CGuiFrame& frame);
 // The target the scan reticle frames and how far its brackets are in (CCompoundTargetReticle's

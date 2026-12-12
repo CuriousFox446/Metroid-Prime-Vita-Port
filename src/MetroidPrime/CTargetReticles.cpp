@@ -235,6 +235,20 @@ CCompoundTargetReticle::CCompoundTargetReticle(const CStateManager& mgr)
     x3ec_scanBracket.Lock();
     x3f8_scanProgress.Lock();
   }
+  // Round 11 (test 133): the mod's next-target and lock-on models in Trilogy's slots, cached as Trilogy's
+  // (four small models; the user: "change the target reticle and the lock-on target reticle (not the
+  // crossair)").
+  if (!xPortTri && PortCorruptionHud::LockAssets()) {
+    xPortCoLock = true;
+    x3a4_lockArm = gpSimplePool->GetObj(SObjectTag('CMDL', static_cast< CAssetId >(0x434F5303)));
+    x3c8_lockBase = gpSimplePool->GetObj(SObjectTag('CMDL', static_cast< CAssetId >(0x434F5304)));
+    x3bc_lockBrackets = gpSimplePool->GetObj(SObjectTag('CMDL', static_cast< CAssetId >(0x434F5305)));
+    x3b0_lockTech = gpSimplePool->GetObj(SObjectTag('CMDL', static_cast< CAssetId >(0x434F5306)));
+    x3a4_lockArm.ForceCache();
+    x3c8_lockBase.ForceCache();
+    x3bc_lockBrackets.ForceCache();
+    x3b0_lockTech.ForceCache();
+  }
 #endif
 }
 
@@ -309,6 +323,10 @@ void CCompoundTargetReticle::Update(float dt, const CStateManager& mgr) {
       PortTriUpdateScanPointer(mgr);
     }
     PortTriUpdateScan(dt, mgr);
+  }
+  if (xPortCoLock) {
+    // The mod's lock-on and next-target arms (Trilogy's update, before the GameCube groups as there).
+    PortTriUpdateLock(dt, mgr);
   }
 #endif
   UpdateCurrLockOnGroup(dt, mgr);
@@ -771,12 +789,23 @@ void CCompoundTargetReticle::Draw(const CStateManager& mgr, bool hideLockon) con
 #endif
       {
 #ifdef TARGET_PC
+      if (xPortCoLock) {
+        // Round 11 (test 133): the mod's arms and lock-on, as Trilogy draws them (bypassing x28 there), in
+        // place of GameCube's lock-on and next-target groups. The next-target arms stand in for GameCube's
+        // seeker and X-ray and thermal reticles, so the secondary crosshairs setting hides them as it hides
+        // those; in the scan visor the scan ring frames the target instead.
+        PortTriDrawNext(rot, camXf, mgr, x20_prevState != kRS_Scan && PortDebug::SecondaryCrosshairs());
+        PortTriDrawLocked(rot, camXf);
+      } else {
       // Round 5: the mod's scan visor shows Corruption's ring and brackets alone, without Prime's lock
       // confirm on the scanned target.
       if (!(xPortCoScan && x20_prevState == kRS_Scan))
 #endif
       DrawCurrLockOnGroup(rot, mgr);
       DrawNextLockOnGroup(rot, mgr);
+#ifdef TARGET_PC
+      }
+#endif
       DrawOrbitZoneGroup(rot, mgr);
 #ifdef TARGET_PC
       if (xPortCoScan) {
@@ -2112,8 +2141,6 @@ bool CCompoundTargetReticle::PortTriOffScreen(const CStateManager& mgr) {
 void CCompoundTargetReticle::PortTriUpdateCombat(float dt, const CStateManager& mgr) {
   using PortTriReticle::Clamp;
   const CPlayer& player = *mgr.GetPlayer();
-  const CTransform4f cam = PortReticleCameraXf(mgr);
-  const CVector3f eye = cam.GetTranslation();
   const float d = (xPortTriPointerPos - player.GetTranslation()).Magnitude();
   x274_aimArmScale = PortTriReticle::ScaleStep(x274_aimArmScale, PortTriReticle::ArmResponse(d));
   x278_aimCenterScale = PortTriReticle::ScaleStep(x278_aimCenterScale, PortTriReticle::CentreResponse(d));
@@ -2149,9 +2176,27 @@ void CCompoundTargetReticle::PortTriUpdateCombat(float dt, const CStateManager& 
     x254_aimArmColor = x25c_aimCenterColor = skTriScanOverrideColor;
   }
 
+  PortTriUpdateLock(dt, mgr);
+  // fn_80235D18: update-count threshold, not an elapsed-time threshold. The
+  // port counts 60 Hz updates, so it holds at other sim rates and adaptive.
+  if (PortTriOffScreen(mgr)) {
+    if ((x388_triOffScreenTicks += PortDebug::TickFrames()) > 300.f) {
+      x384_triOffScreenTime += dt;
+      if (x384_triOffScreenTime > 2.5f) x384_triOffScreenTime -= 2.5f;
+    }
+  } else { x388_triOffScreenTicks = 0; x384_triOffScreenTime = 0.f; }
+}
+
+// fn_8023AC48, fn_8023B228: Trilogy's next-target and locked groups (PortTriUpdateCombat's middle, in its
+// order); round 11 (test 133) runs it alone for the corruption-hud mod's arms on a GameCube disc.
+void CCompoundTargetReticle::PortTriUpdateLock(float dt, const CStateManager& mgr) {
+  using PortTriReticle::Clamp;
+  const CPlayer& player = *mgr.GetPlayer();
+  const CTransform4f cam = PortReticleCameraXf(mgr);
+  const CVector3f eye = cam.GetTranslation();
   // fn_8023AC48: next-target projection and direction interpolation, in write order.
   const TUniqueId next = player.GetOrbitNextTargetId();
-  actor = TCastToConstPtr< CActor >(mgr.GetObjectById(next));
+  const CActor* actor = TCastToConstPtr< CActor >(mgr.GetObjectById(next));
   const CVector3f world = actor ? actor->GetOrbitPosition(mgr) : x2c0_triNextWorld;
   if (next != kInvalidUniqueId && next != x27c_triNext) {
     if (x2a0_triNextAlpha == 0.f) x2e4_triNextFrom = world;
@@ -2183,10 +2228,15 @@ void CCompoundTargetReticle::PortTriUpdateCombat(float dt, const CStateManager& 
   x27c_triNext = next;
   x28c_triNextAngle += dt * 120.f * (M_PIF / 180.f);
 
-  // fn_8018292C: release raw bit == lock hold outside Grapple, OR radial latch.
-  const bool held = PortTriReticle::LockHeld(
-      ControlMapper::GetDigitalInput(ControlMapper::kC_OrbitObject, mgr.GetFinalInput()),
-      player.GetOrbitState() == CPlayer::kOS_Grapple, PortRadial::LatchActive());
+  // fn_8018292C: release raw bit == lock hold outside Grapple, OR radial latch. On a GameCube disc (the
+  // mod's arms) the hold is GameCube's own: any of the three orbit commands (CPlayerOrbit.cpp's
+  // UpdateOrbitInput).
+  const CFinalInput& input = mgr.GetFinalInput();
+  const bool orbitHeld = ControlMapper::GetDigitalInput(ControlMapper::kC_OrbitObject, input) ||
+                         (!xPortTri && (ControlMapper::GetDigitalInput(ControlMapper::kC_OrbitClose, input) ||
+                                        ControlMapper::GetDigitalInput(ControlMapper::kC_OrbitFar, input)));
+  const bool held = PortTriReticle::LockHeld(orbitHeld, player.GetOrbitState() == CPlayer::kOS_Grapple,
+                                             PortRadial::LatchActive());
   const TUniqueId locked = player.GetOrbitTargetId();
   const bool has = locked != kInvalidUniqueId;
   const bool release = !has && held;
@@ -2241,14 +2291,6 @@ void CCompoundTargetReticle::PortTriUpdateCombat(float dt, const CStateManager& 
       Clamp(x304_triLockAlpha - dt * (200.f / 255.f) / 3.5f, .35f, 200.f / 255.f) : 200.f / 255.f;
   x34c_triRelease = release;
   x2f0_triLocked = locked;
-  // fn_80235D18: update-count threshold, not an elapsed-time threshold. The
-  // port counts 60 Hz updates, so it holds at other sim rates and adaptive.
-  if (PortTriOffScreen(mgr)) {
-    if ((x388_triOffScreenTicks += PortDebug::TickFrames()) > 300.f) {
-      x384_triOffScreenTime += dt;
-      if (x384_triOffScreenTime > 2.5f) x384_triOffScreenTime -= 2.5f;
-    }
-  } else { x388_triOffScreenTicks = 0; x384_triOffScreenTime = 0.f; }
 }
 
 // The port's crosshair settings on Trilogy's aiming cursor and retained crosshair, as on GC's:
@@ -2268,7 +2310,7 @@ static float PortTriXhairSize() {
 
 // fn_80237B04: independent next-target and released-lock loops.
 void CCompoundTargetReticle::PortTriDrawNext(const CMatrix3f& rot, const CTransform4f& camXf,
-                                             const CStateManager& mgr) const {
+                                             const CStateManager& mgr, bool next) const {
   // The drawn camera's points: the next target where its actor is drawn, the release at the centre.
   CVector3f nextWorld = x2c0_triNextWorld;
   if (const CActor* actor = TCastToConstPtr< CActor >(mgr.GetObjectById(x27c_triNext))) {
@@ -2277,7 +2319,7 @@ void CCompoundTargetReticle::PortTriDrawNext(const CMatrix3f& rot, const CTransf
   const CVector3f nextPos = PortTriProjectCombat(camXf, nextWorld);
   const CVector3f lockPos = camXf * CVector3f(0.f, 1.25f, 0.f);
   for (int group = 0; group < 2; ++group) {
-    const float alpha = group == 0 ? x2a0_triNextAlpha : x350_triReleaseAlpha;
+    const float alpha = group == 0 ? (next ? x2a0_triNextAlpha : 0.f) : x350_triReleaseAlpha;
     if (alpha <= 0.f) continue;
     const CTransform4f base(rot, group == 0 ? nextPos : lockPos);
     for (int i = 0; i < 3; ++i) {

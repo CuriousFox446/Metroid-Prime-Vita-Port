@@ -455,6 +455,15 @@ bool ScanAssets() {
   return sHave;
 }
 
+bool LockAssets() {
+  // Asked once, when the targeting reticle is made.
+  return gpResourceFactory != nullptr &&
+         gpResourceFactory->GetResourceTypeById(static_cast< CAssetId >(0x434F5303)) == 'CMDL' &&
+         gpResourceFactory->GetResourceTypeById(static_cast< CAssetId >(0x434F5304)) == 'CMDL' &&
+         gpResourceFactory->GetResourceTypeById(static_cast< CAssetId >(0x434F5305)) == 'CMDL' &&
+         gpResourceFactory->GetResourceTypeById(static_cast< CAssetId >(0x434F5306)) == 'CMDL';
+}
+
 bool IsCorruptionFrame(CGuiFrame& frame) { return frame.FindWidget("basewidget_corruption") != nullptr; }
 
 int BatteryLevel() {

@@ -7967,3 +7967,23 @@ mod nothing changes.
   the text out again.
 - CSamusHud (TARGET_PC): a Morph Ball frame with basewidget_bossenergystuff, energybart01_bossbar and
   textpane_boss gets the boss energy interface; Prime's ball frame has none.
+
+## 0.46.0 test 133: Corruption's target reticles and the helmet lights' visor colours (2026-12-11)
+
+The user on the corruption-hud mod's round 10, with four pictures from their Windows test: "change the
+target reticle and the lock-on target reticle (not the crossair)", and "the lights on the helmet hud rims
+are supposed to be animated". The mod's round 11 adds Corruption's next-target arm and lock-on base,
+brackets and tech ring (CMDL 434F5303-06) and gives the helmet lights Corruption's combat colour (61, 154,
+190), in which their glint's scroll (there since round 4) shows. Without the mod nothing changes.
+
+- CCompoundTargetReticle (xPortCoLock): with those models present (PortCorruptionHud::LockAssets), on a
+  GameCube disc they take Trilogy's slots and code. PortTriUpdateLock (fn_8023AC48, fn_8023B228, split out
+  of PortTriUpdateCombat in its order) runs before the GameCube groups; PortTriDrawNext and
+  PortTriDrawLocked replace DrawCurrLockOnGroup and DrawNextLockOnGroup; the crosshair (DrawOrbitZoneGroup),
+  the mod's scan reticle and the grapple group stay. The next-target arms are left out in the scan visor
+  and with the secondary crosshairs setting off; the lock reticle shows in combat only. The release's hold
+  is GameCube's own there (OrbitClose, OrbitFar or OrbitObject).
+- CHudHelmetInterface (TARGET_PC): PortSetLightState sets co_glass, co_lighthole, co_lightholebottom and
+  co_battery1-4 to the HUD state's colour as Corruption does (801bb174, TweakGuiColors): scan (70, 81, 84),
+  X-ray (157, 228, 255), combat and thermal their own, keeping each one's alpha; the battery's yellow and
+  red still win. CSamusHud passes the coming HUD state (x2bc_nextState) each update.

@@ -13,6 +13,12 @@
 
 // The battery is read this often, in seconds.
 static const float skPortBatteryPeriod = 5.f;
+
+// Round 11 (test 133): Corruption's helmet light colours for the scan and X-ray visors (TweakGuiColors: the
+// second colour of the pair 0x802e8678 picks for the HUD state). Combat's, (61, 154, 190), is the mod's own.
+static const CColor skPortLightScan(uchar(70), uchar(81), uchar(84), uchar(255));
+static const CColor skPortLightXRay(uchar(157), uchar(228), uchar(255), uchar(255));
+static const char* const skPortLightNames[3] = {"co_glass", "co_lighthole", "co_lightholebottom"};
 #endif
 
 static const char skPivotWidgetName[] = "BaseWidget_Pivot";
@@ -53,6 +59,14 @@ CHudHelmetInterface::CHudHelmetInterface(CGuiFrame& frame)
   x64_port_batteryColor = battery ? x54_port_battery[0]->GetColor() : CColor::White();
   x68_port_batteryTimer = skPortBatteryPeriod;
   x6c_port_batteryLevel = battery ? PortCorruptionHud::BatteryLevel() : 4;
+  for (int i = 0; i < 3; ++i) {
+    x70_port_light[i] = frame.FindWidget(rstl::string_l(skPortLightNames[i]));
+    x7c_port_lightColor[i] = x70_port_light[i] != nullptr ? x70_port_light[i]->GetColor() : CColor::White();
+  }
+  for (int i = 0; i < 4; ++i) {
+    x88_port_batteryOwn[i] = battery ? x54_port_battery[i]->GetColor() : CColor::White();
+  }
+  x98_port_lightState = 0;
   // Below 4:3 the shell and its glass would slide by their own heights and come apart.
   frame.SetSpreadSlideTree(x48_BaseWidget_Helmet);
   frame.SetSpreadSlideTree(x4c_BaseWidget_Glow);
@@ -95,6 +109,31 @@ void CHudHelmetInterface::PortShowBattery() {
   x54_port_battery[0]->SetColor(x6c_port_batteryLevel == 1   ? CColor(1.f, 1.f, 0.f, 1.f)
                                 : x6c_port_batteryLevel == 0 ? CColor(1.f, 0.f, 0.f, 1.f)
                                                              : x64_port_batteryColor);
+}
+
+// Round 11: Corruption's helmet lights in the HUD state's colour (801bb174 sets model_glass,
+// model_lighthole(bottom) and model_battery1-4 to it when the state changes). Each keeps its own alpha; the
+// battery's yellow and red still win over it.
+void CHudHelmetInterface::PortSetLightState(int state) {
+  if (state < 0 || state == x98_port_lightState) {
+    return;
+  }
+  x98_port_lightState = state;
+  const CColor* const shown = state == 1 ? &skPortLightScan : state == 2 ? &skPortLightXRay : nullptr;
+  for (int i = 0; i < 3; ++i) {
+    if (x70_port_light[i] != nullptr) {
+      const CColor& own = x7c_port_lightColor[i];
+      x70_port_light[i]->SetColor(shown != nullptr ? shown->WithAlphaOf(own.GetAlpha()) : own);
+    }
+  }
+  if (x54_port_battery[0] != nullptr) {
+    for (int i = 0; i < 4; ++i) {
+      const CColor& own = x88_port_batteryOwn[i];
+      x54_port_battery[i]->SetColor(shown != nullptr ? shown->WithAlphaOf(own.GetAlpha()) : own);
+    }
+    x64_port_batteryColor = x54_port_battery[0]->GetColor();
+    PortShowBattery();
+  }
 }
 #endif
 

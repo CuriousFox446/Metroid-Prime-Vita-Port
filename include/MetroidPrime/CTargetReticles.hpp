@@ -145,8 +145,16 @@ private:
   // Trilogy fn_80234EA8/80236A98/8023AC48/8023B228: new combat group state.
   // This HUD class is not a CEntity; it is not part of the entity save-state schema.
   void PortTriUpdateCombat(float dt, const CStateManager& mgr);
+  // fn_8023AC48 and fn_8023B228: the next-target and locked groups' part of PortTriUpdateCombat.
+  void PortTriUpdateLock(float dt, const CStateManager& mgr);
+  // Round 11 (test 133): the corruption-hud mod's next-target and lock-on models (CMDL 434F5303 arm,
+  // 04 base, 05 brackets, 06 tech; PortCorruptionHud::LockAssets) in Trilogy's slots on a GameCube disc,
+  // moved by PortTriUpdateLock and drawn by PortTriDrawNext and PortTriDrawLocked in place of GameCube's
+  // lock-on and next-target groups; GameCube's crosshair stays.
+  bool xPortCoLock = false;
+  // next false leaves the next-target arms out (the released lock's still draw).
   void PortTriDrawNext(const CMatrix3f& rot, const CTransform4f& camXf,
-                       const CStateManager& mgr) const;
+                       const CStateManager& mgr, bool next = true) const;
   void PortTriDrawLocked(const CMatrix3f& rot, const CTransform4f& camXf) const;
   void PortTriDrawAiming(const CMatrix3f& rot, const CStateManager& mgr) const;
   void PortTriDrawOffScreen(const CMatrix3f& rot, const CStateManager& mgr) const;

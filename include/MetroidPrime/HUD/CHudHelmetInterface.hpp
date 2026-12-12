@@ -26,6 +26,12 @@ public:
   void UpdateCameraDebugSettings(float fov, float y, float z);
   void UpdateHelmetAlpha();
   void SetIsVisibleDebug(const bool helmet, const bool glow);
+#ifdef TARGET_PC
+  // Round 11 (test 133): Corruption's helmet lights take the HUD's colour, as Corruption's do: 0 their own
+  // (combat's; also thermal's, which Corruption lacks), 1 the scan visor's, 2 the X-ray visor's; -1 leaves
+  // them as they are.
+  void PortSetLightState(int state);
+#endif
 
 private:
   void UpdateVisibility();
@@ -52,6 +58,12 @@ private:
   CColor x64_port_batteryColor; // co_battery1's own colour
   float x68_port_batteryTimer;  // seconds to the next reading
   int x6c_port_batteryLevel;    // PortCorruptionHud::BatteryLevel's 0-4
+  // Round 11: the glass and its two rows of light (co_glass, co_lighthole, co_lightholebottom; null where the
+  // helmet lacks one) and their own colours, the battery lights' own colours, and the light state last set.
+  CGuiWidget* x70_port_light[3];
+  CColor x7c_port_lightColor[3];
+  CColor x88_port_batteryOwn[4];
+  int x98_port_lightState;
 #endif
 };
 CHECK_SIZEOF(CHudHelmetInterface, 0x54)

@@ -1665,6 +1665,14 @@ void CSamusHud::Update(float dt, const CStateManager& mgr, uint helmetVis, bool 
   }
   if (!x2a0_helmetIntf.null()) {
     PORT_ZONE_TIMED("HUD update: the helmet interface");
+#ifdef TARGET_PC
+    // Round 11 (test 133): Corruption's helmet lights take the coming visor's colour (its HUD state, set as
+    // the new frame starts to fade in); the Morph Ball and none leave them.
+    x2a0_helmetIntf->PortSetLightState(x2bc_nextState == kHS_Scan                                      ? 1
+                                       : x2bc_nextState == kHS_XRay                                    ? 2
+                                       : x2bc_nextState == kHS_Combat || x2bc_nextState == kHS_Thermal ? 0
+                                                                                                       : -1);
+#endif
     x2a0_helmetIntf->Update(dt);
   }
   const CPlayerState& state = *mgr.GetPlayerState();
