@@ -9,6 +9,10 @@
 // checks isolate the later stages: `readback` copies a CPU-written texture straight back (no GX at all)
 // and `efb-clear-copy` clears the EFB and copies it (no draw). The readback buffer starts out filled
 // with a marker, so a copy that never landed shows as the marker rather than as black (issue #143).
+// The PS Vita has neither offscreen passes nor WebGPU's readback: its run (0.46.0 test 134,
+// AURORA_VITA_GL below) draws the same cases through its own renderer (vita_draw's draws, vita_tev's
+// generated programs, vitaGL) into the corner of the frame's own EFB, and reads each copy back on the
+// render worker (vita_gl::ReadBack).
 #include <aurora/aurora.h>
 #include <aurora/gfx.hpp>
 
@@ -16,6 +20,10 @@
 #include "../gx/fifo.hpp"
 #include "../gfx/texture.hpp"
 #include "../webgpu/gpu.hpp"
+#ifdef AURORA_VITA_GL
+#include "../gx/vita_draw.hpp"
+#include "../vita_gl.hpp"
+#endif
 
 #include <dolphin/gx.h>
 #include <dolphin/mtx.h>
@@ -184,7 +192,16 @@ void tex_quad(f32 x0, f32 y0, f32 x1, f32 y1, f32 s0, f32 s1) {
 
 void background() {
   desc(GX_DIRECT, GX_DIRECT);
+#ifdef AURORA_VITA_GL
+  // The Vita draws the cases into the frame's own corner, whose depth is the frame's: the background
+  // writes its own there, farther than every case's draw, as a new offscreen pass starts cleared
+  // (depth-both-orders tests against it).
+  GXSetZMode(GX_TRUE, GX_ALWAYS, GX_TRUE);
   quad(0.f, 0.f, Size, Size, -50.f, {0, 0, 0, 255});
+  GXSetZMode(GX_FALSE, GX_ALWAYS, GX_FALSE);
+#else
+  quad(0.f, 0.f, Size, Size, -50.f, {0, 0, 0, 255});
+#endif
 }
 
 void texture_tev() {
@@ -409,7 +426,11 @@ void expect_converted(Image& e) {
   }
   const u32 red = rgb(255, 0, 0), blue = rgb(0, 0, 255);
   // GX blends DXT1 at 5/8 + 3/8; an opaque CMPR texture goes to BC1 where supported, which blends at 2/3 + 1/3.
+#ifdef AURORA_VITA_GL
+  const bool bc1 = true; // the Vita samples CMPR as BC1 (gfx/texture.cpp, make_vita_texture)
+#else
   const bool bc1 = webgpu::g_bcTexturesSupported;
+#endif
   const u32 mid0 = bc1 ? rgb(170, 0, 85) : rgb(159, 0, 95), mid1 = bc1 ? rgb(85, 0, 170) : rgb(95, 0, 159);
   const u32 row[4] = {red, blue, mid0, mid1};
   for (u32 ty = 0; ty < 8; ++ty) {
@@ -525,6 +546,31 @@ static_assert(std::string_view{Cases[LateVertexCase].name} == "direct-vertices-l
 constexpr size_t CaseCount = std::size(Cases);
 static char g_keys[CaseCount];
 
+#ifdef AURORA_VITA_GL
+// The Vita's run (0.46.0 test 134). The cases are drawn at the frame's start (BeginScene) into the
+// top-left corner of its own EFB, each copied as elsewhere (vita_draw makes the run's copies whatever
+// the frame's count, and keeps them out of it), then the corner cleared, colour and depth, as the
+// frame's start had it: the frame's own draws cover it. Every copy is read back on the render worker
+// once the GPU has drawn it (vita_gl::ReadBack: glFinish, glReadPixels), at the screen's scale
+// (compare_scaled). A new material's program is built over some frames, its draws fixed-function or
+// left out till then: each read counts those, and the warm-up is drawn again till it has none
+// (aurora_gpu_selftest_warm).
+constexpr u32 kVitaReadSide = 64; // a 32x32 square at the screen's scale: 36 at 544 lines
+constexpr size_t kVitaReadBytes = size_t{kVitaReadSide} * kVitaReadSide * 4;
+struct VitaRun {
+  std::array<vita_gl::ReadBack, CaseCount> reads;
+  std::vector<u8> pixels; // the reads' bytes: made at a run's start, let go once every read is back
+  bool warm = false;      // the last warm-up's draws all had their programs
+};
+VitaRun g_vita;
+char g_cornerKey; // the corner's clearing copy
+
+bool all_read() {
+  return std::all_of(g_vita.reads.begin(), g_vita.reads.end(),
+                     [](const vita_gl::ReadBack& read) { return read.done.load(std::memory_order_acquire); });
+}
+#endif
+
 std::string hex(u32 rgb24) {
   char buf[16];
   std::snprintf(buf, sizeof(buf), "%06X", rgb24);
@@ -551,11 +597,17 @@ const char* diagnosis() {
   if (!g.evaluated) {
     return "";
   }
+#ifndef AURORA_VITA_GL
   if (!g.readbackResult.pass) {
     return ReadbackBroken;
   }
+#endif
   if (!g.results[ClearCopyCase].pass) {
+#ifdef AURORA_VITA_GL
+    return "EFB copies or their reads fail even with no draw in them";
+#else
     return "EFB copies fail even with no draw in them (readback works)";
+#endif
   }
   if (std::all_of(g.results.begin(), g.results.end(), [](const CaseResult& r) { return r.pass; })) {
     return AllPassed;
@@ -593,6 +645,15 @@ const char* order_verdict() {
 }
 
 void finish_locked(const char* note) {
+#ifdef AURORA_VITA_GL
+  if (all_read()) {
+    // No read is out: the bytes go till the next run (a read still out may yet write them).
+    for (vita_gl::ReadBack& read : g_vita.reads) {
+      read.rgba = nullptr;
+    }
+    std::vector<u8>().swap(g_vita.pixels);
+  }
+#endif
   if (g.warmup) {
     g.readback = {};
     g.handles.clear();
@@ -608,7 +669,12 @@ void finish_locked(const char* note) {
       Log.warn("gpu selftest: {}: FAIL ({}) ({:.1f} ms)", r.name, r.detail, r.recordMs);
     }
   };
+#ifdef AURORA_VITA_GL
+  constexpr size_t checks = 0; // no `readback` check
+#else
+  constexpr size_t checks = 1;
   log_result(g.readbackResult);
+#endif
   for (const auto& r : g.results) {
     log_result(r);
   }
@@ -624,7 +690,7 @@ void finish_locked(const char* note) {
   const auto total =
       std::chrono::duration<double, std::milli>(Clock::now() - g.started).count();
   char buf[160];
-  std::snprintf(buf, sizeof(buf), "%zu/%zu passed%s%s (%.0f ms)", passed, g.results.size() + 1, note,
+  std::snprintf(buf, sizeof(buf), "%zu/%zu passed%s%s (%.0f ms)", passed, g.results.size() + checks, note,
                 cause == ReadbackBroken ? ", readback broken" : "", total);
   g.summary = buf;
   Log.info("gpu selftest: {}", g.summary);
@@ -817,10 +883,187 @@ void after_submit(const EncoderTaskCompletionContext&, const void*, size_t, void
 }
 
 void log_header() {
+#ifdef AURORA_VITA_GL
+  Log.info("gpu selftest: PS Vita (vitaGL): the cases drawn into the frame's corner, read back at the screen's "
+           "scale");
+#else
   Log.info("gpu selftest: backend {}, adapter \"{}\", clamped storage loads {}",
            magic_enum::enum_name(webgpu::g_backendType), std::string_view{webgpu::g_adapterInfo.device},
            gx::storage_load_clamp_active() ? "active" : "off");
+#endif
 }
+
+#ifdef AURORA_VITA_GL
+// A case's copy against its expected image. The copy is at the screen's scale (a 32x32 square of
+// GX's pixels is some 36x36 of the Vita's at 544 lines), sampled at each GX pixel's centre as the
+// game samples a copy, and a pixel matches its own expected colour or a neighbour's: at that scale an
+// edge falls a pixel either way by the screen's rounding. A wrong colour, texel, blend or depth
+// result, a draw missing or the copy upside down still fails.
+void compare_scaled(const vita_gl::ReadBack& read, const Image& want, CaseResult& r) {
+  const auto close = [](const u8* p, u32 w) {
+    return std::abs(static_cast<int>(p[0]) - static_cast<int>(w >> 16 & 0xFF)) <= Tolerance &&
+           std::abs(static_cast<int>(p[1]) - static_cast<int>(w >> 8 & 0xFF)) <= Tolerance &&
+           std::abs(static_cast<int>(p[2]) - static_cast<int>(w & 0xFF)) <= Tolerance;
+  };
+  size_t wrong = 0;
+  int firstX = -1;
+  int firstY = -1;
+  u32 firstGot = 0;
+  for (u32 y = 0; y < Size; ++y) {
+    const u32 sy = std::min((2 * y + 1) * read.height / (2 * Size), read.height - 1);
+    for (u32 x = 0; x < Size; ++x) {
+      const u32 sx = std::min((2 * x + 1) * read.width / (2 * Size), read.width - 1);
+      const u8* p = read.rgba + (size_t{sy} * read.width + sx) * 4;
+      bool ok = false;
+      for (int dy = -1; dy <= 1 && !ok; ++dy) {
+        for (int dx = -1; dx <= 1 && !ok; ++dx) {
+          const int nx = static_cast<int>(x) + dx;
+          const int ny = static_cast<int>(y) + dy;
+          ok = nx >= 0 && ny >= 0 && nx < static_cast<int>(Size) && ny < static_cast<int>(Size) &&
+               close(p, want.px[ny * Size + nx]);
+        }
+      }
+      if (!ok) {
+        if (wrong == 0) {
+          firstX = static_cast<int>(x);
+          firstY = static_cast<int>(y);
+          firstGot = rgb(p[0], p[1], p[2]);
+        }
+        ++wrong;
+      }
+    }
+  }
+  r.pass = wrong == 0;
+  if (!r.pass) {
+    r.detail = fmt::format("pixel {},{} got {} want {}, {}/{} pixels wrong, copy {}x{}", firstX, firstY,
+                           hex(firstGot), hex(want.px[firstY * Size + firstX]), wrong, Size * Size, read.width,
+                           read.height);
+  }
+}
+
+// Under g.mutex, while a run is pending: once every read is back, the warm-up's tell whether all
+// its draws had their programs, and the logged run's are compared. A frame dropped before the render
+// worker drew it (more than three waiting) never reads: after StaleAfter the run ends without it.
+void vita_poll_locked() {
+  if (!all_read()) {
+    if (Clock::now() - g.started < StaleAfter) {
+      return;
+    }
+    g_vita.warm = false;
+    for (size_t i = 0; i < CaseCount; ++i) {
+      if (!g_vita.reads[i].done.load(std::memory_order_acquire)) {
+        g.results[i].pass = false;
+        g.results[i].detail = "its copy never came back (its frame was not drawn)";
+      }
+    }
+    finish_locked(", reads timed out");
+    return;
+  }
+  if (g.warmup) {
+    g_vita.warm = std::all_of(g_vita.reads.begin(), g_vita.reads.end(), [](const vita_gl::ReadBack& read) {
+      return read.notReady == 0 && read.width != 0;
+    });
+    finish_locked("");
+    return;
+  }
+  g.evaluated = true;
+  for (size_t i = 0; i < CaseCount; ++i) {
+    const vita_gl::ReadBack& read = g_vita.reads[i];
+    CaseResult& r = g.results[i];
+    if (read.width == 0 || read.height == 0) {
+      r.pass = false;
+      r.detail = "no copy came back";
+      continue;
+    }
+    compare_scaled(read, g.expected[i], r);
+    if (!r.pass && read.notReady != 0) {
+      r.detail += fmt::format("; {} draw(s) of the run had no program yet", read.notReady);
+    }
+  }
+  finish_locked("");
+}
+
+// The run's draws (game thread, at the frame's start: aurora_gpu_selftest_run).
+bool vita_run(bool warmup) {
+  {
+    std::lock_guard lock{g.mutex};
+    if (g.phase == Phase::Pending) {
+      vita_poll_locked();
+      if (g.phase == Phase::Pending) {
+        return false;
+      }
+    }
+  }
+  const auto started = Clock::now();
+  g.warmup = warmup;
+  if (!warmup) {
+    log_header();
+  }
+  f32 proj[7];
+  f32 vp[6];
+  u32 sc[4];
+  GXCullMode cull;
+  GXGetProjectionv(proj);
+  GXGetViewportv(vp);
+  GXGetScissor(&sc[0], &sc[1], &sc[2], &sc[3]);
+  GXGetCullMode(&cull);
+
+  g_vita.pixels.assign(CaseCount * kVitaReadBytes, 0);
+  for (size_t i = 0; i < CaseCount; ++i) {
+    vita_gl::ReadBack& read = g_vita.reads[i];
+    read.rgba = g_vita.pixels.data() + i * kVitaReadBytes;
+    read.capacity = static_cast<uint32_t>(kVitaReadBytes);
+    read.width = 0;
+    read.height = 0;
+    read.notReady = 0;
+    read.done.store(false, std::memory_order_relaxed);
+  }
+  std::vector<CaseResult> results(CaseCount);
+  std::vector<Image> expected(CaseCount);
+  gx::fifo::queue_task([] { gx::vita::set_selftest_copies(true); });
+  for (size_t i = 0; i < CaseCount; ++i) {
+    const auto t0 = Clock::now();
+    base_state();
+    Cases[i].draw();
+    GXSetTexCopySrc(0, 0, Size, Size);
+    GXSetTexCopyDst(Size, Size, GX_TF_RGBA8, GX_FALSE);
+    GXCopyTex(&g_keys[i], GX_FALSE);
+    results[i].name = Cases[i].name;
+    results[i].recordMs = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+    Cases[i].expect(expected[i]);
+  }
+  // The corner as the frame's start had it: cleared, colour and depth (the copy's clear writes the
+  // depth where its updates are on).
+  base_state();
+  GXSetZMode(GX_TRUE, GX_ALWAYS, GX_TRUE);
+  GXSetCopyClear(GXColor{0, 0, 0, 255}, 0xFFFFFF);
+  GXSetTexCopySrc(0, 0, Size, Size);
+  GXSetTexCopyDst(Size, Size, GX_TF_RGBA8, GX_FALSE);
+  GXCopyTex(&g_cornerKey, GX_TRUE);
+  gx::fifo::queue_task([] {
+    std::array<const void*, CaseCount> dests;
+    for (size_t i = 0; i < CaseCount; ++i) {
+      dests[i] = &g_keys[i];
+    }
+    gx::vita::record_selftest_reads(dests.data(), g_vita.reads.data(), CaseCount);
+    gx::vita::set_selftest_copies(false);
+  });
+
+  GXSetProjectionv(proj);
+  GXSetViewport(vp[0], vp[1], vp[2], vp[3], vp[4], vp[5]);
+  GXSetScissor(sc[0], sc[1], sc[2], sc[3]);
+  GXSetCullMode(cull);
+
+  std::lock_guard lock{g.mutex};
+  g.results = std::move(results);
+  g.readbackResult = {.name = "readback"};
+  g.evaluated = false;
+  g.expected = std::move(expected);
+  g.started = started;
+  g.phase = Phase::Pending;
+  return true;
+}
+#endif
 } // namespace
 } // namespace aurora::gfx::selftest
 
@@ -829,7 +1072,21 @@ using namespace aurora::gfx::selftest;
 
 bool aurora_gpu_selftest_pending() {
   std::lock_guard lock{g.mutex};
+#ifdef AURORA_VITA_GL
+  if (g.phase == Phase::Pending) {
+    vita_poll_locked();
+  }
+#endif
   return g.phase == Phase::Pending;
+}
+
+bool aurora_gpu_selftest_warm() {
+#ifdef AURORA_VITA_GL
+  std::lock_guard lock{g.mutex};
+  return g_vita.warm;
+#else
+  return true;
+#endif
 }
 
 size_t aurora_gpu_selftest_summary(char* buf, size_t size) {
@@ -841,6 +1098,9 @@ size_t aurora_gpu_selftest_summary(char* buf, size_t size) {
 }
 
 bool aurora_gpu_selftest_run(bool warmup) {
+#ifdef AURORA_VITA_GL
+  return vita_run(warmup);
+#endif
   {
     std::lock_guard lock{g.mutex};
     if (g.phase == Phase::Pending) {

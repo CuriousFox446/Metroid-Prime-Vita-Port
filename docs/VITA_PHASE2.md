@@ -7987,3 +7987,65 @@ brackets and tech ring (CMDL 434F5303-06) and gives the helmet lights Corruption
   co_battery1-4 to the HUD state's colour as Corruption does (801bb174, TweakGuiColors): scan (70, 81, 84),
   X-ray (157, 228, 255), combat and thermal their own, keeping each one's alpha; the battery's yellow and
   red still win. CSamusHud passes the coming HUD state (x2bc_nextState) each update.
+
+## 0.46.0 test 134: the warp's edge, L strafing, the GPU self-test's place and the lists' decode (2026-12-16)
+
+The user on test 133: "The warp effect from the charged shot and flickerbat needs to be fixed", with two
+pictures of a dark line along the warp's bottom edge (Phendrana's snow, a charged shot flying off); a
+player's report that holding L with the original GameCube layout doesn't strafe ("Holding L without
+locking also strafes on the GameCube."); "remove the "Run the GPU cost test" and add the "GPU self-test"
+under Frame Statistics in the rendering category in the Debug section"; and "optimizations".
+
+- The warp's line: vitaGL's glViewport halves the viewport with a shift (misc.c: x_scale = width >> 1,
+  y_scale = -(height >> 1)), so a framebuffer of an odd size is drawn a pixel short: a copy's quad from -1
+  to 1 covered [0, 2k] of its 2k + 1 pixels and left the last row and column as they were (black in a new
+  copy surface). The warp's copy is 192 GX pixels, 217 or 218 of the Vita's at 544 lines: the charged
+  shot's and the Flickerbats' warp showed its bottom row black, and a column at its right. copy_on_gpu and
+  palette_on_gpu (vita_gl.cpp) set the viewport through whole_framebuffer_viewport, which puts the quad's
+  far corner at (n - k) / k in clip space (k = n >> 1): 1 for an even size as before, past 1 for an odd
+  one, so the quad ends at the copy's far edge, its texture coordinates with it. The present line counts
+  them: "N of an odd size drawn to their far edge".
+- L strafes in the GameCube layouts: CPlayer::UpdateOrbitInput's empty lock-on (Orbit Object pressed with
+  nothing to lock on) made a point orbit only with Direct aim. A GameCube L's analog travel (Orbit Far)
+  presses a frame before its click, so there the point orbit came from the branch for a travel without a
+  click, a frame early. On the Vita (and on keys, and pads without an analog trigger) Aurora reads L's
+  analog as 180 in the frame of its click, so both press together; the Orbit Object branch, finding no
+  target, did nothing, and held L walked forward. That branch now makes the point orbit for an Orbit Far
+  or Orbit Close pressed in the same frame, as the travel's branch does.
+- The GPU cost test is gone (Debug > Performance's button, GXPortRunGpuCostTest, vita_gl's gpu_test with
+  its counting, its tiny rectangles and its skips). The GPU self-test moves from Video > Compatibility to
+  Debug > Rendering > Frame statistics (the settings search finds it there); the driver workarounds' text
+  points to it.
+- The GPU self-test runs on the Vita: the existing one needs WebGPU (an offscreen pass and its readback)
+  and returned at once. Its Vita run draws the same 15 GX cases through the Vita's renderer (vita_draw's
+  draws, vita_tev's programs, vitaGL) at a frame's start into the corner of the frame's own EFB, copies
+  each as the game copies (vita_draw takes the run's copies past the frame's 12 and keeps them out of its
+  count), clears the corner (colour and depth) with a copy, and reads each copy back on the render worker
+  (vita_gl::ReadBack: glFinish, then glReadPixels from the copy's framebuffer, 64x64 at most). The
+  compare samples each GX pixel's centre at the screen's scale (a 32-pixel square is some 36 of the
+  Vita's at 544 lines) and takes the expected colour of that pixel or of one of its eight neighbours
+  (tolerance 2). A material's program is built over some frames, its draws fixed-function or left out
+  till then, so the warm-up is drawn again, up to 15 times 20 frames apart, until none of its draws went
+  without its program; a FAIL then names the draws without one. The readback and EFB-clear checks are
+  WebGPU's and not run here; CMPR reads as BC1 (the Vita's copy).
+- The lists' decode (gx/vita_draw.cpp decode_list_fast): test 133's probe decoded 11,012 display lists at
+  0.5 ms each, 5.5 s of the FIFO thread's: most of a warp's first frame (682 of the heaviest one's 1,014
+  ms) and part of a door's stutter. The new decode gives decode_list's triangles value for value with less
+  work around them: each vertex format planned once for the list (decode_vertices planned it for every
+  primitive, going through GX's 21 attributes and the units' coordinates); the triangles' room reserved
+  once from a first pass adding up the corners (it grew by doubling, copying all it held each time); a
+  primitive's triangles made straight from its vertices in triangle_order's order (not through a list of
+  indices read back); the primitive's vertices kept between lists and only grown (resize zeroed each
+  growth); an indexed normal packed once for its index (NormalCache: 512 entries, direct-mapped, keyed by
+  the format and the index; pack_normal is a square root and a division). A list the first pass finds
+  anything odd in (a command below 0x80, a format with matrix indices or no bytes a vertex, a primitive
+  past the list's end) goes to decode_list as it is, with sLastFail as found.
+- The [decode] line, every 300 frames: lists decoded (given to decode_list, decoded into nothing), their
+  ms in all and a list's, primitives, vertices, triangle corners, indexed normals packed and taken again;
+  every 16th list timed in parts (its vertices, its triangles; each primitive with two more reads of the
+  clock); every 64th decoded by decode_list too and compared byte for byte, both timed ("differed" must be
+  0; decode_list runs second, with the list's bytes warm). The [hitch fifo] line's decodes include that
+  64th's second decode (some 1.5%).
+- Invariants: decode_list_fast gives exactly decode_list's vertices and formats, or gives the list back
+  before it reads a vertex; its formats, vertices and normal cache are the FIFO thread's, cleared for each
+  list (a list's arrays and texture coordinates are its own).

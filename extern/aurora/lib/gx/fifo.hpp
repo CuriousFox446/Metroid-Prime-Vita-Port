@@ -119,6 +119,9 @@ void set_drain_origin(const void* origin) noexcept;
 // tick runs while the FIFO thread finishes the frame). The FIFO thread clears its draw cache and
 // runs the task. Ends the frame for the producer, as end_frame does. Thread processing only.
 void queue_frame_end(std::function<void()> task);
+// `task` run by whoever processes the commands (the FIFO thread), in their order: after the commands
+// written before it, before those after (0.46.0 test 134: the GPU self-test's steps on the Vita).
+void queue_task(std::function<void()> task);
 // Waits until a queued frame end has run, then drops the processed commands from the buffer.
 // Anything that needs the frame ended calls it first: the next begin_frame, a GPU synchronize,
 // a resize. A no-op with none queued, or off the thread that queued it (the FIFO thread itself).

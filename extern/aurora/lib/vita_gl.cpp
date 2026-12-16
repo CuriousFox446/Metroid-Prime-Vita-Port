@@ -766,6 +766,8 @@ struct Frame {
   uint32_t serial = 0;
   uint32_t copies = 0;
   uint32_t merged = 0; // draws joined to the one before (merge_into_last)
+  // The GPU self-test's reads (record_read_back), in the order of their draws.
+  std::vector<ReadBack*> readBacks;
 };
 
 // The frames: recorded on the FIFO thread, handed over at each frame's end, drawn by the render
@@ -1008,6 +1010,20 @@ public:
   uint32_t width() const noexcept { return m_width; }
   uint32_t height() const noexcept { return m_height; }
   bool copied() const noexcept { return m_surfaces != nullptr; }
+
+  // Render worker: the framebuffer its last copy drew into (0 before its first), for the GPU
+  // self-test's read (read_back).
+  GLuint copy_framebuffer() const noexcept {
+    if (m_surfaces == nullptr || m_id == 0) {
+      return 0;
+    }
+    for (const CopySurface& surface : *m_surfaces) {
+      if (surface.texture == m_id) {
+        return surface.framebuffer;
+      }
+    }
+    return 0;
+  }
 
   // Render worker: binds it to the active unit (made from the CPU copy at the first draw) and
   // sets its sampler state where it changed.
@@ -2572,6 +2588,14 @@ void record(Draw&& draw) noexcept {
 
 DrawFixed* record_fixed(uint32_t& at) noexcept { return g_recording.fixed.grow(1, at); }
 
+void record_read_back(Texture* texture, ReadBack* into) noexcept {
+  Draw draw;
+  draw.copyTo = texture;
+  draw.readBack = true;
+  g_recording.readBacks.push_back(into);
+  g_recording.draws.push_back(draw); // not record's: never merged, nor counted among the copies
+}
+
 namespace {
 template <typename T>
 T* keep_in_frame(const std::shared_ptr<T>& object) noexcept {
@@ -2737,6 +2761,9 @@ struct PresentStats {
   uint64_t copyPixels = 0;
   uint64_t copyUs = 0;
   uint32_t copiesWaiting = 0;
+  // Copies of an odd width or height (whole_framebuffer_viewport: each left a black row or column
+  // before 0.46.0 test 134).
+  uint32_t copiesOddSize = 0;
   // Draws of the frame's own meshes drawn in place (VertexArena) and copied by vitaGL, and the
   // copied ones' vertices (0.46.0 test 56).
   uint64_t inPlace = 0;
@@ -3285,8 +3312,8 @@ struct GpuClock {
   uint64_t reportBusyUs = 0;
   uint64_t reportUs = 0;
   uint32_t reportFrames = 0;
-  // Every busy stretch ended so far, and the open one's part counted into a window (the GPU cost
-  // test reads it: gpu_busy_total).
+  // Every busy stretch ended so far, and the open one's part counted into a window (the probe's
+  // totals read it: gpu_busy_total).
   uint64_t totalBusyUs = 0;
 };
 GpuClock g_gpu;
@@ -3382,203 +3409,6 @@ void gpu_swapped(uint64_t swapStart) noexcept {
   g.windowStart = now;
 }
 
-// 0.46.0 test 14: the GPU cost test (start_gpu_cost_test, from the Port menu's Performance tab).
-// Test 12's heavy scenes kept the GPU busy 40 to 52 ms a frame, more than anything else, and the
-// clock above times frames whole. With the player standing still where the frame rate is low, the
-// test leaves one kind of draw out at a time, each for 1.2 s after 0.4 s for the GPU to catch up (it
-// runs a frame or two behind), and logs the GPU's busy time a frame and the frame time without it:
-// what each kind costs the GPU. The picture is wrong while it runs (about 15 s).
-namespace gpu_test {
-enum : uint32_t {
-  kCopies = 1u << 0,      // EFB copies and their palette conversions
-  kImmediate = 1u << 1,   // immediate and indexed draws (particles, snow, beams, the HUD's quads)
-  kBlended = 1u << 2,     // every draw that blends
-  kAlphaTested = 1u << 3, // every draw with an alpha test
-  kSkinned = 1u << 4,     // skinned calls
-  kLists = 1u << 5,       // display lists (the rooms, most models)
-  kDraws = 1u << 6,       // every draw (the clears and the copies stay)
-};
-// Test 15 drew a kind of draw into one pixel (a 1x1 scissor) to leave its pixels out, its vertices
-// in; but the scissor changed at each draw, and those changes cost the GPU more than the pixels
-// saved (+7 to +17 ms in the Triclops room). Test 16 keeps one such phase, every draw, its scissor
-// set once a frame. And an "everything" phase comes after every two others: a phase's change is
-// against the mean of the two around it, so the scene's own drift (an enemy coming closer) is
-// mostly taken out.
-enum : uint32_t {
-  kTinyAll = 1u << 0,
-};
-struct Phase {
-  const char* name;
-  uint32_t skip;
-  uint32_t tiny;
-};
-constexpr Phase kPhases[] = {
-    {"everything", 0, 0},
-    {"no EFB copies", kCopies, 0},
-    {"no immediate draws", kImmediate, 0},
-    {"everything", 0, 0},
-    {"no blended draws", kBlended, 0},
-    {"no alpha-tested draws", kAlphaTested, 0},
-    {"everything", 0, 0},
-    {"no skinned draws", kSkinned, 0},
-    {"no display lists", kLists, 0},
-    {"everything", 0, 0},
-    {"every draw into one pixel (its vertices kept, its pixels not)", 0, kTinyAll},
-    {"no draws (the clears and copies alone)", kDraws, 0},
-    {"everything", 0, 0},
-};
-constexpr size_t kPhaseCount = std::size(kPhases);
-constexpr uint64_t kSettleUs = 400000;
-constexpr uint64_t kMeasureUs = 1200000;
-std::atomic<bool> g_start{false};
-uint32_t g_skip = 0;     // render worker: what the draws leave out now
-uint32_t g_tiny = 0;     // render worker: what the draws draw into one pixel now
-bool g_counting = false; // render worker: the first phase counts its draws by kind
-struct Counts {
-  uint64_t frames = 0;
-  uint64_t copies = 0;
-  uint64_t immediate = 0;
-  uint64_t blended = 0;
-  uint64_t alphaTested = 0;
-  uint64_t skinned = 0;
-  uint64_t lists = 0;
-  uint64_t draws = 0;
-};
-Counts g_counts;
-struct Result {
-  double gpuMs = 0.0;
-  double frameMs = 0.0;
-  uint32_t frames = 0;
-};
-struct State {
-  int phase = -1; // -1: not running
-  uint64_t phaseStart = 0;
-  bool measuring = false;
-  uint64_t measureStart = 0;
-  uint64_t busyStart = 0;
-  uint32_t swapsStart = 0;
-  Result results[kPhaseCount];
-};
-State g_state;
-
-MeshKind kind_of(const Draw& draw) noexcept { return draw.mesh != nullptr ? draw.mesh->kind() : draw.frameMesh.kind; }
-
-// Whether the test leaves this draw out now (render worker); `state` the one it draws with (its
-// fixed-function part's, else its program's).
-bool skips(const Draw& draw, const RenderState& state) noexcept {
-  const uint32_t s = g_skip;
-  if ((s & kDraws) != 0) {
-    return true;
-  }
-  const MeshKind kind = kind_of(draw);
-  return ((s & kImmediate) != 0 && (kind == MeshKind::Immediate || kind == MeshKind::Indexed)) ||
-         ((s & kBlended) != 0 && state.blend) || ((s & kAlphaTested) != 0 && state.alphaFunc != GL_ALWAYS) ||
-         ((s & kSkinned) != 0 && kind == MeshKind::Skinned) || ((s & kLists) != 0 && kind == MeshKind::List);
-}
-
-void count(const Draw& draw, const RenderState& state) noexcept {
-  const MeshKind kind = kind_of(draw);
-  Counts& c = g_counts;
-  ++c.draws;
-  c.immediate += kind == MeshKind::Immediate || kind == MeshKind::Indexed ? 1 : 0;
-  c.blended += state.blend ? 1 : 0;
-  c.alphaTested += state.alphaFunc != GL_ALWAYS ? 1 : 0;
-  c.skinned += kind == MeshKind::Skinned ? 1 : 0;
-  c.lists += kind == MeshKind::List ? 1 : 0;
-}
-
-void log_results() noexcept {
-  const State& st = g_state;
-  const double base = st.results[0].gpuMs;
-  std::string text;
-  for (size_t i = 0; i < kPhaseCount; ++i) {
-    const Result& r = st.results[i];
-    const bool everything = kPhases[i].skip == 0 && kPhases[i].tiny == 0;
-    std::string delta;
-    if (!everything) {
-      // Against the mean of the "everything" phases just before and just after it.
-      size_t before = i;
-      while (before > 0 && !(kPhases[before].skip == 0 && kPhases[before].tiny == 0)) {
-        --before;
-      }
-      size_t after = i;
-      while (after + 1 < kPhaseCount && !(kPhases[after].skip == 0 && kPhases[after].tiny == 0)) {
-        ++after;
-      }
-      const double ref = (st.results[before].gpuMs + st.results[after].gpuMs) / 2.0;
-      delta = fmt::format(" ({:+.1f} against the {:.1f} around it)", r.gpuMs - ref, ref);
-    }
-    text += fmt::format("{}{}: GPU {:.1f} ms a frame{}, frame {:.1f} ms ({} frames)", i != 0 ? "; " : "",
-                        kPhases[i].name, r.gpuMs, delta, r.frameMs, r.frames);
-  }
-  const double f = static_cast<double>(std::max<uint64_t>(g_counts.frames, 1));
-  // The two "everything" phases apart by more than a sixth: the scene changed while it ran.
-  const double last = st.results[kPhaseCount - 1].gpuMs;
-  const double drift = base > 0.0 ? std::abs(last - base) / base : 0.0;
-  const std::string changed =
-      drift > 1.0 / 6.0 ? fmt::format(" THE SCENE CHANGED while it ran (its two \"everything\" phases {:.0f}% apart): "
-                                      "read it with care.",
-                                      100.0 * drift)
-                        : std::string{};
-  Log.info("GPU cost test: {}. The first phase's draws a frame: {:.1f} EFB copies; {:.0f} draws, {:.0f} of them "
-           "immediate, {:.0f} blended, {:.0f} alpha-tested, {:.0f} skinned, {:.0f} display lists.{}",
-           text, g_counts.copies / f, g_counts.draws / f, g_counts.immediate / f, g_counts.blended / f,
-           g_counts.alphaTested / f, g_counts.skinned / f, g_counts.lists / f, changed);
-}
-
-// Render worker, after each swap: starts the test when asked, and moves it on.
-void step() noexcept {
-  const uint64_t now = sceKernelGetProcessTimeWide();
-  State& st = g_state;
-  if (g_start.exchange(false, std::memory_order_acq_rel)) {
-    st = {};
-    st.phase = 0;
-    st.phaseStart = now;
-    g_skip = kPhases[0].skip;
-    g_tiny = kPhases[0].tiny;
-    g_counts = {};
-    Log.info("GPU cost test: started, {} phases of {:.1f} s; parts of the picture are left out till it ends",
-             kPhaseCount, static_cast<double>(kSettleUs + kMeasureUs) / 1e6);
-    return;
-  }
-  if (st.phase < 0) {
-    return;
-  }
-  if (!st.measuring) {
-    if (now - st.phaseStart >= kSettleUs) {
-      st.measuring = true;
-      st.measureStart = now;
-      st.busyStart = gpu_busy_total(now);
-      st.swapsStart = g_gpu.swaps;
-      g_counting = st.phase == 0;
-    }
-    return;
-  }
-  if (now - st.measureStart < kMeasureUs) {
-    return;
-  }
-  Result& r = st.results[st.phase];
-  r.frames = g_gpu.swaps - st.swapsStart;
-  if (r.frames != 0) {
-    r.gpuMs = static_cast<double>(gpu_busy_total(now) - st.busyStart) / 1000.0 / r.frames;
-    r.frameMs = static_cast<double>(now - st.measureStart) / 1000.0 / r.frames;
-  }
-  g_counting = false;
-  ++st.phase;
-  if (st.phase == static_cast<int>(kPhaseCount)) {
-    log_results();
-    g_skip = 0;
-    g_tiny = 0;
-    st.phase = -1;
-    return;
-  }
-  g_skip = kPhases[st.phase].skip;
-  g_tiny = kPhases[st.phase].tiny;
-  st.phaseStart = now;
-  st.measuring = false;
-}
-} // namespace gpu_test
-
 // A GL texture that is the display's back buffer as the frame's draws so far left it (render
 // worker): the EFB copies' source, sampled linear for a halved copy. vitaGL binds a texture's GXM
 // texture as it holds it (no sampler object is ever bound here), so its GXM texture is set to that
@@ -3638,6 +3468,58 @@ void keep_depth_of(SceGxmDepthStencilSurface* surface, bool load, bool store) no
 
 void keep_depth(bool load, bool store) noexcept { keep_depth_of(g_world.depth(), load, store); }
 
+// The GPU self-test's read of a copy texture (render worker, record_read_back; 0.46.0 test 134):
+// its last copy's framebuffer as RGBA rows from the top (vitaGL reads a framebuffer's rows in their
+// order: memory's first row, the copy's top, first). `wait` for the first of a run: glFinish ends
+// the scene and waits for the GPU, so the copies before it are drawn (one wait does for the reads
+// after it). The display's framebuffer stays the one drawn to, read from again after.
+void read_back(Texture& texture, ReadBack& into, uint32_t notReady, bool wait) noexcept {
+  if (wait) {
+    glFinish();
+  }
+  into.notReady = notReady;
+  const GLuint framebuffer = texture.copy_framebuffer();
+  const uint32_t width = texture.width();
+  const uint32_t height = texture.height();
+  if (framebuffer != 0 && into.rgba != nullptr && uint64_t{width} * height * 4 <= into.capacity) {
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
+    glReadPixels(0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height), GL_RGBA, GL_UNSIGNED_BYTE,
+                 into.rgba);
+    bind_world();
+    into.width = width;
+    into.height = height;
+  } else {
+    into.width = 0;
+    into.height = 0;
+  }
+  into.done.store(true, std::memory_order_release);
+}
+
+// A copy's whole framebuffer, `width` x `height`, as the viewport (render worker), and the corner of
+// clip space opposite (-1, -1) that reaches the framebuffer's far edges. vitaGL's glViewport halves
+// the size by a shift (misc.c: x_scale = width >> 1, the y scale alike), so for an odd size the
+// viewport stopped a pixel short and a quad over clip space's -1 to 1 left the framebuffer's last row
+// or column as it was: black in a new copy surface, or another copy's. The space warp (charged
+// shots, Flicker Bats) copies a square of 192 of GX's pixels, 217 or 218 of the screen's by where it
+// is, and drew it back with a black line along its bottom (0.46.0 test 133: the user's photos) or
+// its right side, the rows above squeezed by one. The corner is put past 1 by the pixel the viewport
+// is short (GXM draws past the viewport as it draws any vertex off the screen: the target's edge cuts
+// it), so each texel's centre still samples its source's. One pixel wide or tall: a viewport of two,
+// the corner at 0.
+struct ClipCorner {
+  float x;
+  float y;
+};
+ClipCorner whole_framebuffer_viewport(int width, int height) noexcept {
+  const int viewWidth = std::max(width, 2);
+  const int viewHeight = std::max(height, 2);
+  glViewport(0, 0, viewWidth, viewHeight);
+  const int halfWidth = viewWidth >> 1;
+  const int halfHeight = viewHeight >> 1;
+  return {static_cast<float>(width - halfWidth) / static_cast<float>(halfWidth),
+          static_cast<float>(height - halfHeight) / static_cast<float>(halfHeight)};
+}
+
 // An EFB copy, made on the GPU (render worker): the display's back buffer, as the draws so far left
 // it, drawn through the copy program into the destination's texture (its framebuffer), with
 // nothing waiting for the GPU. Drawing there ends the display's scene; the next draw on the display
@@ -3660,7 +3542,7 @@ bool copy_on_gpu(const Draw& draw, Program& program, GLuint& usedProgram, uint32
   apply_state(RenderState{.depthTest = false, .depthWrite = false}, current, false);
   glDisable(GL_SCISSOR_TEST);
   draw.copyTo->target(width, height);
-  glViewport(0, 0, width, height);
+  const ClipCorner far = whole_framebuffer_viewport(width, height);
   glActiveTexture(GL_TEXTURE0);
   bind_world_texture(step == 2);
   float rows[5][4];
@@ -3684,7 +3566,8 @@ bool copy_on_gpu(const Draw& draw, Program& program, GLuint& usedProgram, uint32
     v0 = static_cast<float>(g_world.height - (src.y + src.height)) / frameHeight;
     v1 = v0 + static_cast<float>(height * step) / frameHeight;
   }
-  const float quad[4][4] = {{-1.f, -1.f, u0, v0}, {1.f, -1.f, u1, v0}, {-1.f, 1.f, u0, v1}, {1.f, 1.f, u1, v1}};
+  const float quad[4][4] = {
+      {-1.f, -1.f, u0, v0}, {far.x, -1.f, u1, v0}, {-1.f, far.y, u0, v1}, {far.x, far.y, u1, v1}};
   glBindBuffer(GL_ARRAY_BUFFER, 0);
   glVertexAttribPointer(program.attr(kAttrPos), 2, GL_FLOAT, GL_FALSE, sizeof(quad[0]), &quad[0][0]);
   glVertexAttribPointer(program.attr(kAttrUv0), 2, GL_FLOAT, GL_FALSE, sizeof(quad[0]), &quad[0][2]);
@@ -3693,6 +3576,7 @@ bool copy_on_gpu(const Draw& draw, Program& program, GLuint& usedProgram, uint32
   bind_world();
   glEnable(GL_SCISSOR_TEST);
   g_presentStats.copyPixels += static_cast<uint64_t>(width) * height;
+  g_presentStats.copiesOddSize += (width & 1) != 0 || (height & 1) != 0 ? 1 : 0;
   return true;
 }
 
@@ -3720,7 +3604,7 @@ bool palette_on_gpu(const Draw& draw, Program& program, GLuint& usedProgram, uin
   apply_state(RenderState{.depthTest = false, .depthWrite = false}, current, false);
   glDisable(GL_SCISSOR_TEST);
   draw.copyTo->target(width, height);
-  glViewport(0, 0, width, height);
+  const ClipCorner far = whole_framebuffer_viewport(width, height);
   constexpr Sampler kNearest{GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE, GL_NEAREST, GL_NEAREST};
   glActiveTexture(GL_TEXTURE0);
   source.bind(kNearest);
@@ -3733,11 +3617,13 @@ bool palette_on_gpu(const Draw& draw, Program& program, GLuint& usedProgram, uin
   const float rows[1][4] = {{four ? 255.f / 16.f : 255.f, four ? 0.5f / 16.f : 0.5f,
                              1.f / static_cast<float>(palette.width()), 0.f}};
   program.set_rows(rows, 1);
-  // The copy's first row to the framebuffer's (its texture's first, at the draw's bottom).
-  constexpr float kQuad[4][4] = {{-1.f, -1.f, 0.f, 0.f}, {1.f, -1.f, 1.f, 0.f}, {-1.f, 1.f, 0.f, 1.f}, {1.f, 1.f, 1.f, 1.f}};
+  // The copy's first row to the framebuffer's (its texture's first, at the draw's bottom), to its
+  // far edges whatever its size (whole_framebuffer_viewport).
+  const float quad[4][4] = {
+      {-1.f, -1.f, 0.f, 0.f}, {far.x, -1.f, 1.f, 0.f}, {-1.f, far.y, 0.f, 1.f}, {far.x, far.y, 1.f, 1.f}};
   glBindBuffer(GL_ARRAY_BUFFER, 0);
-  glVertexAttribPointer(program.attr(kAttrPos), 2, GL_FLOAT, GL_FALSE, sizeof(kQuad[0]), &kQuad[0][0]);
-  glVertexAttribPointer(program.attr(kAttrUv0), 2, GL_FLOAT, GL_FALSE, sizeof(kQuad[0]), &kQuad[0][2]);
+  glVertexAttribPointer(program.attr(kAttrPos), 2, GL_FLOAT, GL_FALSE, sizeof(quad[0]), &quad[0][0]);
+  glVertexAttribPointer(program.attr(kAttrUv0), 2, GL_FLOAT, GL_FALSE, sizeof(quad[0]), &quad[0][2]);
   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
   keep_depth(true, moreCopies);
   bind_world();
@@ -3825,9 +3711,6 @@ void draw_world(const Frame& frame) {
   ++g_presentStats.framesWithDraws;
   g_presentStats.draws += draws.size();
   g_presentStats.merged += frame.merged;
-  if (gpu_test::g_counting) {
-    ++gpu_test::g_counts.frames;
-  }
   glUseProgram(0);
   // GX's front faces are clockwise (Aurora's WebGPU pipelines say so too).
   glFrontFace(GL_CW);
@@ -3865,6 +3748,11 @@ void draw_world(const Frame& frame) {
   }
   // The frame's EFB copies still to come (copy_on_gpu: each stores the depth for the one after).
   int copiesLeft = static_cast<int>(frame.copies);
+  // The GPU self-test's reads (read_back): the next one's place in the frame's list, the draw of
+  // the last one (a run of them waits for the GPU once), and the draws without their program before.
+  size_t readBackAt = 0;
+  uint32_t lastReadBackDraw = 0;
+  const uint64_t notReadyBefore = g_presentStats.programPending + g_presentStats.pendingLeftOut;
   const auto enter_fixed_function = [&]() {
     if (usedProgram == 0) {
       return;
@@ -3904,17 +3792,11 @@ void draw_world(const Frame& frame) {
   // (present's clear and the overlay run without it).
   ScreenRect viewport;
   ScreenRect scissor;
-  // The GPU cost test's "every draw into one pixel": the scissor 1x1 for the whole frame, set once.
-  const bool tinyAll = (gpu_test::g_tiny & gpu_test::kTinyAll) != 0;
-  const auto apply_rects = [&viewport, &scissor, tinyAll]() {
+  const auto apply_rects = [&viewport, &scissor]() {
     const ScreenRect v = g_world.rect(viewport);
     const ScreenRect s = g_world.rect(scissor);
     glViewport(v.x, v.y, v.width, v.height);
-    if (tinyAll) {
-      glScissor(0, 0, 1, 1);
-    } else {
-      glScissor(s.x, s.y, s.width, s.height);
-    }
+    glScissor(s.x, s.y, s.width, s.height);
   };
   apply_rects();
   glEnable(GL_SCISSOR_TEST);
@@ -3924,17 +3806,15 @@ void draw_world(const Frame& frame) {
   uint8_t width = 1;
   glLineWidth(1.f);
   glPointSize(1.f);
-  const auto set_rects = [&viewport, &scissor, tinyAll](const ScreenRect& v, const ScreenRect& s) {
+  const auto set_rects = [&viewport, &scissor](const ScreenRect& v, const ScreenRect& s) {
     if (!(v == viewport)) {
       const ScreenRect r = g_world.rect(v);
       glViewport(r.x, r.y, r.width, r.height);
       viewport = v;
     }
     if (!(s == scissor)) {
-      if (!tinyAll) {
-        const ScreenRect r = g_world.rect(s);
-        glScissor(r.x, r.y, r.width, r.height);
-      }
+      const ScreenRect r = g_world.rect(s);
+      glScissor(r.x, r.y, r.width, r.height);
       scissor = s;
     }
   };
@@ -3969,6 +3849,15 @@ void draw_world(const Frame& frame) {
       glDepthMask(current.depthWrite ? GL_TRUE : GL_FALSE);
       continue;
     }
+    if (draw.copyTo != nullptr && draw.readBack) {
+      if (readBackAt < frame.readBacks.size()) {
+        const uint64_t notReady = g_presentStats.programPending + g_presentStats.pendingLeftOut - notReadyBefore;
+        read_back(*draw.copyTo, *frame.readBacks[readBackAt++], static_cast<uint32_t>(notReady),
+                  lastReadBackDraw == 0 || drawIndex != lastReadBackDraw + 1);
+        lastReadBackDraw = drawIndex;
+      }
+      continue;
+    }
     if (draw.copyTo != nullptr) {
       // An EFB copy, made on the GPU once the copy program is built (till then its destination
       // keeps what it held: black before its first copy). It ends the display's scene, and the
@@ -3976,10 +3865,6 @@ void draw_world(const Frame& frame) {
       // bound again at its next draw, and the matrices and the line width are loaded again.
       const uint64_t start = sceKernelGetProcessTimeWide();
       --copiesLeft;
-      gpu_test::g_counts.copies += gpu_test::g_counting ? 1 : 0;
-      if ((gpu_test::g_skip & gpu_test::kCopies) != 0) {
-        continue; // the GPU cost test's: the destination keeps what it held
-      }
       // Or a copy's conversion through its palette (palette_on_gpu), alike but for its program.
       const bool palette = draw.copyKind == CopyKind::Palette4 || draw.copyKind == CopyKind::Palette8;
       Program& copier = palette ? *g_paletteProgram : *g_copyProgram;
@@ -4009,12 +3894,6 @@ void draw_world(const Frame& frame) {
     }
     // Its fixed-function part, where it has one (no program, or one not linked as it was recorded).
     const DrawFixed* fixed = draw.fixed != kNoFixed ? frame.fixed.at(draw.fixed) : nullptr;
-    if (gpu_test::g_counting) {
-      gpu_test::count(draw, fixed != nullptr ? fixed->state : draw.program.state);
-    }
-    if (gpu_test::g_skip != 0 && gpu_test::skips(draw, fixed != nullptr ? fixed->state : draw.program.state)) {
-      continue; // the GPU cost test leaves this kind out now
-    }
     set_rects(draw.viewport, draw.scissor);
     const MeshPrimitive primitive = draw.mesh != nullptr ? draw.mesh->primitive() : draw.frameMesh.primitive;
     if (primitive != MeshPrimitive::Triangles && draw.width != width) {
@@ -4481,8 +4360,6 @@ void set_present_sharpness(float sharpness) noexcept {
 
 float gpu_busy_ms() noexcept { return g_gpuMs.load(std::memory_order_relaxed); }
 
-void start_gpu_cost_test() noexcept { gpu_test::g_start.store(true, std::memory_order_release); }
-
 void set_swap_interval(uint32_t vblanks) noexcept {
   g_swapInterval.store(std::clamp<uint32_t>(vblanks, 1, 4), std::memory_order_relaxed);
 }
@@ -4834,7 +4711,8 @@ void present(ImDrawData* overlay) noexcept {
              "pack; {} loaded from the card, {} of them compiled again, {:.0f} ms) in all, the warm-up's {} ({} "
              "failed, {} built or being built by their turn); uniforms sent/kept: vertex {}/{}, fragment {}/{}; "
              "textures bound/kept: {}/{}; EFB copies made on the GPU: {} ({:.0f} kpixels written, {:.1f} ms on "
-             "the render worker, {:.2f} ms each), {} before the copy program was built; copy surfaces: {} made, "
+             "the render worker, {:.2f} ms each, {} of an odd size drawn to their far edge), {} before the copy "
+             "program was built; copy surfaces: {} made, "
              "{} taken again from {} let go ({} deleted {} frames on; {} kept now, {:.1f} MiB); the GPU busy "
              "{:.1f} ms a frame ({:.0f}% of the time); frames drawn at {}x{}; frame pacing (presents this many "
              "vblanks apart): 1 or less {}, 2 {}, 3 {}, 4 {}, 5 or more {}, swap interval {}",
@@ -4854,7 +4732,7 @@ void present(ImDrawData* overlay) noexcept {
              g_uniformStats.fragment.skipped, g_uniformStats.textureBinds, g_uniformStats.texturesKept,
              g_presentStats.copies, g_presentStats.copyPixels / 1000.0, g_presentStats.copyUs / 1000.0,
              g_presentStats.copies != 0 ? g_presentStats.copyUs / 1000.0 / g_presentStats.copies : 0.0,
-             g_presentStats.copiesWaiting, g_surfaceStats.made, g_surfaceStats.reused, g_surfaceStats.letGo,
+             g_presentStats.copiesOddSize, g_presentStats.copiesWaiting, g_surfaceStats.made, g_surfaceStats.reused, g_surfaceStats.letGo,
              g_surfaceStats.deleted, kSurfaceKeptFrames, g_keptSurfaces.size(), g_keptSurfaceBytes / 1048576.0,
              g_gpu.reportFrames != 0 ? static_cast<double>(g_gpu.reportBusyUs) / 1000.0 / g_gpu.reportFrames : 0.0,
              g_gpu.reportUs != 0 ? 100.0 * static_cast<double>(g_gpu.reportBusyUs) / static_cast<double>(g_gpu.reportUs)
@@ -4904,7 +4782,6 @@ void present(ImDrawData* overlay) noexcept {
   VertexArena::get().swapped(query_fence.value);
   gpu_swapped(swapStart);
   probe_publish();
-  gpu_test::step();
   {
     const uint32_t vcount = sceDisplayGetVcount();
     if (g_lastVcount != 0) {

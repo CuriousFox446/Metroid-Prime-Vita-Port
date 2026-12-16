@@ -219,6 +219,14 @@ void queue_frame_end(std::function<void()> task) {
   sFrameEndProducer = std::this_thread::get_id();
 }
 
+void queue_task(std::function<void()> task) {
+  auto* queued = new std::function<void()>(std::move(task));
+  write_u8(GX_AURORA);
+  write_u16(GX_AURORA_PORT_FIFO_TASK);
+  write_u64(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(queued)));
+  publish();
+}
+
 void finish_frame_end() noexcept {
   if (sPendingFrameEnd == 0 || std::this_thread::get_id() != sFrameEndProducer) {
     return;

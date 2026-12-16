@@ -461,6 +461,7 @@ void RunGpuSelfTestIfRequested() {
   static Stage stage = Stage::Idle;
   static unsigned waited = 0;
   static unsigned frames = 0;
+  static unsigned warmUps = 0;
   static const bool envRun = port::EnvFlag("MP_GPU_SELFTEST");
   if (envRun && ++frames == 120) {
     RequestGpuSelfTest();
@@ -475,12 +476,27 @@ void RunGpuSelfTestIfRequested() {
     if (++waited < 2) {
       return;
     }
+    // The PS Vita builds a new material's program over some frames (its draws fixed-function till
+    // then): the warm-up is drawn again, 20 frames apart, until all of its draws had theirs, some
+    // 15 tries at most (0.46.0 test 134). Elsewhere a warm-up waits for its pipelines: once does.
+    if (!aurora_gpu_selftest_warm() && warmUps < 15) {
+      if (waited < 20) {
+        return;
+      }
+      if (aurora_gpu_selftest_run(true)) {
+        ++warmUps;
+        waited = 0;
+        RestoreGxAfterGpuSelfTest();
+      }
+      return;
+    }
     stage = Stage::Idle;
     runReal = true;
   } else if (sGpuSelfTestRequested.exchange(false, std::memory_order_acq_rel)) {
     if (aurora_gpu_selftest_run(true)) {
       stage = Stage::WarmingUp;
       waited = 0;
+      warmUps = 1;
       RestoreGxAfterGpuSelfTest();
     }
     return;

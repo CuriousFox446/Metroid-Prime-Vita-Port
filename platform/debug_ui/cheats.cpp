@@ -22,6 +22,7 @@
 #include "MetroidPrime/CWorld.hpp"
 #include "MetroidPrime/Player/CGameState.hpp"
 
+#include <aurora/aurora.h>
 #include <aurora/gfx.h>
 #include <aurora/imgui.h>
 #include <imgui_internal.h>
@@ -494,6 +495,34 @@ void DrawRendering() {
     PortRoomGeo::Stats(areas, instances, models, loaded, drawn);
     ImGui::Text("room geometry: %d area(s), %d of %d model(s) loaded, %d of %d instance(s) drawn", areas, loaded,
                 models, drawn, instances);
+    // The GPU self-test (from Video > Compatibility, 0.46.0 test 134: the user's call; the Vita has
+    // its own run since, gfx/selftest.cpp).
+    const bool pending = aurora_gpu_selftest_pending();
+    ImGui::BeginDisabled(pending);
+    if (ImGui::Button("GPU self-test")) {
+      RequestGpuSelfTest();
+    }
+    ImGui::EndDisabled();
+#if defined(__vita__)
+    ImGui::SetItemTooltip(
+        "Draws test patterns through the Vita's renderer at the start of a frame and logs one\n"
+        "PASS or FAIL line per feature (vertices, TEV, textures, blend, depth, EFB copy), with\n"
+        "checks that say which stage fails. Its programs are built first, so it takes a few\n"
+        "seconds the first time; attach the log to a report.");
+#else
+    ImGui::SetItemTooltip(
+        "Renders test patterns offscreen and logs one PASS or FAIL line per feature\n"
+        "(vertices, TEV, textures, blend, depth, EFB copy), with checks that say which\n"
+        "stage fails. For GPU driver bugs such as a black world; attach the log to a report.");
+#endif
+    char summary[160];
+    if (pending) {
+      ImGui::SameLine();
+      ImGui::TextDisabled("running...");
+    } else if (aurora_gpu_selftest_summary(summary, sizeof(summary)) != 0) {
+      ImGui::SameLine();
+      ImGui::TextUnformatted(summary);
+    }
   }
 }
 

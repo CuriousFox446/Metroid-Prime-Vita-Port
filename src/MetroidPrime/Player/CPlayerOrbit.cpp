@@ -634,6 +634,19 @@ void CPlayer::UpdateOrbitInput(const CFinalInput& input, CStateManager& mgr) {
           // buttons, keys and pad triggers mapped as buttons press both in the
           // same frame, which made L do nothing without a target.
           OrbitPoint(kOT_Far, mgr);
+        } else {
+          // 0.46.0 test 134: the same for the GameCube layouts, whose L is a button
+          // on the Vita (and on keys and pads without an analog trigger): Aurora
+          // reads its analog as 180 in the frame of its click, so the travel's
+          // press comes with the click. Its point orbit, as the branch below makes
+          // it a frame before the click on a GameCube trigger: held L with nothing
+          // to lock on strafes, as on the GameCube (a player's report).
+          if (ControlMapper::GetPressInput(ControlMapper::kC_OrbitFar, input)) {
+            OrbitPoint(kOT_Far, mgr);
+          }
+          if (ControlMapper::GetPressInput(ControlMapper::kC_OrbitClose, input)) {
+            OrbitPoint(kOT_Close, mgr);
+          }
         }
       } else {
         if (ControlMapper::GetPressInput(ControlMapper::kC_OrbitFar, input)) {

@@ -286,6 +286,12 @@ float aurora_get_timescale();
  */
 bool aurora_gpu_selftest_run(bool warmup);
 bool aurora_gpu_selftest_pending();
+/**
+ * Whether the last warm-up's draws all had what they draw with. Always true where pipelines are waited
+ * for; on the PS Vita a new material's program is built over some frames, its draws fixed-function till
+ * then, so the warm-up is drawn again until this holds (0.46.0 test 134).
+ */
+bool aurora_gpu_selftest_warm();
 /** Copies the last run's one-line summary ("X/Y passed ...", empty before the first run); returns its length. */
 size_t aurora_gpu_selftest_summary(char* buf, size_t size);
 

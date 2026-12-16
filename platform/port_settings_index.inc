@@ -229,7 +229,6 @@
 {"Video", "Compatibility", "Compatibility > Driver workarounds", "Upload draw constants through the GPU (Direct3D 11)", "driver workaround intel flicker constants buffers d3d11"},
 {"Video", "Compatibility", "Compatibility > Driver workarounds", "Alternative GPU sync (Direct3D 11)", "driver workaround intel flicker fence sync d3d11"},
 {"Video", "Compatibility", "Compatibility > Driver workarounds", "Driver error checks (next start only, slower)", "driver workaround validation errors debug dawn"},
-{"Video", "Compatibility", "Compatibility", "GPU self-test", "gpu test check diagnose"},
 {"Mods", "", "Mods", "Load mods", "mods enable disable mod loader"},
 {"Mods", "", "Mods", "Reload mods", "mods reload refresh"},
 #if !defined(__ANDROID__) && !defined(__vita__)
@@ -403,6 +402,7 @@
 {"Debug", "", "Camera", "Speed", "free camera speed fly"},
 {"Debug", "", "Rendering", "Collision", "collision render debug shapes"},
 {"Debug", "", "Rendering", "Frame statistics", "frame statistics fps timing debug"},
+{"Debug", "", "Rendering > Frame statistics", "GPU self-test", "gpu self-test test check diagnose"},
 {"Debug", "", "Audio backends", "Streamed audio (music/movies)", "audio stream music movies backend"},
 {"Debug", "", "Audio backends", "MusyX audio (effects/streams)", "musyx audio effects backend"},
 {"Debug", "", "Sounds playing", "Freeze list", "sounds playing list freeze"},

@@ -906,8 +906,9 @@ void DrawVideoCompatibility() {
     if (open) {
       ImGui::PushTextWrapPos(0.f);
       ImGui::TextDisabled("For a GPU that draws wrong (flickering or missing geometry). Tick one, "
-                          "restart, then run the GPU self-test below; leave them off otherwise. If "
-                          "a start with them fails, the next start turns them off.");
+                          "restart, then run the GPU self-test (Debug, Rendering, Frame statistics); "
+                          "leave them off otherwise. If a start with them fails, the next start turns "
+                          "them off.");
       if (sDriverWorkaroundsCleared) {
         ImGui::TextColored(ThemeWarnColor(), "Turned off: the last start with them did not reach the game.");
       }
@@ -928,26 +929,6 @@ void DrawVideoCompatibility() {
         ImGui::SetItemTooltip("%s", kDriverWorkarounds[i].tooltip);
       }
       ImGui::TreePop();
-    }
-  }
-  {
-    const bool pending = aurora_gpu_selftest_pending();
-    ImGui::BeginDisabled(pending);
-    if (ImGui::Button("GPU self-test")) {
-      RequestGpuSelfTest();
-    }
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip(
-        "Renders test patterns offscreen and logs one PASS or FAIL line per feature\n"
-        "(vertices, TEV, textures, blend, depth, EFB copy), with checks that say which\n"
-        "stage fails. For GPU driver bugs such as a black world; attach the log to a report.");
-    char summary[160];
-    if (pending) {
-      ImGui::SameLine();
-      ImGui::TextDisabled("running...");
-    } else if (aurora_gpu_selftest_summary(summary, sizeof(summary)) != 0) {
-      ImGui::SameLine();
-      ImGui::TextUnformatted(summary);
     }
   }
 }

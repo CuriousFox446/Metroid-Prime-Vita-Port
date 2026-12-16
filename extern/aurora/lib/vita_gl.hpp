@@ -11,6 +11,7 @@
 // render worker, where frames are presented.
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -329,6 +330,8 @@ inline constexpr uint32_t kNoFixed = UINT32_MAX;
 // the screen's alpha read where `copyAlpha` (the EFB has alpha), else one. With a palette kind, a
 // copy's conversion instead: program.textures[0] (a copy) through program.textures[1] (its palette,
 // one row) into `copyTo`, at the copy's size (a copy has no program).
+// Or, with `readBack` (and `copyTo`, no mesh), the GPU self-test's read of that copy texture on the
+// CPU (record_read_back: the frame's next ReadBack), after the draws before it.
 // What it draws with (its mesh, textures and program) is held by its frame, once for all the draws
 // using it (keep): held by each draw instead, as shared pointers, a draw took up to 13 of them,
 // each copy an atomic count change behind two barriers on the FIFO thread and another as the
@@ -352,7 +355,24 @@ struct Draw {
   CopyKind copyKind = CopyKind::Rgb;
   bool copyHalf = false;
   bool copyAlpha = false;
+  bool readBack = false; // in the byte the struct pads to anyway
 };
+
+// The GPU self-test's read of an EFB copy's texture on the CPU (0.46.0 test 134, gfx/selftest.cpp),
+// filled on the render worker in the frame's order (record_read_back), once the GPU has drawn what
+// came before it: `rgba` takes the texture's last copy, its rows from the top, at most `capacity`
+// bytes, and `width` and `height` its size (0 when it had no copy or `capacity` was short);
+// `notReady` the frame's draws before it drawn without their program (fixed-function or left out:
+// their program still being built). `done` is set last.
+struct ReadBack {
+  uint8_t* rgba = nullptr;
+  uint32_t capacity = 0;
+  uint32_t width = 0;
+  uint32_t height = 0;
+  uint32_t notReady = 0;
+  std::atomic<bool> done{false};
+};
+
 // Nothing to let go of: a frame's draws are freed as one block.
 static_assert(std::is_trivially_destructible_v<Draw> && std::is_trivially_copyable_v<Draw>);
 static_assert(std::is_trivially_destructible_v<DrawFixed> && std::is_trivially_copyable_v<DrawFixed>);
@@ -374,6 +394,9 @@ void record(Draw&& draw) noexcept;
 // place (Draw::fixed); the pointer holds for the frame (0.46.0 test 45).
 DrawFixed* record_fixed(uint32_t& at) noexcept;
 void end_frame_draws() noexcept;
+// FIFO thread: the GPU self-test's read of a copy texture (held by the frame: keep) into `into`,
+// after the frame's draws so far (ReadBack). Not one of the frame's copies.
+void record_read_back(Texture* texture, ReadBack* into) noexcept;
 // FIFO thread: the frame being recorded holds on to `object` till the render worker has drawn it
 // and the reaper lets the frame go (once each frame, however many of its draws use it); returns
 // the pointer a Draw takes. Null stays null.
@@ -461,9 +484,6 @@ float gpu_busy_ms() noexcept;
 // vitaGL's swap interval from the next present on (any thread; applied on the render worker):
 // the vblanks a frame stays up at least, 1 to 4.
 void set_swap_interval(uint32_t vblanks) noexcept;
-// The GPU cost test (0.46.0 test 14), from the next present on: each kind of draw left out in turn,
-// what the GPU's busy time a frame is without it logged (vita_gl.cpp, gpu_test). Any thread.
-void start_gpu_cost_test() noexcept;
 // The probe run's totals (aurora_probe_totals, 0.46.0 test 74): the render worker's part, as of its
 // last present. Any thread.
 void probe_totals(AuroraProbeTotals& out) noexcept;
@@ -516,7 +536,6 @@ inline void set_render_scale(float) noexcept {}
 inline void set_present_sharpness(float) noexcept {}
 inline float gpu_busy_ms() noexcept { return -1.f; }
 inline void set_swap_interval(uint32_t) noexcept {}
-inline void start_gpu_cost_test() noexcept {}
 inline void probe_totals(AuroraProbeTotals&) noexcept {}
 #endif
 } // namespace aurora::vita_gl

@@ -10,7 +10,12 @@
 
 #include <aurora/gfx.h>
 
+#include <cstddef>
 #include <span>
+
+namespace aurora::vita_gl {
+struct ReadBack;
+} // namespace aurora::vita_gl
 
 namespace aurora::gx::vita {
 #ifdef AURORA_VITA_GL
@@ -34,6 +39,12 @@ void retained() noexcept;
 // black stands in for it); then, when it clears, the clear of its source.
 void record_copy() noexcept;
 void record_copy_clear() noexcept;
+// The GPU self-test (0.46.0 test 134, gfx/selftest.cpp), FIFO thread, in the stream's order: its
+// copies made whatever the frame's count and kept out of it (set_selftest_copies), and each case's
+// copy read back on the CPU after them (record_selftest_reads; `into[i]` done at once, empty, for a
+// destination with no copy).
+void set_selftest_copies(bool on) noexcept;
+void record_selftest_reads(const void* const* dests, vita_gl::ReadBack* into, size_t count) noexcept;
 // Logs what became of the calls since the last call (FIFO thread, at a frame end).
 void log_stats() noexcept;
 // Frees the cached materials holding a texture nothing else holds (FIFO thread, at a frame end).
@@ -61,6 +72,8 @@ inline void release(const void*) noexcept {}
 inline void retained() noexcept {}
 inline void record_copy() noexcept {}
 inline void record_copy_clear() noexcept {}
+inline void set_selftest_copies(bool) noexcept {}
+inline void record_selftest_reads(const void* const*, vita_gl::ReadBack*, size_t) noexcept {}
 inline void log_stats() noexcept {}
 inline void drop_lone_textures() noexcept {}
 inline void warm_up_step() noexcept {}

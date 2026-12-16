@@ -585,12 +585,37 @@ bool plan_vertices(const VtxFmt& fmt, const TexAttrs& texAttrs, DecodePlan& plan
   return true;
 }
 
+// An indexed normal's packing by its index (decode_list_fast, 0.46.0 test 134): read and packed
+// once (read_components, pack_normal: a square root and a division), then taken from here by every
+// vertex naming it again. Direct-mapped by the index's low bits; an entry's key is the index with
+// the vertex format above it (`tag`: a format's normal may be of another type or scale), good for
+// one list's decode (its arrays are the list's).
+struct NormalCache {
+  static constexpr u32 kSize = 512;
+  struct Entry {
+    u32 key = UINT32_MAX;
+    int8_t packed[3] = {};
+  };
+  std::array<Entry, kSize> entries;
+  u32 tag = 0;
+  u32 packs = 0; // normals read and packed (the rest of the indexed ones were taken from here)
+  u32 taken = 0;
+  void clear() noexcept {
+    for (Entry& e : entries) {
+      e.key = UINT32_MAX;
+    }
+    packs = 0;
+    taken = 0;
+  }
+};
+
 // One GX vertex's position, normal, colour (grey without one) and the texture units'
 // coordinates, from its bytes in the list (which advance past it), by the plan's `steps`. False
 // when it reads outside an array. indices, when given, gets the position's and the normal's array
-// indices (UINT32_MAX for one in the list, or none).
+// indices (UINT32_MAX for one in the list, or none). normals, when given, packs an indexed normal
+// once for its index (NormalCache: the same values).
 bool decode_vertex(const u8*& vtx, const AttrDecode* plan, u32 steps, u8 grey, vita_gl::Vertex& out,
-                   VertexIndices* indices) noexcept {
+                   VertexIndices* indices, NormalCache* normals = nullptr) noexcept {
   out = {};
   out.color[0] = out.color[1] = out.color[2] = grey;
   out.color[3] = 255;
@@ -599,13 +624,14 @@ bool decode_vertex(const u8*& vtx, const AttrDecode* plan, u32 steps, u8 grey, v
     const AttrDecode& d = plan[s];
     const u8* data = vtx;
     bool le = false;
+    u32 index = 0;
     if (d.direct) {
       vtx += d.advance;
       if (!d.wanted) {
         continue;
       }
     } else {
-      const u32 index = d.index16 ? read16(vtx, false) : vtx[0];
+      index = d.index16 ? read16(vtx, false) : vtx[0];
       vtx += d.advance;
       if (!d.wanted) {
         continue;
@@ -634,6 +660,21 @@ bool decode_vertex(const u8*& vtx, const AttrDecode* plan, u32 steps, u8 grey, v
       read_components(data, d.type, d.scale, le, d.count, out.pos);
       break;
     case GX_VA_NRM: {
+      if (normals != nullptr && !d.direct) {
+        const u32 key = normals->tag | index;
+        NormalCache::Entry& e = normals->entries[index & (NormalCache::kSize - 1)];
+        if (e.key != key) {
+          float n[3];
+          read_components(data, d.type, d.scale, le, 3, n);
+          pack_normal(n, e.packed);
+          e.key = key;
+          ++normals->packs;
+        } else {
+          ++normals->taken;
+        }
+        std::memcpy(out.normal, e.packed, sizeof(out.normal));
+        break;
+      }
       float n[3];
       read_components(data, d.type, d.scale, le, 3, n);
       pack_normal(n, out.normal);
@@ -1253,6 +1294,9 @@ void triangulate(GXPrimitive type, const std::vector<vita_gl::Vertex>& prim, boo
   }
 }
 
+// decode_list_fast's vertices of a primitive (FIFO thread), kept between lists.
+std::vector<vita_gl::Vertex> sFastPrim;
+
 // The list's triangles, or none when it holds anything this path cannot draw yet; fmtMask gets
 // the vertex formats it read, and posIndices (when given) each triangle vertex's position and normal
 // indices.
@@ -1285,6 +1329,275 @@ std::vector<vita_gl::Vertex> decode_list(const std::vector<u8>& bytes, u32 size,
     }
     pos = static_cast<size_t>(vtx - bytes.data());
     triangulate(type, prim, textured, triangles, posIndices != nullptr ? &primPos : nullptr, posIndices);
+  }
+  return triangles;
+}
+
+// 0.46.0 test 134 ("the decodes"): decode_list's triangles, value for value, with less work around
+// the vertices. Test 133's probe decoded 11,012 lists at 0.5 ms each, 5.5 s of the FIFO thread's:
+// most of a warp's first frame (682 of the heaviest one's 1,014 ms) and a door's stutter.
+// - Each vertex format's plan worked out once for the list (decode_vertices made it for every
+//   primitive, plan_vertices going through GX's 21 attributes and the units' coordinates each time;
+//   a room's strips are tens of vertices).
+// - The triangles' room reserved once, from a first pass over the commands adding up their
+//   primitives' corners (it grew by doubling, each growth copying all it held).
+// - A primitive's triangles made straight from its vertices, in triangle_order's order, not through
+//   a list of their indices read back.
+// - An indexed normal packed once for its index (NormalCache).
+// A list the first pass finds anything odd in (a command, a format with matrix indices or no bytes,
+// a primitive past the list's end) goes to decode_list as it is, to fail there as it did. Every
+// 64th list is decoded by decode_list too and the two compared, and both timed ([decode] line).
+struct ListFormat {
+  DecodePlan plan;
+  DirectStep direct[GX_VA_TEX7 + 1];
+  u32 steps = 0;
+  u32 stride = 0;      // a vertex's bytes in the list
+  bool planned = false; // the format's first primitive was seen
+  bool ok = false;      // plan_vertices took it
+  bool allDirect = false;
+};
+
+// The triangle corners a primitive of `count` vertices makes (triangle_order's three a triangle).
+u32 corner_count(GXPrimitive type, u32 count) noexcept {
+  switch (type) {
+  case GX_TRIANGLES:
+    return count / 3 * 3;
+  case GX_TRIANGLESTRIP:
+  case GX_TRIANGLEFAN:
+    return count >= 3 ? (count - 2) * 3 : 0;
+  case GX_QUADS:
+    return count / 4 * 6;
+  default:
+    return 0;
+  }
+}
+
+struct DecodeStats {
+  u32 lists = 0;          // decoded here
+  u32 fellBack = 0;       // given to decode_list
+  u32 failed = 0;         // decoded here into nothing (an array read past its end)
+  u64 prims = 0;
+  u64 vertices = 0;       // GX's, decoded
+  u64 corners = 0;        // the triangles' vertices made
+  u64 normalPacks = 0;    // indexed normals read and packed
+  u64 normalsTaken = 0;   // indexed normals taken from the cache
+  u64 us = 0;             // the lists decoded here, in all
+  u32 sampled = 0;        // lists timed in their parts (every 16th)
+  u64 sampledPrims = 0;   // their primitives (each timed with two more reads of the clock)
+  u64 sampledUs = 0;      // those lists' time
+  u64 sampledDecodeUs = 0; // of it, their vertices'
+  u64 sampledEmitUs = 0;   // of it, their triangles'
+  u32 checked = 0;        // lists decoded by decode_list too
+  u32 differed = 0;
+  u64 checkedFastUs = 0;
+  u64 checkedOldUs = 0;
+};
+DecodeStats sDecodeStats;
+u32 sDecodeSerial = 0;
+bool sDecodeDiffLogged = false;
+NormalCache sNormalCache;
+// decode_list_fast's formats (FIFO thread): each list plans the ones it names again (`planned`
+// cleared at its start), kept here rather than made on the stack for each list (6 KiB).
+std::array<ListFormat, 8> sListFormats;
+
+std::vector<vita_gl::Vertex> decode_list_fast(const std::vector<u8>& bytes, u32 size, const TexAttrs& texAttrs,
+                                              u8& fmtMask, bool sample, bool& fellBack) noexcept {
+  fellBack = false;
+  const bool textured = texAttrs[0] != kNoTexAttr;
+  const u8 grey = grey_for(texAttrs);
+  const size_t end = std::min<size_t>(size, bytes.size());
+  std::array<ListFormat, 8>& formats = sListFormats;
+  for (ListFormat& f : formats) {
+    f.planned = false;
+  }
+  // The first pass: the commands as decode_list reads them, each format planned once, the corners
+  // added up.
+  size_t pos = 0;
+  size_t corners = 0;
+  while (pos < end) {
+    const u8 cmd = bytes[pos++];
+    if (cmd == GX_NOP) {
+      continue;
+    }
+    if (cmd < 0x80 || end - pos < 2) {
+      fellBack = true;
+      return {};
+    }
+    ListFormat& f = formats[cmd & GX_VAT_MASK];
+    if (!f.planned) {
+      f.planned = true;
+      f.stride = 0;
+      f.allDirect = false;
+      f.ok = plan_vertices(g_gxState.vtxFmts[cmd & GX_VAT_MASK], texAttrs, f.plan, f.steps);
+      if (f.ok) {
+        for (u32 i = 0; i < f.steps; ++i) {
+          f.stride += f.plan[i].advance;
+        }
+        u32 directStride = 0;
+        f.allDirect = f.steps != 0 && plan_direct(f.plan.data(), f.steps, f.direct, directStride);
+      }
+    }
+    const u32 count = static_cast<u32>((bytes[pos] << 8) | bytes[pos + 1]);
+    pos += 2;
+    const u64 span = static_cast<u64>(count) * f.stride;
+    if (!f.ok || (count != 0 && f.stride == 0) || span > end - pos) {
+      fellBack = true;
+      return {};
+    }
+    pos += static_cast<size_t>(span);
+    corners += corner_count(static_cast<GXPrimitive>(cmd & GX_OPCODE_MASK), count);
+  }
+  // The second: each primitive's vertices decoded, then its triangles made.
+  std::vector<vita_gl::Vertex> triangles;
+  triangles.reserve(corners);
+  std::vector<vita_gl::Vertex>& prim = sFastPrim;
+  NormalCache& normals = sNormalCache;
+  normals.clear();
+  u64 decodeUs = 0;
+  u64 emitUs = 0;
+  u64 vertices = 0;
+  u32 prims = 0;
+  pos = 0;
+  while (pos < end) {
+    const u8 cmd = bytes[pos++];
+    if (cmd == GX_NOP) {
+      continue;
+    }
+    const u32 fmt = cmd & GX_VAT_MASK;
+    fmtMask |= static_cast<u8>(1u << fmt);
+    const auto type = static_cast<GXPrimitive>(cmd & GX_OPCODE_MASK);
+    const u32 count = static_cast<u32>((bytes[pos] << 8) | bytes[pos + 1]);
+    pos += 2;
+    const ListFormat& f = formats[fmt];
+    const u8* vtx = bytes.data() + pos;
+    const u64 t0 = sample ? vita_gl::hitch::now_us() : 0;
+    // Only grown (resize's growth zeroes the vertices it adds, all written here anyway).
+    if (prim.size() < count) {
+      prim.resize(count);
+    }
+    if (count != 0 && f.allDirect) {
+      // decode_vertices' path for a primitive whose attributes all sit in the list.
+      decode_direct(vtx, f.direct, f.steps, f.stride, count, grey, prim.data());
+      vtx += static_cast<size_t>(count) * f.stride;
+    } else {
+      normals.tag = fmt << 16;
+      for (u32 i = 0; i < count; ++i) {
+        // Made whole here, then stored, as decode_vertices does.
+        vita_gl::Vertex v;
+        if (!decode_vertex(vtx, f.plan.data(), f.steps, grey, v, nullptr, &normals)) {
+          ++sDecodeStats.failed;
+          return {};
+        }
+        prim[i] = v;
+      }
+    }
+    pos = static_cast<size_t>(vtx - bytes.data());
+    const u64 t1 = sample ? vita_gl::hitch::now_us() : 0;
+    const vita_gl::Vertex* const p = prim.data();
+    switch (type) {
+    case GX_TRIANGLES:
+      for (u32 i = 0; i + 2 < count; i += 3) {
+        append_triangle(triangles, p[i], p[i + 1], p[i + 2], textured);
+      }
+      break;
+    case GX_TRIANGLESTRIP:
+      for (u32 i = 0; i + 2 < count; ++i) {
+        if ((i & 1) == 0) {
+          append_triangle(triangles, p[i], p[i + 1], p[i + 2], textured);
+        } else {
+          append_triangle(triangles, p[i + 1], p[i], p[i + 2], textured);
+        }
+      }
+      break;
+    case GX_TRIANGLEFAN:
+      for (u32 i = 1; i + 1 < count; ++i) {
+        append_triangle(triangles, p[0], p[i], p[i + 1], textured);
+      }
+      break;
+    case GX_QUADS:
+      for (u32 i = 0; i + 3 < count; i += 4) {
+        append_triangle(triangles, p[i], p[i + 1], p[i + 2], textured);
+        append_triangle(triangles, p[i], p[i + 2], p[i + 3], textured);
+      }
+      break;
+    default:
+      break; // lines and points: not drawn yet (triangle_order's)
+    }
+    if (sample) {
+      const u64 t2 = vita_gl::hitch::now_us();
+      decodeUs += t1 - t0;
+      emitUs += t2 - t1;
+    }
+    vertices += count;
+    ++prims;
+  }
+  DecodeStats& st = sDecodeStats;
+  st.prims += prims;
+  st.vertices += vertices;
+  st.corners += triangles.size();
+  st.normalPacks += normals.packs;
+  st.normalsTaken += normals.taken;
+  if (sample) {
+    st.sampledPrims += prims;
+    st.sampledDecodeUs += decodeUs;
+    st.sampledEmitUs += emitUs;
+  }
+  return triangles;
+}
+
+// The list's triangles (decode_list_fast; decode_list for a list it gives back), with every 64th
+// decoded by decode_list too and compared.
+std::vector<vita_gl::Vertex> decode_list_checked(const std::vector<u8>& bytes, u32 size, const TexAttrs& texAttrs,
+                                                 u8& fmtMask) noexcept {
+  DecodeStats& st = sDecodeStats;
+  const u32 serial = sDecodeSerial++;
+  const bool sample = (serial & 15) == 0;
+  const bool check = (serial & 63) == 0;
+  // What decode_list finds as it is (its first pass reads nothing into them).
+  const u8 maskIn = fmtMask;
+  const Fail failIn = sLastFail;
+  const u64 t0 = vita_gl::hitch::now_us();
+  bool fellBack = false;
+  std::vector<vita_gl::Vertex> triangles = decode_list_fast(bytes, size, texAttrs, fmtMask, sample, fellBack);
+  if (fellBack) {
+    ++st.fellBack;
+    sLastFail = failIn; // the first pass's plan_vertices may have set it
+    return decode_list(bytes, size, texAttrs, fmtMask);
+  }
+  const u64 t1 = vita_gl::hitch::now_us();
+  ++st.lists;
+  st.us += t1 - t0;
+  if (sample) {
+    ++st.sampled;
+    st.sampledUs += t1 - t0;
+  }
+  if (check) {
+    const Fail fail = sLastFail;
+    sLastFail = failIn;
+    u8 oldMask = maskIn;
+    const u64 t2 = vita_gl::hitch::now_us();
+    const std::vector<vita_gl::Vertex> old = decode_list(bytes, size, texAttrs, oldMask);
+    const u64 t3 = vita_gl::hitch::now_us();
+    sLastFail = fail;
+    ++st.checked;
+    st.checkedFastUs += t1 - t0;
+    st.checkedOldUs += t3 - t2;
+    const bool same = old.size() == triangles.size() && oldMask == fmtMask &&
+                      (old.empty() || std::memcmp(old.data(), triangles.data(), old.size() * sizeof(vita_gl::Vertex)) == 0);
+    if (!same) {
+      ++st.differed;
+      if (!sDecodeDiffLogged) {
+        sDecodeDiffLogged = true;
+        size_t at = 0;
+        while (at < std::min(old.size(), triangles.size()) &&
+               std::memcmp(&old[at], &triangles[at], sizeof(vita_gl::Vertex)) == 0) {
+          ++at;
+        }
+        Log.warn("[decode] the fast decode differed from decode_list: {} vertices against {}, formats {:02x} "
+                 "against {:02x}, the first differing vertex {}",
+                 triangles.size(), old.size(), fmtMask, oldMask, at);
+      }
+    }
   }
   return triangles;
 }
@@ -1322,7 +1635,7 @@ const Cached& lookup(const void* key, const resident::Entry& entry, u32 size, co
   sLastFail = Fail::None;
   DecodeState& state = cached.state;
   state.fmtMask = 0;
-  std::vector<vita_gl::Vertex> triangles = decode_list(*entry.bytes, size, texAttrs, state.fmtMask);
+  std::vector<vita_gl::Vertex> triangles = decode_list_checked(*entry.bytes, size, texAttrs, state.fmtMask);
   if (triangles.empty()) {
     switch (sLastFail) {
     case Fail::MatrixIndex:
@@ -3681,6 +3994,10 @@ struct FrameCopy {
 };
 std::vector<FrameCopy> sFrameCopies;
 u32 sFrameCopiesSerial = 0;
+// The GPU self-test's copies (set_selftest_copies): made whatever the frame's count (sixteen in a row
+// at a frame's start, each scene past GXM's eight waiting for the GPU: once, when it is asked for),
+// and kept out of sFrameCopies, so the frame's own copies after them keep all of theirs.
+bool sSelfTestCopies = false;
 
 void record_copy() noexcept {
   ++sStats.copies;
@@ -3736,16 +4053,18 @@ void record_copy() noexcept {
     sFrameCopies.clear();
     sFrameCopiesSerial = vita_gl::recording_serial();
   }
-  const auto last = std::find_if(sFrameCopies.rbegin(), sFrameCopies.rend(),
-                                 [dest](const FrameCopy& copy) { return copy.dest == dest; });
-  if (last != sFrameCopies.rend() && last->src == src && last->fmt == fmt && last->half == half &&
-      last->draws == vita_gl::recorded_draw_count()) {
-    ++sStats.copiesRepeated;
-    return;
-  }
-  if (sFrameCopies.size() >= kCopiesPerFrame) {
-    ++sStats.copiesOverLimit;
-    return;
+  if (!sSelfTestCopies) {
+    const auto last = std::find_if(sFrameCopies.rbegin(), sFrameCopies.rend(),
+                                   [dest](const FrameCopy& copy) { return copy.dest == dest; });
+    if (last != sFrameCopies.rend() && last->src == src && last->fmt == fmt && last->half == half &&
+        last->draws == vita_gl::recorded_draw_count()) {
+      ++sStats.copiesRepeated;
+      return;
+    }
+    if (sFrameCopies.size() >= kCopiesPerFrame) {
+      ++sStats.copiesOverLimit;
+      return;
+    }
   }
   std::shared_ptr<vita_gl::Texture>& texture = sCopyTextures[dest];
   if (texture == nullptr) {
@@ -3761,7 +4080,24 @@ void record_copy() noexcept {
   draw.scissor = screen_rect(static_cast<float>(src.x), static_cast<float>(src.y), static_cast<float>(src.width),
                              static_cast<float>(src.height), true);
   vita_gl::record(std::move(draw));
-  sFrameCopies.push_back({dest, src, fmt, half, vita_gl::recorded_draw_count()});
+  if (!sSelfTestCopies) {
+    sFrameCopies.push_back({dest, src, fmt, half, vita_gl::recorded_draw_count()});
+  }
+}
+
+void set_selftest_copies(bool on) noexcept { sSelfTestCopies = on; }
+
+void record_selftest_reads(const void* const* dests, vita_gl::ReadBack* into, size_t count) noexcept {
+  for (size_t i = 0; i < count; ++i) {
+    const auto it = sCopyTextures.find(dests[i]);
+    if (it == sCopyTextures.end() || it->second == nullptr) {
+      into[i].width = 0;
+      into[i].height = 0;
+      into[i].done.store(true, std::memory_order_release);
+      continue;
+    }
+    vita_gl::record_read_back(vita_gl::keep(it->second), &into[i]);
+  }
 }
 
 // A copy's clear of the colour alone or the alpha alone, as a quad over the rectangle drawn with
@@ -4047,6 +4383,22 @@ void log_stats() noexcept {
            s.cornered, s.copies, s.alphaCopies, s.depthCopies, s.copiesRepeated, s.copiesOverLimit, kCopiesPerFrame,
            sCopyTextures.size(), s.paletteCopies, s.copyClears, s.maskedClears, s.alphaConstant, s.alphaRejected,
            s.alphaTexture);
+  {
+    const DecodeStats& d = sDecodeStats;
+    if (d.lists + d.fellBack != 0) {
+      Log.info("[decode] {} lists decoded ({} given to decode_list, {} into nothing): {:.1f} ms, {:.3f} ms a "
+               "list; {} primitives, {} vertices, {} triangle corners; indexed normals {} packed, {} taken "
+               "again; parts of {} sampled lists ({} primitives, {:.1f} ms): vertices {:.1f} ms, triangles "
+               "{:.1f} ms; self-check: {} lists, {} differed, {:.3f} ms a list against decode_list's {:.3f}",
+               d.lists, d.fellBack, d.failed, static_cast<double>(d.us) / 1000.0,
+               d.lists != 0 ? static_cast<double>(d.us) / 1000.0 / d.lists : 0.0, d.prims, d.vertices, d.corners,
+               d.normalPacks, d.normalsTaken, d.sampled, d.sampledPrims, static_cast<double>(d.sampledUs) / 1000.0,
+               static_cast<double>(d.sampledDecodeUs) / 1000.0, static_cast<double>(d.sampledEmitUs) / 1000.0,
+               d.checked, d.differed, d.checked != 0 ? static_cast<double>(d.checkedFastUs) / 1000.0 / d.checked : 0.0,
+               d.checked != 0 ? static_cast<double>(d.checkedOldUs) / 1000.0 / d.checked : 0.0);
+    }
+    sDecodeStats = {};
+  }
   tev_log_warm_up();
   add_window(sLostBase, sStats);
   sStats = {};
