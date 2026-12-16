@@ -8049,3 +8049,11 @@ under Frame Statistics in the rendering category in the Debug section"; and "opt
 - Invariants: decode_list_fast gives exactly decode_list's vertices and formats, or gives the list back
   before it reads a vertex; its formats, vertices and normal cache are the FIFO thread's, cleared for each
   list (a list's arrays and texture coordinates are its own).
+
+## 0.46.0 test 135: the GPU self-test below Frame statistics (2026-12-16)
+
+The user on test 134, before running it: "not in frame statistic, under it". The GPU self-test's button,
+its tooltip and its summary leave the Frame statistics header for the Rendering section itself, right
+below that header, so they show with it closed (cheats.cpp DrawRendering). The settings search finds it
+in Debug > Rendering, and the driver workarounds' text says "below Frame statistics". Everything else is
+test 134's.

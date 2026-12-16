@@ -906,7 +906,7 @@ void DrawVideoCompatibility() {
     if (open) {
       ImGui::PushTextWrapPos(0.f);
       ImGui::TextDisabled("For a GPU that draws wrong (flickering or missing geometry). Tick one, "
-                          "restart, then run the GPU self-test (Debug, Rendering, Frame statistics); "
+                          "restart, then run the GPU self-test (Debug, Rendering, below Frame statistics); "
                           "leave them off otherwise. If a start with them fails, the next start turns "
                           "them off.");
       if (sDriverWorkaroundsCleared) {
