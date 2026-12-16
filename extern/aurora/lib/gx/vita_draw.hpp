@@ -45,6 +45,12 @@ void record_copy_clear() noexcept;
 // destination with no copy).
 void set_selftest_copies(bool on) noexcept;
 void record_selftest_reads(const void* const* dests, vita_gl::ReadBack* into, size_t count) noexcept;
+// Copy destinations let go (0.46.0 test 136: the GPU self-test's, once its reads are recorded), as GX
+// lets go of an evicted one (evict_copy_texture), with this path's texture for each: their copy
+// surfaces, each a framebuffer with a GXM render target, go once the frame's draws are done with
+// them. Test 134's run held its 18 for good, and a scene's own copies used up the rest of GXM's
+// render targets (vita_gl.cpp, kTargetBudget). FIFO thread.
+void release_copies(const void* const* dests, size_t count) noexcept;
 // Logs what became of the calls since the last call (FIFO thread, at a frame end).
 void log_stats() noexcept;
 // Frees the cached materials holding a texture nothing else holds (FIFO thread, at a frame end).
@@ -74,6 +80,7 @@ inline void record_copy() noexcept {}
 inline void record_copy_clear() noexcept {}
 inline void set_selftest_copies(bool) noexcept {}
 inline void record_selftest_reads(const void* const*, vita_gl::ReadBack*, size_t) noexcept {}
+inline void release_copies(const void* const*, size_t) noexcept {}
 inline void log_stats() noexcept {}
 inline void drop_lone_textures() noexcept {}
 inline void warm_up_step() noexcept {}

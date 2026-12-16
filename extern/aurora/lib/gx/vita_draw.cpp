@@ -4100,6 +4100,16 @@ void record_selftest_reads(const void* const* dests, vita_gl::ReadBack* into, si
   }
 }
 
+void release_copies(const void* const* dests, size_t count) noexcept {
+  for (size_t i = 0; i < count; ++i) {
+    const void* dest = dests[i];
+    evict_copy_texture(dest);
+    sCopyTextures.erase(dest);
+    sCopyVersions.erase(dest);
+    absl::erase_if(sPaletteCopies, [dest](const auto& entry) { return entry.first.first == dest; });
+  }
+}
+
 // A copy's clear of the colour alone or the alpha alone, as a quad over the rectangle drawn with
 // that mask (and at the clear's depth, where GX clears depth too): vitaGL's glClear writes all four
 // channels whatever glColorMask says (its clear program is patched once, with no mask). The Phazon

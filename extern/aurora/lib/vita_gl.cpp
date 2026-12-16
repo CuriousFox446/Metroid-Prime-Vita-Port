@@ -897,11 +897,61 @@ struct SurfaceStats {
 };
 SurfaceStats g_surfaceStats;
 
+// GXM's render targets (render worker). A process has 48: vitaGL's shared-target build counts 47 for
+// framebuffers (MAX_RENDER_TARGETS_NUM) beside the display's. This vitaGL (vdpm's, built without
+// shared targets) gives each framebuffer one of its own at its first scene, with no check: past the
+// last, the scene began with none, and the viewport set after it wrote through GXM's unset scene
+// (0.46.0 test 134: a data abort in sceGxmSetViewport on the render worker, in glDrawArrays'
+// scene_reset, with the display's and 47 copy surfaces' targets about; the GPU self-test's 18 copies
+// were held for good, and a scene's copies at new sizes did the rest). A deleted framebuffer's
+// target goes when vitaGL's collector destroys it: 4 presents on (FRAME_PURGE_FREQ), its thread up to
+// 4 jobs behind. So the copy surfaces and the world framebuffer count from their making till
+// kTargetDyingPresents presents after their deletion, and a copy that would make one past
+// kTargetBudget is left out (its destination keeps what it held; can_target). 0.46.0 test 136.
+constexpr int kTargetBudget = 44;
+constexpr uint32_t kTargetDyingPresents = 8;
+struct TargetCount {
+  int live = 0;  // framebuffers made and not deleted
+  int dying = 0; // deleted in the last kTargetDyingPresents presents
+  std::array<int, kTargetDyingPresents> deletedAt{}; // by g_surfaceFrame % kTargetDyingPresents
+  int peak = 0;          // held at most since the log line
+  uint32_t refused = 0;  // copies left out for want of one since the log line
+  uint32_t warned = 0;   // of them logged at once
+  int held() const noexcept { return live + dying; }
+};
+TargetCount g_targets;
+
+// Render worker: a framebuffer made (its target comes at its first scene, the copy's or the frame's
+// clear), and some deleted (their targets about till the collector's turn).
+void target_made() noexcept {
+  ++g_targets.live;
+  g_targets.peak = std::max(g_targets.peak, g_targets.held());
+}
+void targets_deleted(int count) noexcept {
+  g_targets.live -= count;
+  g_targets.dying += count;
+  g_targets.deletedAt[g_surfaceFrame % kTargetDyingPresents] += count;
+}
+// Render worker, after each present (g_surfaceFrame just counted it): the targets deleted
+// kTargetDyingPresents presents ago destroyed by now.
+void targets_aged() noexcept {
+  int& slot = g_targets.deletedAt[g_surfaceFrame % kTargetDyingPresents];
+  g_targets.dying -= slot;
+  slot = 0;
+}
+bool target_room() noexcept { return g_targets.held() < kTargetBudget; }
+
 // Render worker: a surface no copy texture holds now.
 void keep_surface(GLuint texture, GLuint framebuffer, uint16_t width, uint16_t height) noexcept {
   g_keptSurfaces.push_back({texture, framebuffer, width, height, g_surfaceFrame});
   g_keptSurfaceBytes += uint64_t{width} * height * 4;
   ++g_surfaceStats.letGo;
+}
+
+// Render worker: whether a kept surface at `width` x `height` is there to take.
+bool has_kept_surface(int width, int height) noexcept {
+  return std::any_of(g_keptSurfaces.begin(), g_keptSurfaces.end(),
+                     [width, height](const KeptSurface& s) { return s.width == width && s.height == height; });
 }
 
 // Render worker: a kept surface at `width` x `height`, taken (its framebuffer bound), or false. A
@@ -926,6 +976,7 @@ bool take_kept_surface(int width, int height, GLuint& texture, GLuint& framebuff
 // the GPU is done with (vitaGL may free them at once).
 void delete_kept_surfaces() noexcept {
   ++g_surfaceFrame;
+  targets_aged();
   if (g_keptSurfaces.empty() || g_surfaceFrame - g_keptSurfaces.front().frame < kSurfaceKeptFrames) {
     return;
   }
@@ -946,6 +997,7 @@ void delete_kept_surfaces() noexcept {
   glDeleteFramebuffers(static_cast<GLsizei>(framebuffers.size()), framebuffers.data());
   glDeleteTextures(static_cast<GLsizei>(textures.size()), textures.data());
   g_surfaceStats.deleted += static_cast<uint32_t>(done);
+  targets_deleted(static_cast<int>(done));
 }
 
 class Texture : public Kept {
@@ -1135,12 +1187,25 @@ public:
     }
   }
 
+  // Render worker: whether a copy into it at `width` x `height` can be made (target): a surface of
+  // that size its own or kept, or room for another framebuffer's render target (kTargetBudget).
+  bool can_target(int width, int height) const noexcept {
+    if (m_surfaces != nullptr) {
+      for (const CopySurface& s : *m_surfaces) {
+        if (s.texture != 0 && s.width == width && s.height == height) {
+          return true;
+        }
+      }
+    }
+    return has_kept_surface(width, height) || target_room();
+  }
+
   // Render worker: this copy texture made `width` x `height`, and its framebuffer the one drawn to,
-  // for a copy into it (copy_on_gpu); it is sampled as that size from then on. A destination
-  // copied at more than one size keeps a texture for each of a few (the spare buffer takes the
-  // particles' copy of the viewport and the beam change's of a quarter of it, frame after frame),
-  // the one copied least lately made again at the new size. vitaGL gives each framebuffer a depth
-  // buffer and a render target of its own at its first scene.
+  // for a copy into it (copy_on_gpu, once can_target said yes); it is sampled as that size from then
+  // on. A destination copied at more than one size keeps a texture for each of a few (the spare
+  // buffer takes the particles' copy of the viewport and the beam change's of a quarter of it, frame
+  // after frame), the one copied least lately made again at the new size. vitaGL gives each
+  // framebuffer a depth buffer and a render target of its own at its first scene.
   void target(int width, int height) noexcept {
     const int kind = static_cast<int>(m_format);
     if (m_surfaces == nullptr) {
@@ -1190,6 +1255,7 @@ public:
         glBindFramebuffer(GL_FRAMEBUFFER, surface->framebuffer);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, surface->texture, 0);
         ++g_surfaceStats.made;
+        target_made();
       }
       const int64_t bytes = static_cast<int64_t>(width) * height * 4;
       g_textureCount[kind].fetch_add(1, std::memory_order_relaxed);
@@ -3200,7 +3266,10 @@ void release_world_target() noexcept {
     if (t.vgl != nullptr && t.vgl->depthbufferPtr != nullptr && t.vgl->depthbufferPtr->stencilData != nullptr) {
       vglLazyFree(t.vgl->depthbufferPtr->stencilData);
     }
-    glDeleteFramebuffers(1, &t.framebuffer);
+    if (t.framebuffer != 0) {
+      glDeleteFramebuffers(1, &t.framebuffer);
+      targets_deleted(1);
+    }
     glDeleteTextures(1, &t.texture);
     if (t.depthStencil != 0) {
       glDeleteRenderbuffers(1, &t.depthStencil);
@@ -3210,10 +3279,14 @@ void release_world_target() noexcept {
 }
 
 // The frame's framebuffer at `width` x `height` (render worker), its texture sampled linear (the
-// copies set their own filter: bind_world_texture). False when its texture could not be had.
+// copies set their own filter: bind_world_texture). False when its texture could not be had, or no
+// render target is left for it (kTargetBudget).
 bool make_world_target(int width, int height) noexcept {
   const uint64_t start = sceKernelGetProcessTimeWide();
   WorldTarget& t = g_world;
+  if (!target_room()) {
+    return false;
+  }
   glGenTextures(1, &t.texture);
   glBindTexture(GL_TEXTURE_2D, t.texture);
   glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
@@ -3227,6 +3300,7 @@ bool make_world_target(int width, int height) noexcept {
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
   glGenFramebuffers(1, &t.framebuffer);
+  target_made();
   glBindFramebuffer(GL_FRAMEBUFFER, t.framebuffer);
   glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t.texture, 0);
   // 0.46.0 test 42: a stencil with its depth (DF32M_S8, as the display's), which vitaGL gives a
@@ -3520,6 +3594,24 @@ ClipCorner whole_framebuffer_viewport(int width, int height) noexcept {
           static_cast<float>(height - halfHeight) / static_cast<float>(halfHeight)};
 }
 
+// Whether a copy into `texture` at `width` x `height` can be made (render worker): false, counted and
+// logged, when it needs a new surface and GXM has no render target left for it (kTargetBudget). The
+// copy is then left out, as a copy is before its program is built: its destination keeps what it
+// held.
+bool room_for_copy(const Texture& texture, int width, int height) noexcept {
+  if (texture.can_target(width, height)) {
+    return true;
+  }
+  ++g_targets.refused;
+  if (g_targets.warned < 3) {
+    ++g_targets.warned;
+    Log.warn("render targets: {} held ({} deleted, not yet destroyed), {} the most; a {}x{} copy left out for want "
+             "of one",
+             g_targets.held(), g_targets.dying, kTargetBudget, width, height);
+  }
+  return false;
+}
+
 // An EFB copy, made on the GPU (render worker): the display's back buffer, as the draws so far left
 // it, drawn through the copy program into the destination's texture (its framebuffer), with
 // nothing waiting for the GPU. Drawing there ends the display's scene; the next draw on the display
@@ -3535,7 +3627,8 @@ bool copy_on_gpu(const Draw& draw, Program& program, GLuint& usedProgram, uint32
   const int step = draw.copyHalf && src.width > 1 && src.height > 1 ? 2 : 1;
   const int width = src.width / step;
   const int height = src.height / step;
-  if (width <= 0 || height <= 0 || program.attr(kAttrPos) < 0 || program.attr(kAttrUv0) < 0) {
+  if (width <= 0 || height <= 0 || program.attr(kAttrPos) < 0 || program.attr(kAttrUv0) < 0 ||
+      !room_for_copy(*draw.copyTo, width, height)) {
     return false;
   }
   use_program(program, usedProgram, attribsOn);
@@ -3597,7 +3690,7 @@ bool palette_on_gpu(const Draw& draw, Program& program, GLuint& usedProgram, uin
   const auto width = static_cast<int>(source.width());
   const auto height = static_cast<int>(source.height());
   if (!source.copied() || width <= 0 || height <= 0 || palette.width() == 0 || program.attr(kAttrPos) < 0 ||
-      program.attr(kAttrUv0) < 0) {
+      program.attr(kAttrUv0) < 0 || !room_for_copy(*draw.copyTo, width, height)) {
     return false;
   }
   use_program(program, usedProgram, attribsOn);
@@ -4713,7 +4806,9 @@ void present(ImDrawData* overlay) noexcept {
              "textures bound/kept: {}/{}; EFB copies made on the GPU: {} ({:.0f} kpixels written, {:.1f} ms on "
              "the render worker, {:.2f} ms each, {} of an odd size drawn to their far edge), {} before the copy "
              "program was built; copy surfaces: {} made, "
-             "{} taken again from {} let go ({} deleted {} frames on; {} kept now, {:.1f} MiB); the GPU busy "
+             "{} taken again from {} let go ({} deleted {} frames on; {} kept now, {:.1f} MiB); render targets "
+             "(GXM's 48, the display's one of them): {} held now ({} deleted, not yet destroyed), {} at most of "
+             "{}, {} copies left out for want of one; the GPU busy "
              "{:.1f} ms a frame ({:.0f}% of the time); frames drawn at {}x{}; frame pacing (presents this many "
              "vblanks apart): 1 or less {}, 2 {}, 3 {}, 4 {}, 5 or more {}, swap interval {}",
              g_presentStats.presents, g_presentStats.framesWithDraws,
@@ -4734,6 +4829,7 @@ void present(ImDrawData* overlay) noexcept {
              g_presentStats.copies != 0 ? g_presentStats.copyUs / 1000.0 / g_presentStats.copies : 0.0,
              g_presentStats.copiesOddSize, g_presentStats.copiesWaiting, g_surfaceStats.made, g_surfaceStats.reused, g_surfaceStats.letGo,
              g_surfaceStats.deleted, kSurfaceKeptFrames, g_keptSurfaces.size(), g_keptSurfaceBytes / 1048576.0,
+             g_targets.held(), g_targets.dying, g_targets.peak, kTargetBudget, g_targets.refused,
              g_gpu.reportFrames != 0 ? static_cast<double>(g_gpu.reportBusyUs) / 1000.0 / g_gpu.reportFrames : 0.0,
              g_gpu.reportUs != 0 ? 100.0 * static_cast<double>(g_gpu.reportBusyUs) / static_cast<double>(g_gpu.reportUs)
                                  : 0.0,
@@ -4758,6 +4854,9 @@ void present(ImDrawData* overlay) noexcept {
     g_presentStats = {};
     g_uniformStats = {};
     g_surfaceStats = {};
+    g_targets.peak = g_targets.held();
+    g_targets.refused = 0;
+    g_targets.warned = 0;
     log_memory("presents");
     thread::log_cpu();
     side_jobs::log_stats();

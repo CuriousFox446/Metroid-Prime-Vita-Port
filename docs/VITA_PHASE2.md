@@ -8057,3 +8057,53 @@ its tooltip and its summary leave the Frame statistics header for the Rendering 
 below that header, so they show with it closed (cheats.cpp DrawRendering). The settings search finds it
 in Debug > Rendering, and the driver workarounds' text says "below Frame statistics". Everything else is
 test 134's.
+
+## 0.46.0 test 136: test 134's crash, GXM's render targets used up (2026-12-16)
+
+The user's crash dump from test 134 (psp2core-1797455985, with its log): the render worker, a data abort
+in SceGxm under glDrawArrays (present > draw_world > glDrawArrays > vitaGL's scene_reset > glViewport >
+sceGxmSetViewport), a write to 0xffffffff. vitaGL as vdpm builds it (no HAVE_SHARED_RENDERTARGETS: none
+of that code's symbols are in libvitaGL.a) gives each framebuffer a GXM render target of its own at its
+first scene, and ignores sceGxmCreateRenderTarget's result: with none made, sceGxmBeginScene began no
+scene, and the viewport set after it wrote through GXM's unset scene. The dump's memory blocks hold 48
+SceGxmRenderTarget blocks: the display's (0xec000, 8 scenes) and 47 of 0x36000 (copy surfaces, 4
+scenes), the number vitaGL's shared-target build allows framebuffers beside the display's
+(MAX_RENDER_TARGETS_NUM 47). The game's memory partition still had 21.8 MiB free (BUDGET_INFO): a count
+ran out, not memory. At 544 lines the frame is drawn to the display itself, so every one of the 47 was
+a copy surface's (a copy destination's texture at one size, and the framebuffer drawing into it).
+
+Who held them: the GPU self-test's runs (the user ran it four times early in that session, 15/15 PASS
+each) copy into 18 destinations (its 15 cases, the corner's clearing copy, the EFB-copy and clear-copy
+cases' own), 36x36 each at 544 lines, and nothing let them go: the log's copy destinations went from 3-4
+to 24 after them, 28 by the end. The rest were the scene's own copies: a copy at a size its destination
+does not have makes a new surface, the one copied least lately kept 8 presents (in case it is taken
+again), then deleted, its render target destroyed by vitaGL's collector 4 presents later (its thread up to
+4 jobs behind). The crash came in a heavy scene (frames 43-56 ms busy, against 25), some 30 presents
+after the last log line.
+
+- The self-test lets go: its logged run, the last of a request's (ui_common.cpp,
+  RunGpuSelfTestIfRequested), releases every destination the runs copied to once its reads are recorded
+  (vita_draw.cpp release_copies: GX's evict_copy_texture, this path's texture for it, its copy versions
+  and palette copies; the reads hold their textures till the render worker is done with them). A warm-up
+  keeps them for the next run, 20 frames on at most, which copies into the same surfaces.
+- A render-target budget (vita_gl.cpp, kTargetBudget 44 of GXM's 48, the display's one of them): the
+  copy surfaces and the world framebuffer (another render scale's) count from their making till 8
+  presents after their deletion (kTargetDyingPresents). A copy that needs a new surface past the budget
+  is left out (room_for_copy, asked before the copy changes any state), as a copy is before its program
+  is built: its destination keeps what it held. Logged at once, three a window at most: "render targets:
+  N held (M deleted, not yet destroyed), 44 the most; a WxH copy left out for want of one". A world
+  framebuffer with no room falls back to the screen's size, as with no memory for it.
+- The copy surfaces line, every 300 presents, now goes on: "render targets (GXM's 48, the display's one
+  of them): N held now (M deleted, not yet destroyed), P at most of 44, K copies left out for want of
+  one". P is the window's peak; K should stay 0.
+- Invariants: every framebuffer the port makes counts (target_made: the copy surfaces in Texture::target,
+  the world framebuffer in make_world_target), and every one it deletes (targets_deleted: delete_kept_surfaces,
+  release_world_target); a copy asks can_target before anything it draws; nothing else in the port makes
+  framebuffers. A new framebuffer anywhere must count too.
+- Not changed: vitaGL's collector is signalled at each swap and runs on its own thread while the render
+  worker deletes the surfaces due right after the swap; its list indices are not guarded, so a deletion at
+  the wrong instant could leave a render target undestroyed (a leak, not a crash). The window is a few
+  instructions wide; the budget's margin covers a stray one.
+- Crash tools (WSL ~/crash/tools): budget.py (a dump's memory budget and its memory blocks summed by
+  name), loadsegs.py (what memory a dump holds: this one only thread stacks and a few system pages, no
+  data segment), fbtable.py (vitaGL's framebuffer table, for a dump that holds the data segment).

@@ -1040,13 +1040,24 @@ bool vita_run(bool warmup) {
   GXSetTexCopySrc(0, 0, Size, Size);
   GXSetTexCopyDst(Size, Size, GX_TF_RGBA8, GX_FALSE);
   GXCopyTex(&g_cornerKey, GX_TRUE);
-  gx::fifo::queue_task([] {
+  gx::fifo::queue_task([warmup] {
     std::array<const void*, CaseCount> dests;
     for (size_t i = 0; i < CaseCount; ++i) {
       dests[i] = &g_keys[i];
     }
     gx::vita::record_selftest_reads(dests.data(), g_vita.reads.data(), CaseCount);
     gx::vita::set_selftest_copies(false);
+    // The logged run, the last of a request's (ui_common.cpp, RunGpuSelfTestIfRequested), lets go of
+    // every destination the runs copied to, once its reads are recorded (the reads hold their copy
+    // textures till the render worker is done with them); a warm-up keeps them for the next run, 20
+    // frames on at most, to copy into again. 0.46.0 test 136: test 134 kept these 18 copy surfaces for
+    // good, each a framebuffer with a GXM render target, and a scene's own copies used up the rest of
+    // the 48 (a crash on the render worker).
+    if (!warmup) {
+      const void* const others[] = {&g_cornerKey, &g_copyKey[0], &g_copyKey[1], &g_clearKey};
+      gx::vita::release_copies(dests.data(), CaseCount);
+      gx::vita::release_copies(others, std::size(others));
+    }
   });
 
   GXSetProjectionv(proj);
