@@ -32,6 +32,30 @@ inline float PortMenuZoomFactor() {
   return zoom > 1.01f ? zoom : 1.f;
 }
 
+// The zoom for a screen whose picture reaches past the 16:9 band (0.46.0 test 137: the game over
+// and Mission Final screens, their dialog and text below the movie's band): the 4:3 frame's lines
+// `top` to `bottom` (fractions of its height) fill the viewport's height, or its width fills the
+// viewport's if that is less. `centerY` gets the point to zoom about (the viewport's units) that
+// puts the lines' middle on the viewport's: c + (middle - c) * zoom = the viewport's middle.
+inline float PortMenuZoomFitFactor(float top, float bottom, float& centerY) {
+  const CViewport& vp = CGraphics::GetViewport();
+  const float height = static_cast< float >(vp.mHeight);
+  const float viewMiddle = static_cast< float >(vp.mTop) + 0.5f * height;
+  centerY = viewMiddle;
+  if (!PortDebug::ZoomMenus() || PortDebug::AspectMode() == PortDebug::kAspect_4_3 ||
+      vp.mWidth <= 0 || vp.mHeight <= 0 || !(bottom > top)) {
+    return 1.f;
+  }
+  const float zoom =
+      rstl::min_val(static_cast< float >(vp.mWidth) / (height * 4.f / 3.f), 1.f / (bottom - top));
+  if (!(zoom > 1.01f)) {
+    return 1.f;
+  }
+  const float boxMiddle = static_cast< float >(vp.mTop) + 0.5f * (top + bottom) * height;
+  centerY = (boxMiddle * zoom - viewMiddle) / (zoom - 1.f);
+  return zoom;
+}
+
 // The zoom for one scope (a Draw), about the viewport's centre; off again at its end. `on` false
 // leaves that Draw unzoomed (0.46.0 test 69: the attract movies, at their 4:3).
 class PortMenuZoom {
@@ -45,6 +69,19 @@ public:
     const CViewport& vp = CGraphics::GetViewport();
     GXPortSetViewportZoom(zoom, static_cast< float >(vp.mLeft) + 0.5f * static_cast< float >(vp.mWidth),
                           static_cast< float >(vp.mTop) + 0.5f * static_cast< float >(vp.mHeight));
+    mOn = true;
+  }
+  // The frame's lines `top` to `bottom` (fractions of its height) fitted instead
+  // (PortMenuZoomFitFactor), about a point that centres them.
+  PortMenuZoom(float top, float bottom) {
+    float centerY = 0.f;
+    const float zoom = PortMenuZoomFitFactor(top, bottom, centerY);
+    if (zoom <= 1.f) {
+      return;
+    }
+    const CViewport& vp = CGraphics::GetViewport();
+    GXPortSetViewportZoom(zoom, static_cast< float >(vp.mLeft) + 0.5f * static_cast< float >(vp.mWidth),
+                          centerY);
     mOn = true;
   }
   ~PortMenuZoom() {

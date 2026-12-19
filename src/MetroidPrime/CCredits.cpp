@@ -209,7 +209,15 @@ CIOWin::EMessageReturn CPlayMovie::OnMessage(const CArchitectureMessage& msg,
         if (!x48_completionScreenStrings.IsLoaded() || !x50_largeFont.IsLoaded()) {
           return kMR_Exit;
         }
+#ifdef TARGET_PC
+        // Port (0.46.0 test 137): laid out in the movie's 4:3 width (PortCreditsWidth, centred by
+        // DrawText), as on the GameCube, where the text ends 32 units inside the picture's right
+        // edge: in a wider viewport's width it hung past the pillarboxed picture and, zoomed
+        // (CPlayMovie::Draw), off the screen.
+        const int width = PortCreditsWidth();
+#else
         const int width = CGraphics::GetViewport().mWidth;
+#endif
         const int height = CGraphics::GetViewport().mHeight;
         const SObjectTag* font = gpResourceFactory->GetResourceIdByName(
             gpTweakGui->GetCompletionScreenTitleFont().data());
@@ -398,6 +406,18 @@ CIOWin::EMessageReturn CPlayMovie::OnMessage(const CArchitectureMessage& msg,
 
 void CPlayMovie::Draw() const {
   if (x14_state == 3) {
+#ifdef TARGET_PC
+    // Port (0.46.0 test 137): zoomed as the menus and the credits are (PortMenuZoom; the user:
+    // "zoom in the game over screen, the video that plays before the mission final screen, and
+    // the mission final screen"). The after-credits and special ending movies are 16:9 bands
+    // (lines 58-419 of 480 on the user's disc): the menus' zoom. The game over and Mission Final
+    // screens put their dialog and text below the movie's band, down to line 451 ("Yes", "No")
+    // and 447 ("Press A to continue."), the band's light from line 61 (the user's Vita
+    // screenshots): lines 58-458 fitted, 1.2 on the Vita, so nothing is cut.
+    const PortMenuZoom portZoom = x78_27_quitScreen || x78_26_resultsScreen
+                                      ? PortMenuZoom(58.f / 480.f, 458.f / 480.f)
+                                      : PortMenuZoom(true);
+#endif
     DrawVideo();
     if (x78_27_quitScreen) {
       x40_quitScreen->Draw();
@@ -419,22 +439,28 @@ void CPlayMovie::DrawText() const {
   }
   const int height = CGraphics::GetViewport().mHeight;
   const float y = 0.318f * height;
+#ifdef TARGET_PC
+  // The text's boxes are the 4:3 width (test 137), centred in the viewport as the movie is.
+  const float x = 0.5f * static_cast< float >(CGraphics::GetViewport().mWidth - PortCreditsWidth());
+#else
+  const float x = 0.f;
+#endif
   if (!x58_titleText.null()) {
-    const CVector3f position(-32.f, 0.f, height + y);
+    const CVector3f position(x - 32.f, 0.f, height + y);
     CCredits::DrawText(*x58_titleText.get(), position);
   }
   if (!x5c_resultsText.null()) {
-    const CVector3f position(-32.f, 0.f, y);
+    const CVector3f position(x - 32.f, 0.f, y);
     CCredits::DrawText(*x5c_resultsText.get(), position);
   }
   if (!x60_unlockText.null()) {
     const rstl::pair< CVector2i, CVector2i >& bounds = x5c_resultsText->GetBounds();
     const int textHeight = bounds.second.GetY() - bounds.first.GetY() + 25;
-    const CVector3f position(-32.f, 0.f, y - textHeight);
+    const CVector3f position(x - 32.f, 0.f, y - textHeight);
     CCredits::DrawText(*x60_unlockText.get(), position);
   }
   if (!x64_continueText.null() && x6c_resultsTime >= 2.f) {
-    const CVector3f position(0.f, 0.f, height + 32);
+    const CVector3f position(x, 0.f, height + 32);
     CCredits::DrawText(*x64_continueText.get(), position);
   }
 }

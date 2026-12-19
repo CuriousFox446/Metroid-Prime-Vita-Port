@@ -8107,3 +8107,29 @@ after the last log line.
 - Crash tools (WSL ~/crash/tools): budget.py (a dump's memory budget and its memory blocks summed by
   name), loadsegs.py (what memory a dump holds: this one only thread stacks and a few system pages, no
   data segment), fbtable.py (vitaGL's framebuffer table, for a dump that holds the data segment).
+
+## Test 137: the game over, after-credits and Mission Final screens zoomed
+
+The user: "zoom in the game over screen, the video that plays before the mission final screen, and the
+mission final screen", with their Vita screenshots of the Mission Final and game over screens (test 136):
+both drawn at 4:3, pillarboxed, with black above and below. They are CPlayMovie's (CCredits.cpp), which
+drew unzoomed while the credits before them zoom (test 54).
+
+- The after-credits movie (AfterCredits.thp) and the special ending after a 100% Mission Final
+  (SpecialEnding.thp) are 640x480 with a 16:9 band (lit lines 58-419, measured on the user's disc): the
+  menus' zoom (PortMenuZoom), 1.32 on the Vita, which shows lines 58-422 of the 480.
+- The game over screen (losegame.thp under FRME_QuitScreen's "Continue from last save?") and the Mission
+  Final screen (win_*_begin/loop/end.thp under the results text) put their dialog and text below the
+  movie's band. Measured on the screenshots: the band's light from line 61 (Mission Final) and 68 (game
+  over), "Yes"/"No" down to line 451, "Press A to continue." to 447. The menus' zoom would cut those, so
+  these two fit lines 58-458 instead (PortMenuZoom(top, bottom) with PortMenuZoomFitFactor: the lines fill
+  the viewport's height, or the 4:3 frame its width if that is less, zoomed about a point that centres
+  them): 1.2 on the Vita, with bars of about 45 pixels at the sides.
+- The Mission Final's text is laid out in the movie's 4:3 width (PortCreditsWidth, as the credits' text
+  since test 54), centred: as on the GameCube, its right edge is 32 units inside the picture's. In the
+  viewport's width it reached x 922 of 960, past the picture (which ends at 843), and zoomed it would have
+  left the screen.
+- Touch on the dialog's Yes and No follows the zoom (CurrentProjection scales by the zoom about its centre,
+  since test 24).
+- Not changed: the setting (Zoom menus, hidden on the Vita, on by default), the attract movies (4:3 since
+  test 69), the existing zoom's numbers for the menus and credits.
