@@ -413,7 +413,10 @@ void CPlayMovie::Draw() const {
     // (lines 58-419 of 480 on the user's disc): the menus' zoom. The game over and Mission Final
     // screens put their dialog and text below the movie's band, down to line 451 ("Yes", "No")
     // and 447 ("Press A to continue."), the band's light from line 61 (the user's Vita
-    // screenshots): lines 58-458 fitted, 1.2 on the Vita, so nothing is cut.
+    // screenshots). Test 137 fitted lines 58-458 (1.2, bars at the sides; the user: "still see
+    // them borders"); since test 138 they take the menus' zoom too (1.32 on the Vita, the screen's
+    // width) with line 458 on the screen's bottom: their text stays, the top cut is the dim streaks
+    // above the band's top line (the Vita shows lines 95-458).
     const PortMenuZoom portZoom = x78_27_quitScreen || x78_26_resultsScreen
                                       ? PortMenuZoom(58.f / 480.f, 458.f / 480.f)
                                       : PortMenuZoom(true);

@@ -32,27 +32,31 @@ inline float PortMenuZoomFactor() {
   return zoom > 1.01f ? zoom : 1.f;
 }
 
-// The zoom for a screen whose picture reaches past the 16:9 band (0.46.0 test 137: the game over
-// and Mission Final screens, their dialog and text below the movie's band): the 4:3 frame's lines
-// `top` to `bottom` (fractions of its height) fill the viewport's height, or its width fills the
-// viewport's if that is less. `centerY` gets the point to zoom about (the viewport's units) that
-// puts the lines' middle on the viewport's: c + (middle - c) * zoom = the viewport's middle.
-inline float PortMenuZoomFitFactor(float top, float bottom, float& centerY) {
+// The menus' zoom (PortMenuZoomFactor: the 4:3 frame across the viewport's width, no bars at the
+// sides) for a screen whose picture reaches past the 16:9 band, its point chosen to keep the frame's
+// lines `top` to `bottom` (fractions of its height) on screen: their middle on the viewport's when
+// they fit, else their bottom on the viewport's bottom, the top cut (0.46.0 test 138: the game over
+// and Mission Final screens, their dialog and text below the movie's band, keep them and lose the dim
+// streaks above the band's top line; the user, of test 137's 1.2 that kept every line: "still see
+// them borders"). `centerY` gets the point (the viewport's units): c + (line - c) * zoom = where the
+// line lands.
+inline float PortMenuZoomKeepFactor(float top, float bottom, float& centerY) {
   const CViewport& vp = CGraphics::GetViewport();
   const float height = static_cast< float >(vp.mHeight);
-  const float viewMiddle = static_cast< float >(vp.mTop) + 0.5f * height;
+  const float viewTop = static_cast< float >(vp.mTop);
+  const float viewMiddle = viewTop + 0.5f * height;
   centerY = viewMiddle;
-  if (!PortDebug::ZoomMenus() || PortDebug::AspectMode() == PortDebug::kAspect_4_3 ||
-      vp.mWidth <= 0 || vp.mHeight <= 0 || !(bottom > top)) {
-    return 1.f;
+  const float zoom = PortMenuZoomFactor();
+  if (zoom <= 1.f || !(bottom > top)) {
+    return zoom;
   }
-  const float zoom =
-      rstl::min_val(static_cast< float >(vp.mWidth) / (height * 4.f / 3.f), 1.f / (bottom - top));
-  if (!(zoom > 1.01f)) {
-    return 1.f;
+  const float boxTop = viewTop + top * height;
+  const float boxBottom = viewTop + bottom * height;
+  if ((boxBottom - boxTop) * zoom <= height) {
+    centerY = (0.5f * (boxTop + boxBottom) * zoom - viewMiddle) / (zoom - 1.f);
+  } else {
+    centerY = (boxBottom * zoom - (viewTop + height)) / (zoom - 1.f);
   }
-  const float boxMiddle = static_cast< float >(vp.mTop) + 0.5f * (top + bottom) * height;
-  centerY = (boxMiddle * zoom - viewMiddle) / (zoom - 1.f);
   return zoom;
 }
 
@@ -71,11 +75,11 @@ public:
                           static_cast< float >(vp.mTop) + 0.5f * static_cast< float >(vp.mHeight));
     mOn = true;
   }
-  // The frame's lines `top` to `bottom` (fractions of its height) fitted instead
-  // (PortMenuZoomFitFactor), about a point that centres them.
+  // The same zoom about a point that keeps the frame's lines `top` to `bottom` (fractions of its
+  // height) on screen as far as they go (PortMenuZoomKeepFactor).
   PortMenuZoom(float top, float bottom) {
     float centerY = 0.f;
-    const float zoom = PortMenuZoomFitFactor(top, bottom, centerY);
+    const float zoom = PortMenuZoomKeepFactor(top, bottom, centerY);
     if (zoom <= 1.f) {
       return;
     }

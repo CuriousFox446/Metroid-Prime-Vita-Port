@@ -8133,3 +8133,20 @@ drew unzoomed while the credits before them zoom (test 54).
   since test 24).
 - Not changed: the setting (Zoom menus, hidden on the Vita, on by default), the attract movies (4:3 since
   test 69), the existing zoom's numbers for the menus and credits.
+
+## Test 138: the game over and Mission Final screens at the menus' zoom, no bars
+
+The user, of a mock-up of test 137 (its 1.2 zoom, which kept every line of those two screens, left bars
+of about 45 pixels at the sides): "still see them borders".
+
+- The game over and Mission Final screens take the menus' zoom too (PortMenuZoomFactor: the 4:3 frame
+  across the viewport's width, 1.32 on the Vita), like the after-credits and special ending movies, so
+  the whole run of screens after the credits is at one scale. The screen then shows 363 of the frame's
+  480 lines, and those two need 58-458: their point is chosen to keep line 458 on the screen's bottom
+  (PortMenuZoomKeepFactor, replacing test 137's PortMenuZoomFitFactor: the lines centred when they fit,
+  else their bottom kept), so the Vita shows lines 95-458. Everything the screens say stays ("Yes"/"No"
+  end about 10 pixels above the bottom, "Press A to continue." about 14); the cut at the top is the dim
+  streaks above the movie's top bright line (line 115), which shows about 30 pixels below the screen's
+  top.
+- The Mission Final text stays in the 4:3 width (test 137); at this zoom it ends about 48 pixels inside
+  the screen's right edge.
