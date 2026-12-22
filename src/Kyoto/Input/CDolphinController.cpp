@@ -189,8 +189,16 @@ void CDolphinController::ReadDevices() {
       PortDebug::AddStickAim(sx, sy, PortDebug::TickPeriod());
       // The spring ball's flick threshold was tuned on the clamped scale.
       PortDebug::SetTwinStickRightY(cy / 127.f);
-      x4_status[0].substickX = 0;
-      x4_status[0].substickY = 0;
+      // 0.46.0 test 139 (the user's report): the front end's image gallery and the pause screen's
+      // Samus viewer pan with the C-stick too (kC_MapMove*, as the map does), and read it as let go
+      // under twin-stick. Nothing aims there (no game, or one whose player reads no input), so they
+      // keep it. The aim still follows the stick, as before: a flick stick tilted there and held
+      // into the game must not turn the view. The pause screen counts as closed from the start of
+      // its way out, before the player reads input again, so a held stick picks no beam.
+      if (PortDebug::StateManager() != nullptr && !PortDebug::PauseScreenOpen()) {
+        x4_status[0].substickX = 0;
+        x4_status[0].substickY = 0;
+      }
     }
   } else {
     PortDebug::SetTwinStickRightY(0.f);

@@ -8150,3 +8150,23 @@ of about 45 pixels at the sides): "still see them borders".
   top.
 - The Mission Final text stays in the 4:3 width (test 137); at this zoom it ends about 48 pixels inside
   the screen's right edge.
+
+
+## Test 139: the right stick pans the image gallery and the pause screen's Samus viewer
+
+The user: "The right stick to pan in image gallery and the pause screen model viewer is not working".
+
+- Cause: with twin stick on, `CDolphinController::ReadDevices` takes the right stick for the aim and hands
+  the game a stick at rest. Only the map screen and the free camera were left out of that. The gallery
+  (`CSlideShow`) and the Samus viewer (`CInventoryScreen`) pan with the same C-stick commands as the map
+  (`kC_MapMove*`), so they always read it as let go. Nothing else in the game reads those commands.
+- Fix: the stick is only taken while a game runs and its pause screen is closed. The aim still gets it
+  everywhere, as before (a flick stick held into the game must not turn the view), and nothing aims in
+  either screen. The pause screen counts as closed from the start of its way out, before the player reads
+  input again, so a stick held through it picks no beam.
+- Checked on the PC, with this change in a copy of the PC build: a virtual pad (the "modern" preset, twin
+  stick on) through SDL, the port's mapping and PADClamp into `ReadDevices`. Old code: 0.00 in the front end
+  and in the pause screen whichever way the stick is pushed, 1.00 on the map. New code: 1.00 in all three,
+  still 0.00 in play and from the first poll after the pause screen starts to close. Twin stick off: no
+  change. The two screens themselves were not run (no disc image on the PC).
+- As on the GameCube, the gallery has nothing to pan until the picture is zoomed in.
