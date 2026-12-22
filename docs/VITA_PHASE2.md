@@ -8170,3 +8170,31 @@ The user: "The right stick to pan in image gallery and the pause screen model vi
   still 0.00 in play and from the first poll after the pause screen starts to close. Twin stick off: no
   change. The two screens themselves were not run (no disc image on the PC).
 - As on the GameCube, the gallery has nothing to pan until the picture is zoomed in.
+
+## Test 140: the image gallery's prompt box stays when a picture is zoomed
+
+The user, on test 139 (with a screenshot and its log): "the box the prompts are in disappears to more I
+zoom in, maybe the images in the image gallery is overlapping it maybe it's not."
+
+- **It was drawn all along.** One list a frame from DrawModelFlat in all 213 of the log's gallery windows,
+  and in every one of the render worker's timed presents there (199), with its program. So a test per pixel hid it.
+  Its blending is ONE and ZERO (the screenshot: the same blue over white and over black), nothing culls it
+  and its alpha test always passes: the depth test is what is left.
+- **A tie in depth.** The picture (CSlideShow's DrawTexture) was drawn with BeginScene's depth state, LEQUAL
+  with writes, at the middle of an orthographic range of -1 to 1: 0.5. The box is tested with LEQUAL at the
+  middle of one of -4096 to 4096: 0.5 again, but for its model's thickness over 8192. At the fitted size the
+  box won (the screenshot). Zoomed, the picture runs past the screen's edges and the box lost wherever the
+  picture was under it, more of it the larger the picture. That the clipping at the edges moves the
+  picture's depth by a last bit is a guess, not measured. The prompts' text has no depth test, so it stayed.
+- **The fix** (SSlideData::Draw, TARGET_PC): the picture neither tests nor writes depth. It is only a
+  backdrop, and the box then has the frame's cleared depth to pass and nothing else.
+- **Checked on the PC** (~/tools/pcnull/selftest140.cpp: the real Draw with GX's calls recorded, before and
+  after, at three zooms and while pictures change). Before: the picture leaves 0.5 behind and the box
+  fails from one float step farther. After: the cleared 1.0 stays, and the box passes 1,000 steps farther.
+  The box's own model is on the disc, so a stand-in at its place was used.
+
+Test 139's run (~/logs/t046_139_gallery.log: the front end and the gallery, 5.5 minutes) had no errors;
+at most 9 render targets of the 44 were held and no copy was left out. It did not play a room.
+
+What to look for in test 140: the box whole at every zoom and while the pictures change; the pictures
+themselves as before.

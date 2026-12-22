@@ -928,6 +928,12 @@ void CSlideShow::SSlideData::Draw() const {
     const int height = (**xc_texture)->GetHeight();
     const CVector3f offset((x28_canvasSize.GetX() - width) / 2.f, 0.f,
                            (x28_canvasSize.GetY() - height) / 2.f);
+#ifdef TARGET_PC
+    // The picture is a backdrop: it neither tests nor writes depth. The prompts' box is drawn with a
+    // depth test (DrawModelFlat) at the picture's own depth, the middle of both orthographic ranges,
+    // and on the Vita it lost that tie once the picture was zoomed past the screen's edges.
+    gpRender->SetDepthReadWrite(false, false);
+#endif
     DrawTexture(xc_texture, offset, x30_mulColor, &x18_vpOffset, &x20_vpSize);
   }
 }
