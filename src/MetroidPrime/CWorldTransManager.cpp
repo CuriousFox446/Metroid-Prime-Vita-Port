@@ -28,6 +28,9 @@
 #include "MetroidPrime/Tweaks/CTweakGui.hpp"
 #include "MetroidPrime/Tweaks/CTweakPlayerRes.hpp"
 
+#ifdef TARGET_PC
+#include "dolphin/gx/GXExtra.h"
+#endif
 #include "dolphin/gx/GXFrameBuffer.h"
 #include "dolphin/gx/GXManage.h"
 #include "dolphin/gx/GXTev.h"
@@ -59,6 +62,10 @@ struct CWorldTransManager::SModelDatas {
   bool x1dc_dissolveStarted;
 
   explicit SModelDatas(const CAnimRes& samusRes);
+#ifdef TARGET_PC
+  // Port: the dissolve's copy of the screen goes with its buffer (CTexture::PortForgetCopies).
+  ~SModelDatas() { GXPortForgetCopyTex(x1b0_dissolveTextureBuffer.get()); }
+#endif
 };
 NESTED_CHECK_SIZEOF(CWorldTransManager, SModelDatas, 0x1e0)
 

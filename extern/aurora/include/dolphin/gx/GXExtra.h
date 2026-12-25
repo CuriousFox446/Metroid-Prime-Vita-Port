@@ -19,6 +19,10 @@ typedef struct {
 void GXDestroyTexObj(GXTexObj* obj);
 void GXDestroyTlutObj(GXTlutObj* obj);
 void GXDestroyCopyTex(void* dest);
+// Port extension: GXDestroyCopyTex where there is something to destroy, `dest` copied into (GXCopyTex)
+// since this last let it go; else nothing, no command. For memory freed or loaded over, most of which
+// never held a copy. Game thread.
+void GXPortForgetCopyTex(void* dest);
 // Aurora extension: offsets indexed fetches from an array by `base` elements.
 // Stays in effect until changed; GXSetArray does not reset it.
 void GXSetArrayBaseIndex(GXAttr attr, u32 base);

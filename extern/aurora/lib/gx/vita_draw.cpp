@@ -285,6 +285,7 @@ struct Stats {
   u32 depthCopies = 0;
   u32 copiesRepeated = 0;
   u32 copiesOverLimit = 0;
+  u32 copiesForgotten = 0; // destinations let go with their memory (forget_copy)
   // Recorded draws by their state (after the constant alpha is folded in).
   u32 blended = 0;
   u32 alphaTested = 0;
@@ -2126,7 +2127,8 @@ const std::shared_ptr<vita_gl::Texture>& copy_stand_in() noexcept {
 
 // Each EFB copy destination's Vita texture (record_copy), filled on the render worker at every
 // copy to it; the copies' order among the draws keeps each draw sampling the copy made before it.
-// Destinations no longer copies (evicted, cleared) go at log_stats.
+// A destination goes with its memory (forget_copy); one no longer a copy (cleared), at log_stats, and
+// one idle there when render targets run short (let_idle_copies_go).
 absl::flat_hash_map<const void*, std::shared_ptr<vita_gl::Texture>> sCopyTextures;
 
 const std::shared_ptr<vita_gl::Texture>& copy_texture(const void* dest) noexcept {
@@ -4100,14 +4102,45 @@ void record_selftest_reads(const void* const* dests, vita_gl::ReadBack* into, si
   }
 }
 
+void forget_copy(const void* dest) noexcept {
+  sStats.copiesForgotten += sCopyTextures.erase(dest) != 0 ? 1 : 0;
+  sCopyVersions.erase(dest);
+  absl::erase_if(sPaletteCopies, [dest](const auto& entry) { return entry.first.first == dest; });
+  // Another texture at the address, copied into this same frame, is no repeat (record_copy).
+  std::erase_if(sFrameCopies, [dest](const FrameCopy& copy) { return copy.dest == dest; });
+}
+
 void release_copies(const void* const* dests, size_t count) noexcept {
   for (size_t i = 0; i < count; ++i) {
-    const void* dest = dests[i];
-    evict_copy_texture(dest);
-    sCopyTextures.erase(dest);
-    sCopyVersions.erase(dest);
-    absl::erase_if(sPaletteCopies, [dest](const auto& entry) { return entry.first.first == dest; });
+    evict_copy_texture(dests[i]);
+    forget_copy(dests[i]);
   }
+}
+
+// A net under forget_copy (log_stats, once a window): a copy into memory whose owner frees it without a
+// word stays a destination for good, its surfaces with it. Past kShortTargets render targets, those
+// nothing has copied into or drawn since the last window let theirs go; one drawn after all reads black
+// till its next copy, as before its first. How many went, for the log: any at all names a leak to look
+// for.
+constexpr int kShortTargets = 34;
+u32 let_idle_copies_go() noexcept {
+  static absl::flat_hash_map<const void*, u32> sLastVersions; // sCopyVersions at the last window
+  u32 idle = 0;
+  if (vita_gl::render_targets_held() > kShortTargets) {
+    absl::erase_if(sCopyTextures, [&idle](const auto& entry) {
+      const auto last = sLastVersions.find(entry.first);
+      const auto now = sCopyVersions.find(entry.first);
+      const bool copied = last == sLastVersions.end() || now == sCopyVersions.end() || last->second != now->second;
+      // A material drawn this window holds its texture, as does a frame still to be drawn.
+      if (copied || entry.second.use_count() > 1) {
+        return false;
+      }
+      ++idle;
+      return true;
+    });
+  }
+  sLastVersions = sCopyVersions;
+  return idle;
 }
 
 // A copy's clear of the colour alone or the alpha alone, as a quad over the rectangle drawn with
@@ -4338,8 +4371,8 @@ void log_stats() noexcept {
   // still holding one keeps its texture till the material goes.
   absl::erase_if(sCopyTextures, [](const auto& entry) { return !g_gxState.copyTextures.contains(entry.first); });
   absl::erase_if(sCopyVersions, [](const auto& entry) { return !g_gxState.copyTextures.contains(entry.first); });
-  absl::erase_if(sPaletteCopies,
-                 [](const auto& entry) { return !g_gxState.copyTextures.contains(entry.first.first); });
+  const u32 idleCopies = let_idle_copies_go();
+  absl::erase_if(sPaletteCopies, [](const auto& entry) { return !sCopyTextures.contains(entry.first.first); });
   Log.info("materials: {} draws kept the last draw's, {} found theirs cached, {} worked one out ({} sampling an EFB "
            "copy, {} replacing another, {} freed holding a texture nothing else held); key parts worked out: "
            "pipeline {}, textures {}; {} cached of {} ({} KiB), holding {} textures ({:.1f} MiB; held by "
@@ -4386,13 +4419,14 @@ void log_stats() noexcept {
            "late; "
            "{} second units added; state: {} blended, {} alpha-tested, {} culled, {} with a depth range, {} with a "
            "smaller viewport; EFB copies: {} ({} of alpha; not made: {} depth, {} repeating the last, {} past a "
-           "frame's {}; {} destinations; {} converted through a palette), {} clears ({} of the colour or the alpha "
+           "frame's {}; {} destinations, {} let go with their memory, {} idle ones as render targets ran short; "
+           "{} converted through a palette), {} clears ({} of the colour or the alpha "
            "alone); TEV alpha: {} constant ({} rejected), {} from a texture",
            s.drawsByUnits[0], s.drawsByUnits[1], s.drawsByUnits[2], s.unitsWithoutCopy, s.copyTextures,
            s.copyStandIns, s.lateCopies, s.additiveUnits, s.blended, s.alphaTested, s.culled, s.depthRanged,
            s.cornered, s.copies, s.alphaCopies, s.depthCopies, s.copiesRepeated, s.copiesOverLimit, kCopiesPerFrame,
-           sCopyTextures.size(), s.paletteCopies, s.copyClears, s.maskedClears, s.alphaConstant, s.alphaRejected,
-           s.alphaTexture);
+           sCopyTextures.size(), s.copiesForgotten, idleCopies, s.paletteCopies, s.copyClears, s.maskedClears,
+           s.alphaConstant, s.alphaRejected, s.alphaTexture);
   {
     const DecodeStats& d = sDecodeStats;
     if (d.lists + d.fellBack != 0) {

@@ -149,9 +149,23 @@ CTexture::~CTexture() {
   if (mPortPrompt) {
     PortPrompts::UnbindTexture(this);
   }
+  PortForgetCopies();
 #endif
   UncountMemory();
 }
+
+#ifdef TARGET_PC
+// Port: a shadow's texture, or the shiny surfaces' reflection, is an EFB copy's destination, and the
+// renderer keeps a picture of the GPU's for each. On the GameCube the copy was this memory; here only
+// the next texture loaded at the address let it go (InitTextureObjects), and few were: one stayed behind
+// for every morph and every shiny surface that left the view, on the Vita with one of the 48 render
+// targets a program may hold (a crash after an hour or so, 0.46.0 test 141).
+void CTexture::PortForgetCopies() {
+  if (mARAMToken.GetStatus() == CARAMToken::kS_One) {
+    GXPortForgetCopyTex(mARAMToken.GetMRAMSafe());
+  }
+}
+#endif
 
 #ifdef TARGET_PC
 // A mod's <id>.dds is drawn in place of this texture's texels (port_mods.h). The image is
@@ -252,13 +266,14 @@ void CTexture::InitTextureObjects() {
   // New texel data just landed in buf. On the GameCube it simply overwrote any
   // EFB copy that an earlier, since freed, buffer at this address held; Aurora
   // keeps copy registrations by address until GXDestroyCopyTex, which the game
-  // never calls, so drop any left at the base or a mip start (LoadMipLevel).
+  // never calls (the port does for a CTexture's memory, PortForgetCopies), so
+  // drop any left at the base or a mip start (LoadMipLevel).
   {
     char* mip = static_cast< char* >(buf);
     int w = mWidth;
     int h = mHeight;
     for (int i = 0; i < mNumMips && mip != nullptr; ++i) {
-      GXDestroyCopyTex(mip);
+      GXPortForgetCopyTex(mip);
       mip += OSRoundUp32B((mBitsPerPixel * (ROUND_UP_4(w) * ROUND_UP_4(h))) / 8);
       w /= 2;
       h /= 2;
@@ -740,6 +755,9 @@ void CTexture::InvalidateTexmap(GXTexMapID texmap) { sLoadedTextures[texmap] = n
 
 void CTexture::ScheduleDeletion() {
   if (mARAMToken.GetStatus() != CARAMToken::kS_Six) {
+#ifdef TARGET_PC
+    PortForgetCopies();
+#endif
     CFrameDelayedKiller::ScheduleDeletion(CFrameDelayedKiller::kWhichFrame_NextFrame,
                                           mARAMToken.ForceSyncMRAM());
   }

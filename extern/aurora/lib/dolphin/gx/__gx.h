@@ -182,4 +182,7 @@ void __GXFlushTextureState();
 // Port extension: makes GXPortCopySerial change, so a game-thread cache keyed on it (the glass copy,
 // CCubeModel) copies again. Game thread only: the counter is never written from the FIFO side.
 void __GXPortInvalidateCopySerial();
+// Forgets every address GXCopyTex copied into (GXPortForgetCopyTex), as the FIFO stops: memory freed
+// after that sends it nothing.
+void __GXPortForgetCopyDests();
 };

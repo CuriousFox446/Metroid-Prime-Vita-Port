@@ -8198,3 +8198,58 @@ at most 9 render targets of the 44 were held and no copy was left out. It did no
 
 What to look for in test 140: the box whole at every zoom and while the pictures change; the pictures
 themselves as before.
+
+## Test 141: copy surfaces go with their textures, and few are made (the crashes after an hour)
+
+Three dumps from RinMaru, a player on release 1.1 (test 121): "After long sessions about an hour or so the
+game will crash", the third while switching visors. All three are test 134's crash (a render target GXM could
+not give, then a write through a null scene in sceGxmSetViewport) with 48 targets held, and the surface being
+drawn was the scan window's each time (386x140, 250x104, 286x104).
+
+- **The pile-up.** An EFB copy (an effect reusing part of the picture) has a surface of its own for each
+  address the game copies to: a texture, a framebuffer, a depth buffer and one of GXM's 48 render targets. It
+  only went when another texture was loaded at that address. A texture the game had copied into and then freed
+  kept its surface: the ball's shadow (a new one at every morph), the cast shadows, the shiny surfaces' 128x128
+  reflection (freed whenever none is in view), the elevator ride's dissolve, the NES picture. The logs: 36 held
+  after 65 minutes, 41 after 41.
+- **The last ones.** A copy whose size changes made a surface for every size. The scan window passes through a
+  new one nearly every frame while it opens, 17 to 20 ms each on the render worker, and the warps do the same:
+  2,399, 1,920 and 2,001 surfaces made in the three sessions logged (41 to 66 minutes; the middle one did not
+  crash). That was also a stutter at every opening.
+- **1.11 (test 140)** stops at 44 targets (test 136), so it should not crash there, but the pile-up went on:
+  past 44 it leaves copies out (shadows, the scan window) till the game is started again.
+
+What changed:
+
+- **A copy goes with its memory** (`GXPortForgetCopyTex`, from `~CTexture`, `CTexture::ScheduleDeletion` and the
+  two raw buffers' owners). It only sends a command where the address was copied into since it was last let go,
+  so textures being loaded, which sent one for each of their sizes, now send none.
+- **Few sizes** (`vita_copy_sizes.hpp`). A copy still gets a surface of its own size at its first copy, when a
+  let-go one of that size is ready, or once that size has been asked for in 6 presents. Until then it is drawn
+  over the whole of a larger one it already has, sampled linear: a texture's coordinates run from 0 to 1
+  whatever its size. A copy texture keeps up to 8 sizes (it was 3), and gives up none used in the last 120
+  presents.
+- **Let-go surfaces are taken again:** the newest 8 up to 320x320 stay ready (none past 30 targets), the rest
+  go after 8 presents as before.
+- **A net:** past 34 targets, destinations not copied into or drawn for a whole log window let theirs go. The log
+  counts them ("idle ones as render targets ran short"): any at all is a leak to look for.
+- With no target left, a copy is drawn into the largest surface it has. It is left out only if it has none.
+
+Checked on the PC, where the Vita's drawing code does not run:
+
+- **The size rules** (~/tools/copysizes, the header the Vita build uses): 8 million checks, and each of eight
+  faults put in on purpose was caught. In made-up sessions of 65 minutes the old rules made 909 to 1,137
+  surfaces, held all 44 and left out 164,000 to 202,000 copies. The new ones made 14, held 14 and left out none.
+  The scan window's first opening makes 2, later ones none.
+- **The game's side** (~/tools/pcnull/selftest141.cpp: the real shadow classes and CTexture, made, copied into and
+  freed 240 times). Before: 154 copies left behind. Now: none. A copy in use stays through 200 other textures
+  coming and going, a texture made where a copy was does not show it, and one freed after the renderer is gone
+  sends nothing.
+
+In the log: "render targets ... held now" should stay low (it was up to 41 before a crash) with 0 copies left
+out; "copy surfaces: N made" should be a handful a window; `[hitch render]` lines now say how many surfaces a slow
+frame made and their time.
+
+What to look for in test 141: the ball's and the enemies' shadows, shiny floors and the charge shot's warp as
+before; the scan window a little soft for the few frames it is opening, then sharp; no stutter as it opens but
+perhaps the first time; and no crash or missing shadow late in a long session.

@@ -18,6 +18,9 @@
 #include <algorithm>
 #include <cmath>
 
+#include <absl/container/flat_hash_set.h>
+#include <dolphin/gx/GXExtra.h>
+
 namespace {
 aurora::Vec2<uint32_t> scale_copy_dst(u32 logicalWidth, u32 logicalHeight) {
   if (g_gxState.viewportPolicy == AURORA_VIEWPORT_NATIVE) {
@@ -273,8 +276,21 @@ u32 GXPortCopySerial(void) { return sCopySerial; }
 
 void __GXPortInvalidateCopySerial() { ++sCopySerial; }
 
+// Port extension: the addresses GXCopyTex has copied into and GXPortForgetCopyTex not let go since. Game
+// thread. Never destroyed: memory is freed as the program ends too.
+static absl::flat_hash_set<const void*>& sCopyDests = *new absl::flat_hash_set<const void*>();
+
+void GXPortForgetCopyTex(void* dest) {
+  if (sCopyDests.erase(dest) != 0) {
+    GXDestroyCopyTex(dest);
+  }
+}
+
+void __GXPortForgetCopyDests() { sCopyDests.clear(); }
+
 void GXCopyTex(void* dest, GXBool clear) {
   ++sCopySerial;
+  sCopyDests.insert(dest);
   GX_WRITE_AURORA(GX_AURORA_LOAD_COPY_DEST);
   GX_WRITE_U64(reinterpret_cast<u64>(dest));
 

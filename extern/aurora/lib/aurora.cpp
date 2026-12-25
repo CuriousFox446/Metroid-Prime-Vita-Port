@@ -12,6 +12,7 @@
 #include "gfx/recording.hpp"
 #include "gfx/texture.hpp"
 #include "gfx/render_worker.hpp"
+#include "dolphin/gx/__gx.h"
 #include "gx/command_processor.hpp"
 #include "gx/fifo.hpp"
 #include "gx/gx.hpp"
@@ -364,6 +365,7 @@ void shutdown() noexcept {
 #ifdef AURORA_ENABLE_GX
   gx::fifo::finish_frame_end();
   gx::fifo::shutdown();
+  __GXPortForgetCopyDests();
   gfx::render_worker::synchronize();
 #ifdef AURORA_ENABLE_RMLUI
   rmlui::shutdown();

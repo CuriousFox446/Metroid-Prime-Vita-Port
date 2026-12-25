@@ -1,4 +1,5 @@
 #include "vita_gl.hpp"
+#include "vita_copy_sizes.hpp"
 #include "vita_fifo_clock.hpp"
 #include "vita_hitch.hpp"
 #include "vita_side_jobs.hpp"
@@ -60,6 +61,7 @@ extern void* active_write_fb;
 #include <filesystem>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <shared_mutex>
 #include <string>
 #include <string_view>
@@ -869,7 +871,7 @@ void pad_triangle_indices(std::vector<uint16_t>& indices) noexcept {
 }
 
 // Copy surfaces (a copy texture's texture at one size and the framebuffer drawing into it) no copy
-// texture holds any more: kept kSurfaceKeptFrames presents before they are deleted, and taken again
+// texture holds any more: kept copy_sizes::kKeptPresents presents before they are deleted, and taken again
 // meanwhile by a copy at their size. vitaGL frees a texture's memory at once, not a few frames
 // later, when no draw has sampled it for a few frames or ever since it was made (its last_frame
 // OBJ_NOT_USED), and a draw into its framebuffer does not count: a surface made again at another
@@ -885,8 +887,10 @@ struct KeptSurface {
   uint16_t height = 0;
   uint32_t frame = 0; // g_surfaceFrame when it was let go
 };
-constexpr uint32_t kSurfaceKeptFrames = 8;
-std::vector<KeptSurface> g_keptSurfaces; // render worker
+// 0.46.0 test 141: the last few small ones wait on past that for the next texture copied at their size
+// (copy_sizes::stays): the game makes a shadow's texture anew at every morph, and the shiny surfaces'
+// reflection each time one comes into view, always at the same few sizes.
+std::vector<KeptSurface> g_keptSurfaces; // render worker, the latest let go last
 uint32_t g_surfaceFrame = 0;             // render worker: presents
 uint64_t g_keptSurfaceBytes = 0;
 struct SurfaceStats {
@@ -906,8 +910,12 @@ SurfaceStats g_surfaceStats;
 // were held for good, and a scene's copies at new sizes did the rest). A deleted framebuffer's
 // target goes when vitaGL's collector destroys it: 4 presents on (FRAME_PURGE_FREQ), its thread up to
 // 4 jobs behind. So the copy surfaces and the world framebuffer count from their making till
-// kTargetDyingPresents presents after their deletion, and a copy that would make one past
-// kTargetBudget is left out (its destination keeps what it held; can_target). 0.46.0 test 136.
+// kTargetDyingPresents presents after their deletion, and none is made past kTargetBudget: a copy that
+// wants one is stretched over another of its texture's (Texture::place), or left out where it has none
+// (its destination keeps what it held). 0.46.0 test 136.
+// Release 1.1 (test 121) crashed the same way in normal play, 42 and 66 minutes in: the surfaces of
+// freed textures were never let go (gx/vita_draw.cpp, forget_copy), and the scan window's took the last
+// (vita_copy_sizes.hpp). 0.46.0 test 141.
 constexpr int kTargetBudget = 44;
 constexpr uint32_t kTargetDyingPresents = 8;
 struct TargetCount {
@@ -940,6 +948,7 @@ void targets_aged() noexcept {
   slot = 0;
 }
 bool target_room() noexcept { return g_targets.held() < kTargetBudget; }
+std::atomic<int> g_targetsHeld{0}; // held(), for the other threads (render_targets_held)
 
 // Render worker: a surface no copy texture holds now.
 void keep_surface(GLuint texture, GLuint framebuffer, uint16_t width, uint16_t height) noexcept {
@@ -972,32 +981,32 @@ bool take_kept_surface(int width, int height, GLuint& texture, GLuint& framebuff
   return false;
 }
 
-// Render worker, after each present: deletes the surfaces kept kSurfaceKeptFrames presents, which
-// the GPU is done with (vitaGL may free them at once).
+// Render worker, after each present: deletes the kept surfaces that do not stay (copy_sizes::stays),
+// which the GPU is done with (vitaGL may free them at once).
 void delete_kept_surfaces() noexcept {
   ++g_surfaceFrame;
   targets_aged();
-  if (g_keptSurfaces.empty() || g_surfaceFrame - g_keptSurfaces.front().frame < kSurfaceKeptFrames) {
-    return;
-  }
   std::vector<GLuint> textures;
   std::vector<GLuint> framebuffers;
-  size_t done = 0;
-  for (; done < g_keptSurfaces.size(); ++done) {
-    const KeptSurface& s = g_keptSurfaces[done];
-    if (g_surfaceFrame - s.frame < kSurfaceKeptFrames) {
-      break;
+  int pooled = 0;
+  for (size_t i = g_keptSurfaces.size(); i-- > 0;) {
+    const KeptSurface& s = g_keptSurfaces[i];
+    if (copy_sizes::stays(g_surfaceFrame - s.frame, uint32_t{s.width} * s.height, g_targets.held(), pooled)) {
+      continue;
     }
     textures.push_back(s.texture);
     framebuffers.push_back(s.framebuffer);
     g_keptSurfaceBytes -= uint64_t{s.width} * s.height * 4;
+    g_keptSurfaces.erase(g_keptSurfaces.begin() + static_cast<ptrdiff_t>(i));
   }
-  g_keptSurfaces.erase(g_keptSurfaces.begin(), g_keptSurfaces.begin() + static_cast<ptrdiff_t>(done));
-  // The framebuffers first: a texture still attached to one is only marked for later.
-  glDeleteFramebuffers(static_cast<GLsizei>(framebuffers.size()), framebuffers.data());
-  glDeleteTextures(static_cast<GLsizei>(textures.size()), textures.data());
-  g_surfaceStats.deleted += static_cast<uint32_t>(done);
-  targets_deleted(static_cast<int>(done));
+  if (!textures.empty()) {
+    // The framebuffers first: a texture still attached to one is only marked for later.
+    glDeleteFramebuffers(static_cast<GLsizei>(framebuffers.size()), framebuffers.data());
+    glDeleteTextures(static_cast<GLsizei>(textures.size()), textures.data());
+    g_surfaceStats.deleted += static_cast<uint32_t>(textures.size());
+    targets_deleted(static_cast<int>(textures.size()));
+  }
+  g_targetsHeld.store(g_targets.held(), std::memory_order_relaxed);
 }
 
 class Texture : public Kept {
@@ -1019,21 +1028,21 @@ public:
       // frames for the copies' scenes still to run (keep_surface), and the stand-in it was bound as
       // before its first copy, if that is still about (only ever sampled: deleted now).
       const GLuint standIn = m_id != 0 && !is_surface(m_id) ? m_id : 0;
-      std::array<CopySurface, kCopySurfaces> surfaces = *m_surfaces;
-      int64_t count = standIn != 0 ? 1 : 0;
-      for (const CopySurface& surface : surfaces) {
-        count += surface.texture != 0 ? 1 : 0;
+      std::vector<KeptSurface> surfaces;
+      for (int i = 0; i < copy_sizes::kSurfaces; ++i) {
+        if (const copy_sizes::Size& size = m_surfaces->sizes[i]; size.made()) {
+          surfaces.push_back({m_surfaces->ids[i].texture, m_surfaces->ids[i].framebuffer, size.width, size.height, 0});
+        }
       }
+      const auto count = static_cast<int64_t>(surfaces.size()) + (standIn != 0 ? 1 : 0);
       g_textureCount[kind].fetch_sub(count, std::memory_order_relaxed);
       g_textureBytes[kind].fetch_sub(m_bytes, std::memory_order_relaxed);
       gfx::render_worker::enqueue_work([standIn, surfaces] {
         if (standIn != 0) {
           glDeleteTextures(1, &standIn);
         }
-        for (const CopySurface& surface : surfaces) {
-          if (surface.texture != 0) {
-            keep_surface(surface.texture, surface.framebuffer, surface.width, surface.height);
-          }
+        for (const KeptSurface& surface : surfaces) {
+          keep_surface(surface.texture, surface.framebuffer, surface.width, surface.height);
         }
       });
       return;
@@ -1057,11 +1066,11 @@ public:
   // Render worker: true when binding it again with `sampler` would change nothing.
   bool holds(const Sampler& sampler) const noexcept { return m_id != 0 && m_samplerSet && sampler == m_sampler; }
 
-  // Render worker: its size (a copy texture's as its last copy made it), and whether a copy has
-  // filled it.
+  // Render worker: its size (a copy texture's as its last copy made it: its surface's), and whether a
+  // copy has filled it.
   uint32_t width() const noexcept { return m_width; }
   uint32_t height() const noexcept { return m_height; }
-  bool copied() const noexcept { return m_surfaces != nullptr; }
+  bool copied() const noexcept { return m_surfaces != nullptr && m_id != 0 && is_surface(m_id); }
 
   // Render worker: the framebuffer its last copy drew into (0 before its first), for the GPU
   // self-test's read (read_back).
@@ -1069,9 +1078,9 @@ public:
     if (m_surfaces == nullptr || m_id == 0) {
       return 0;
     }
-    for (const CopySurface& surface : *m_surfaces) {
-      if (surface.texture == m_id) {
-        return surface.framebuffer;
+    for (const SurfaceIds& ids : m_surfaces->ids) {
+      if (ids.texture == m_id) {
+        return ids.framebuffer;
       }
     }
     return 0;
@@ -1187,30 +1196,28 @@ public:
     }
   }
 
-  // Render worker: whether a copy into it at `width` x `height` can be made (target): a surface of
-  // that size its own or kept, or room for another framebuffer's render target (kTargetBudget).
-  bool can_target(int width, int height) const noexcept {
-    if (m_surfaces != nullptr) {
-      for (const CopySurface& s : *m_surfaces) {
-        if (s.texture != 0 && s.width == width && s.height == height) {
-          return true;
-        }
-      }
+  // Render worker: where a copy into it at `width` x `height` goes, in a frame of `frameWidth` x
+  // `frameHeight` (copy_sizes::choose, with GXM's room for another render target: kTargetBudget).
+  // Counts the copy among the sizes asked for: once a copy. A destination copied at more than one size
+  // keeps a surface for each of a few (the spare buffer takes the particles' copy of the viewport and
+  // the beam change's of a quarter of it, frame after frame).
+  copy_sizes::Choice place(int width, int height, int frameWidth, int frameHeight, bool settled) noexcept {
+    if (m_surfaces == nullptr) {
+      m_surfaces = std::make_unique<Surfaces>();
     }
-    return has_kept_surface(width, height) || target_room();
+    const uint32_t asks = m_surfaces->asked.note(width, height, g_surfaceFrame);
+    const copy_sizes::Supply supply{.keptOwn = has_kept_surface(width, height),
+                                    .keptFrame = has_kept_surface(frameWidth, frameHeight),
+                                    .room = target_room()};
+    return copy_sizes::choose(m_surfaces->sizes, width, height, frameWidth, frameHeight, asks, settled,
+                              g_surfaceFrame, supply);
   }
 
-  // Render worker: this copy texture made `width` x `height`, and its framebuffer the one drawn to,
-  // for a copy into it (copy_on_gpu, once can_target said yes); it is sampled as that size from then
-  // on. A destination copied at more than one size keeps a texture for each of a few (the spare
-  // buffer takes the particles' copy of the viewport and the beam change's of a quarter of it, frame
-  // after frame), the one copied least lately made again at the new size. vitaGL gives each
-  // framebuffer a depth buffer and a render target of its own at its first scene.
-  void target(int width, int height) noexcept {
+  // Render worker: the surface chosen for a copy into it (place) made where it is to be, and its
+  // framebuffer the one drawn to; this texture is that surface, at that size, from then on. vitaGL
+  // gives each framebuffer a depth buffer and a render target of its own at its first scene.
+  void target(const copy_sizes::Choice& choice) noexcept {
     const int kind = static_cast<int>(m_format);
-    if (m_surfaces == nullptr) {
-      m_surfaces = std::make_unique<std::array<CopySurface, kCopySurfaces>>();
-    }
     if (m_id != 0 && !is_surface(m_id)) {
       // The 1x1 stand-in it was bound as before its first copy.
       glDeleteTextures(1, &m_id);
@@ -1219,80 +1226,63 @@ public:
       m_bytes = 0;
       m_id = 0;
     }
-    CopySurface* surface = nullptr;
-    for (CopySurface& s : *m_surfaces) {
-      if (s.texture != 0 && s.width == width && s.height == height) {
-        surface = &s;
-        break;
-      }
-    }
-    if (surface == nullptr) {
-      surface = &(*m_surfaces)[0];
-      for (CopySurface& s : *m_surfaces) {
-        if (s.texture == 0) {
-          surface = &s;
-          break;
-        }
-        if (s.used < surface->used) {
-          surface = &s;
-        }
-      }
-      if (surface->texture != 0) {
+    SurfaceIds& ids = m_surfaces->ids[choice.slot];
+    copy_sizes::Size& size = m_surfaces->sizes[choice.slot];
+    if (choice.place == copy_sizes::Place::Make) {
+      if (size.made()) {
         // Never made again in place (keep_surface says why): let go for a few frames, and another
         // of the new size taken or made.
-        const int64_t old = static_cast<int64_t>(surface->width) * surface->height * 4;
+        const int64_t old = int64_t{size.area()} * 4;
         g_textureCount[kind].fetch_sub(1, std::memory_order_relaxed);
         g_textureBytes[kind].fetch_sub(old, std::memory_order_relaxed);
         m_bytes -= old;
-        keep_surface(surface->texture, surface->framebuffer, surface->width, surface->height);
-        *surface = {};
+        keep_surface(ids.texture, ids.framebuffer, size.width, size.height);
+        ids = {};
       }
-      if (!take_kept_surface(width, height, surface->texture, surface->framebuffer)) {
-        glGenTextures(1, &surface->texture);
-        glBindTexture(GL_TEXTURE_2D, surface->texture);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-        glGenFramebuffers(1, &surface->framebuffer);
-        glBindFramebuffer(GL_FRAMEBUFFER, surface->framebuffer);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, surface->texture, 0);
+      if (!take_kept_surface(choice.width, choice.height, ids.texture, ids.framebuffer)) {
+        glGenTextures(1, &ids.texture);
+        glBindTexture(GL_TEXTURE_2D, ids.texture);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, choice.width, choice.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glGenFramebuffers(1, &ids.framebuffer);
+        glBindFramebuffer(GL_FRAMEBUFFER, ids.framebuffer);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ids.texture, 0);
         ++g_surfaceStats.made;
         target_made();
       }
-      const int64_t bytes = static_cast<int64_t>(width) * height * 4;
+      size.width = static_cast<uint16_t>(choice.width);
+      size.height = static_cast<uint16_t>(choice.height);
+      const int64_t bytes = int64_t{size.area()} * 4;
       g_textureCount[kind].fetch_add(1, std::memory_order_relaxed);
       g_textureBytes[kind].fetch_add(bytes, std::memory_order_relaxed);
       m_bytes += bytes;
-      surface->width = static_cast<uint16_t>(width);
-      surface->height = static_cast<uint16_t>(height);
     } else {
-      glBindFramebuffer(GL_FRAMEBUFFER, surface->framebuffer);
+      glBindFramebuffer(GL_FRAMEBUFFER, ids.framebuffer);
     }
-    surface->used = ++m_copies;
-    if (m_id != surface->texture) {
-      m_id = surface->texture;
+    size.used = g_surfaceFrame;
+    if (m_id != ids.texture) {
+      m_id = ids.texture;
       m_samplerSet = false;
     }
-    m_width = static_cast<uint32_t>(width);
-    m_height = static_cast<uint32_t>(height);
+    m_width = static_cast<uint32_t>(choice.width);
+    m_height = static_cast<uint32_t>(choice.height);
   }
 
 private:
-  // A copy texture's texture at one size, and the framebuffer drawing into it (target).
-  static constexpr int kCopySurfaces = 3;
-  struct CopySurface {
+  // A copy texture's surfaces: a texture for each size it is copied at and the framebuffer drawing into
+  // it (target), and the sizes its copies ask for (place).
+  struct SurfaceIds {
     GLuint texture = 0;
     GLuint framebuffer = 0;
-    uint16_t width = 0;
-    uint16_t height = 0;
-    uint32_t used = 0; // the texture's copy count at its last copy
+  };
+  struct Surfaces {
+    std::array<SurfaceIds, copy_sizes::kSurfaces> ids{};
+    copy_sizes::Size sizes[copy_sizes::kSurfaces];
+    copy_sizes::Asked asked;
   };
 
   bool is_surface(GLuint id) const noexcept {
-    for (const CopySurface& surface : *m_surfaces) {
-      if (surface.texture == id) {
-        return true;
-      }
-    }
-    return false;
+    return std::any_of(m_surfaces->ids.begin(), m_surfaces->ids.end(),
+                       [id](const SurfaceIds& ids) { return ids.texture == id; });
   }
 
   // An RGBA8, I8 or IA8 level's bytes: four, one or two a texel.
@@ -1342,9 +1332,8 @@ private:
   int64_t m_bytes = 0;
   Sampler m_sampler{};
   bool m_samplerSet = false;
-  // A copy texture's, from its first copy (target); null for the rest.
-  std::unique_ptr<std::array<CopySurface, kCopySurfaces>> m_surfaces;
-  uint32_t m_copies = 0;
+  // A copy texture's, from its first copy (place); null for the rest.
+  std::unique_ptr<Surfaces> m_surfaces;
 };
 
 std::shared_ptr<Texture> make_texture(uint32_t width, uint32_t height, TexelFormat format,
@@ -1355,6 +1344,8 @@ std::shared_ptr<Texture> make_texture(uint32_t width, uint32_t height, TexelForm
 std::shared_ptr<Texture> make_copy_texture() noexcept {
   return std::make_shared<Texture>(0, 0, TexelFormat::RGBA8, std::vector<uint8_t>(), 1);
 }
+
+int render_targets_held() noexcept { return g_targetsHeld.load(std::memory_order_relaxed); }
 
 uint64_t texture_bytes(const Texture& texture) noexcept { return texture.bytes(); }
 
@@ -2830,6 +2821,8 @@ struct PresentStats {
   // Copies of an odd width or height (whole_framebuffer_viewport: each left a black row or column
   // before 0.46.0 test 134).
   uint32_t copiesOddSize = 0;
+  // Copies drawn over the whole of another size's surface (vita_copy_sizes.hpp, 0.46.0 test 141).
+  uint32_t copiesStretched = 0;
   // Draws of the frame's own meshes drawn in place (VertexArena) and copied by vitaGL, and the
   // copied ones' vertices (0.46.0 test 56).
   uint64_t inPlace = 0;
@@ -3594,13 +3587,14 @@ ClipCorner whole_framebuffer_viewport(int width, int height) noexcept {
           static_cast<float>(height - halfHeight) / static_cast<float>(halfHeight)};
 }
 
-// Whether a copy into `texture` at `width` x `height` can be made (render worker): false, counted and
-// logged, when it needs a new surface and GXM has no render target left for it (kTargetBudget). The
-// copy is then left out, as a copy is before its program is built: its destination keeps what it
-// held.
-bool room_for_copy(const Texture& texture, int width, int height) noexcept {
-  if (texture.can_target(width, height)) {
-    return true;
+// The surface a copy into `texture` at `width` x `height` goes to (render worker, Texture::place).
+// Nowhere, counted and logged, when the texture has none and GXM has no render target left to make one
+// (kTargetBudget): the copy is then left out, as a copy is before its program is built, and its
+// destination keeps what it held.
+copy_sizes::Choice place_for_copy(Texture& texture, int width, int height, bool settled) noexcept {
+  const copy_sizes::Choice choice = texture.place(width, height, g_world.width, g_world.height, settled);
+  if (choice.place != copy_sizes::Place::None) {
+    return choice;
   }
   ++g_targets.refused;
   if (g_targets.warned < 3) {
@@ -3609,7 +3603,14 @@ bool room_for_copy(const Texture& texture, int width, int height) noexcept {
              "of one",
              g_targets.held(), g_targets.dying, kTargetBudget, width, height);
   }
-  return false;
+  return choice;
+}
+
+// Whether a copy's surface has to be made (a kept one of its size is taken instead): its time, from the
+// framebuffer to the end of its first draw, where vitaGL makes the render target and the depth buffer,
+// goes to the [hitch render] line.
+bool makes_surface(const copy_sizes::Choice& choice) noexcept {
+  return choice.place == copy_sizes::Place::Make && !has_kept_surface(choice.width, choice.height);
 }
 
 // An EFB copy, made on the GPU (render worker): the display's back buffer, as the draws so far left
@@ -3618,6 +3619,8 @@ bool room_for_copy(const Texture& texture, int width, int height) noexcept {
 // starts another (keep_depth: loading the depth this one stored, storing it again where another
 // copy follows). The caller sets the display's viewport and scissor again, and binds every unit's
 // texture again (unit 0 took the screen's, and the destination may now be another of its sizes).
+// 0.46.0 test 141: a copy whose size keeps changing is drawn over the whole of a surface of another
+// size (vita_copy_sizes.hpp), sampled linear, as a texture's coordinates then sample it.
 // False when there was nothing to copy.
 bool copy_on_gpu(const Draw& draw, Program& program, GLuint& usedProgram, uint32_t& attribsOn, RenderState& current,
                  bool moreCopies) noexcept {
@@ -3627,17 +3630,25 @@ bool copy_on_gpu(const Draw& draw, Program& program, GLuint& usedProgram, uint32
   const int step = draw.copyHalf && src.width > 1 && src.height > 1 ? 2 : 1;
   const int width = src.width / step;
   const int height = src.height / step;
-  if (width <= 0 || height <= 0 || program.attr(kAttrPos) < 0 || program.attr(kAttrUv0) < 0 ||
-      !room_for_copy(*draw.copyTo, width, height)) {
+  if (width <= 0 || height <= 0 || program.attr(kAttrPos) < 0 || program.attr(kAttrUv0) < 0) {
     return false;
+  }
+  const copy_sizes::Choice place = place_for_copy(*draw.copyTo, width, height, false);
+  if (place.place == copy_sizes::Place::None) {
+    return false;
+  }
+  const bool stretched = place.width != width || place.height != height;
+  std::optional<hitch::Scope> making;
+  if (makes_surface(place)) {
+    making.emplace(hitch::kCopySurface);
   }
   use_program(program, usedProgram, attribsOn);
   apply_state(RenderState{.depthTest = false, .depthWrite = false}, current, false);
   glDisable(GL_SCISSOR_TEST);
-  draw.copyTo->target(width, height);
-  const ClipCorner far = whole_framebuffer_viewport(width, height);
+  draw.copyTo->target(place);
+  const ClipCorner far = whole_framebuffer_viewport(place.width, place.height);
   glActiveTexture(GL_TEXTURE0);
-  bind_world_texture(step == 2);
+  bind_world_texture(step == 2 || stretched);
   float rows[5][4];
   copy_rows(draw.copyKind, draw.copyAlpha, rows);
   program.set_rows(rows, 5);
@@ -3665,11 +3676,13 @@ bool copy_on_gpu(const Draw& draw, Program& program, GLuint& usedProgram, uint32
   glVertexAttribPointer(program.attr(kAttrPos), 2, GL_FLOAT, GL_FALSE, sizeof(quad[0]), &quad[0][0]);
   glVertexAttribPointer(program.attr(kAttrUv0), 2, GL_FLOAT, GL_FALSE, sizeof(quad[0]), &quad[0][2]);
   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+  making.reset();
   keep_depth(true, moreCopies);
   bind_world();
   glEnable(GL_SCISSOR_TEST);
-  g_presentStats.copyPixels += static_cast<uint64_t>(width) * height;
-  g_presentStats.copiesOddSize += (width & 1) != 0 || (height & 1) != 0 ? 1 : 0;
+  g_presentStats.copyPixels += static_cast<uint64_t>(place.width) * place.height;
+  g_presentStats.copiesOddSize += (place.width & 1) != 0 || (place.height & 1) != 0 ? 1 : 0;
+  g_presentStats.copiesStretched += stretched ? 1 : 0;
   return true;
 }
 
@@ -3690,14 +3703,24 @@ bool palette_on_gpu(const Draw& draw, Program& program, GLuint& usedProgram, uin
   const auto width = static_cast<int>(source.width());
   const auto height = static_cast<int>(source.height());
   if (!source.copied() || width <= 0 || height <= 0 || palette.width() == 0 || program.attr(kAttrPos) < 0 ||
-      program.attr(kAttrUv0) < 0 || !room_for_copy(*draw.copyTo, width, height)) {
+      program.attr(kAttrUv0) < 0) {
     return false;
+  }
+  // At the copy's own size, a surface made for it at once: its size is one the copy settled on, or its
+  // stretched one's.
+  const copy_sizes::Choice place = place_for_copy(*draw.copyTo, width, height, true);
+  if (place.place == copy_sizes::Place::None) {
+    return false;
+  }
+  std::optional<hitch::Scope> making;
+  if (makes_surface(place)) {
+    making.emplace(hitch::kCopySurface);
   }
   use_program(program, usedProgram, attribsOn);
   apply_state(RenderState{.depthTest = false, .depthWrite = false}, current, false);
   glDisable(GL_SCISSOR_TEST);
-  draw.copyTo->target(width, height);
-  const ClipCorner far = whole_framebuffer_viewport(width, height);
+  draw.copyTo->target(place);
+  const ClipCorner far = whole_framebuffer_viewport(place.width, place.height);
   constexpr Sampler kNearest{GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE, GL_NEAREST, GL_NEAREST};
   glActiveTexture(GL_TEXTURE0);
   source.bind(kNearest);
@@ -3718,10 +3741,11 @@ bool palette_on_gpu(const Draw& draw, Program& program, GLuint& usedProgram, uin
   glVertexAttribPointer(program.attr(kAttrPos), 2, GL_FLOAT, GL_FALSE, sizeof(quad[0]), &quad[0][0]);
   glVertexAttribPointer(program.attr(kAttrUv0), 2, GL_FLOAT, GL_FALSE, sizeof(quad[0]), &quad[0][2]);
   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+  making.reset();
   keep_depth(true, moreCopies);
   bind_world();
   glEnable(GL_SCISSOR_TEST);
-  g_presentStats.copyPixels += static_cast<uint64_t>(width) * height;
+  g_presentStats.copyPixels += static_cast<uint64_t>(place.width) * place.height;
   return true;
 }
 
@@ -4804,9 +4828,10 @@ void present(ImDrawData* overlay) noexcept {
              "pack; {} loaded from the card, {} of them compiled again, {:.0f} ms) in all, the warm-up's {} ({} "
              "failed, {} built or being built by their turn); uniforms sent/kept: vertex {}/{}, fragment {}/{}; "
              "textures bound/kept: {}/{}; EFB copies made on the GPU: {} ({:.0f} kpixels written, {:.1f} ms on "
-             "the render worker, {:.2f} ms each, {} of an odd size drawn to their far edge), {} before the copy "
+             "the render worker, {:.2f} ms each, {} of an odd size drawn to their far edge, {} stretched over "
+             "another size's surface), {} before the copy "
              "program was built; copy surfaces: {} made, "
-             "{} taken again from {} let go ({} deleted {} frames on; {} kept now, {:.1f} MiB); render targets "
+             "{} taken again from {} let go ({} deleted; {} kept now, {:.1f} MiB); render targets "
              "(GXM's 48, the display's one of them): {} held now ({} deleted, not yet destroyed), {} at most of "
              "{}, {} copies left out for want of one; the GPU busy "
              "{:.1f} ms a frame ({:.0f}% of the time); frames drawn at {}x{}; frame pacing (presents this many "
@@ -4827,8 +4852,9 @@ void present(ImDrawData* overlay) noexcept {
              g_uniformStats.fragment.skipped, g_uniformStats.textureBinds, g_uniformStats.texturesKept,
              g_presentStats.copies, g_presentStats.copyPixels / 1000.0, g_presentStats.copyUs / 1000.0,
              g_presentStats.copies != 0 ? g_presentStats.copyUs / 1000.0 / g_presentStats.copies : 0.0,
-             g_presentStats.copiesOddSize, g_presentStats.copiesWaiting, g_surfaceStats.made, g_surfaceStats.reused, g_surfaceStats.letGo,
-             g_surfaceStats.deleted, kSurfaceKeptFrames, g_keptSurfaces.size(), g_keptSurfaceBytes / 1048576.0,
+             g_presentStats.copiesOddSize, g_presentStats.copiesStretched, g_presentStats.copiesWaiting,
+             g_surfaceStats.made, g_surfaceStats.reused, g_surfaceStats.letGo,
+             g_surfaceStats.deleted, g_keptSurfaces.size(), g_keptSurfaceBytes / 1048576.0,
              g_targets.held(), g_targets.dying, g_targets.peak, kTargetBudget, g_targets.refused,
              g_gpu.reportFrames != 0 ? static_cast<double>(g_gpu.reportBusyUs) / 1000.0 / g_gpu.reportFrames : 0.0,
              g_gpu.reportUs != 0 ? 100.0 * static_cast<double>(g_gpu.reportBusyUs) / static_cast<double>(g_gpu.reportUs)
@@ -5097,16 +5123,17 @@ void render_frame_end(uint64_t frameId, uint64_t busyUs, uint64_t wallUs) noexce
   const Taken loaded = take(kLinkLoaded);
   const Taken compiled = take(kLinkCompiled);
   const Taken shaders = take(kVitaShader);
+  const Taken surfaces = take(kCopySurface);
   const double busyMs = static_cast<double>(busyUs) / 1000.0;
   const double usual = frames.usualMs;
   uint32_t unlogged = 0;
-  if (judge(frames, now, busyMs, loaded.us + compiled.us + shaders.us, unlogged)) {
+  if (judge(frames, now, busyMs, loaded.us + compiled.us + shaders.us + surfaces.us, unlogged)) {
     const auto ms = [](uint64_t us) { return static_cast<double>(us) / 1000.0; };
     Log.info("[hitch render] frame {}: busy {:.1f} ms (usual {:.1f}), {:.1f} ms since the last frame's end | programs "
              "linked: {} from the card ({:.1f} ms), {} compiled ({:.1f} ms); vitaGL's own shaders compiled {} "
-             "({:.1f} ms){}",
+             "({:.1f} ms); copy surfaces made {} ({:.1f} ms){}",
              frameId, busyMs, usual, ms(wallUs), loaded.calls, ms(loaded.us), compiled.calls, ms(compiled.us),
-             shaders.calls, ms(shaders.us), more(unlogged));
+             shaders.calls, ms(shaders.us), surfaces.calls, ms(surfaces.us), more(unlogged));
   }
 }
 } // namespace hitch

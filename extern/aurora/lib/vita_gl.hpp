@@ -179,6 +179,9 @@ std::shared_ptr<Texture> make_texture(uint32_t width, uint32_t height, TexelForm
 // An EFB copy's texture: drawn into from the screen on the GPU, at each copy draw to it (render
 // worker); transparent black before its first.
 std::shared_ptr<Texture> make_copy_texture() noexcept;
+// The render targets of GXM's the copy surfaces hold (vita_gl.cpp, TargetCount), as the last present left
+// them. Any thread.
+int render_targets_held() noexcept;
 // The memory a texture's levels hold (on the GPU once uploaded), for Aurora's cache budgets.
 uint64_t texture_bytes(const Texture& texture) noexcept;
 

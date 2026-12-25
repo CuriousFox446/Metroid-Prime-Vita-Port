@@ -1447,7 +1447,9 @@ void handle_aurora(ByteReader& reader) noexcept {
   } else if (subCmd == GX_AURORA_DESTROY_TLUT) {
     evict_tlut_object(reader.read<u32>());
   } else if (subCmd == GX_AURORA_DESTROY_COPY_TEX) {
-    evict_copy_texture(reinterpret_cast<const void*>(reader.read<u64>()));
+    const auto* dest = reinterpret_cast<const void*>(reader.read<u64>());
+    evict_copy_texture(dest);
+    vita::forget_copy(dest);
   } else if (subCmd == GX_AURORA_DRAW_SIZED) {
     const u8 cmd = reader.read<u8>();
     const u32 byteLen = reader.read<u32>();

@@ -8,6 +8,9 @@
 #include "MetaRender/CCubeRenderer.hpp"
 #include "NESemu/ksNes.hpp"
 #include <dolphin/gx.h>
+#ifdef TARGET_PC
+#include <dolphin/gx/GXExtra.h>
+#endif
 #include <dolphin/os/OSModule.h>
 #include <musyx/musyx.h>
 #include <string.h>
@@ -171,6 +174,10 @@ CNESEmulator::~CNESEmulator() {
     OSUnlink(&x10_module->info);
   }
 
+#ifdef TARGET_PC
+  // Port: the picture's copy goes with its buffer (CTexture::PortForgetCopies).
+  GXPortForgetCopyTex(x4_resultBuffer.get());
+#endif
   CMemory::Free(x8_work->nesromp);
   CMemory::Free(x8_work->chr_to_u8_bufp);
   CMemory::Free(x8_work);

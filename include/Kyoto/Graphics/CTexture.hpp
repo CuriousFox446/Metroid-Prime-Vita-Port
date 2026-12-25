@@ -145,6 +145,7 @@ private:
   mutable EClampMode mPortClampT;  // mClampMode is the S axis's
   int mPortLayerBandHeight;        // a PAL font's packed height, once unpacked
   bool mPortPrompt;                // bound to a prompt icon (port_prompts.h)
+  void PortForgetCopies();         // an EFB copy made into it goes, with its memory
 
 public:
   void PortSetNativeId(uint id);
