@@ -47,6 +47,7 @@ extern void* active_write_fb;
 
 #include <malloc.h>
 #include <pthread.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <array>
@@ -1930,6 +1931,13 @@ void read_materials() noexcept {
   }
   std::FILE* file = std::fopen(g_materialsPath.c_str(), "rb");
   if (file == nullptr) {
+    // The power gone as the list written again took the old one's place (write_list): it is there
+    // whole, under its other name.
+    std::error_code ec;
+    std::filesystem::rename(g_materialsPath + ".tmp", g_materialsPath, ec);
+    file = ec ? nullptr : std::fopen(g_materialsPath.c_str(), "rb");
+  }
+  if (file == nullptr) {
     return;
   }
   if (std::fseek(file, 0, SEEK_END) == 0) {
@@ -1955,6 +1963,35 @@ void write_materials() noexcept {
   if (std::FILE* file = std::fopen(g_materialsPath.c_str(), "ab"); file != nullptr) {
     std::fwrite(batch.data(), batch.size(), 1, file);
     std::fclose(file);
+  }
+}
+
+// Card thread: `list` in place of the card's (rewrite_materials). Written aside, on the card before
+// the old one goes (rename removes it first on the Vita), so one of the two is whole whenever the
+// power goes; a full card keeps the old one.
+void write_list(const std::vector<uint8_t>& list) noexcept {
+  const auto start = std::chrono::steady_clock::now();
+  const std::string temp = g_materialsPath + ".tmp";
+  bool ok = false;
+  if (std::FILE* file = std::fopen(temp.c_str(), "wb"); file != nullptr) {
+    ok = list.empty() || std::fwrite(list.data(), list.size(), 1, file) == 1;
+    ok = std::fflush(file) == 0 && ok;
+    fsync(fileno(file));
+    ok = std::fclose(file) == 0 && ok;
+  }
+  std::error_code ec;
+  if (ok) {
+    std::filesystem::rename(temp, g_materialsPath, ec);
+    ok = !ec;
+  } else {
+    std::filesystem::remove(temp, ec);
+  }
+  const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+  if (ok) {
+    Log.info("the card's list of materials written again without its damage and repeats: {} KiB ({:.0f} ms)",
+             list.size() / 1024, ms);
+  } else {
+    Log.warn("the card's list of materials is damaged, and could not be written again (a full card?): as it was");
   }
 }
 
@@ -2638,7 +2675,11 @@ std::shared_ptr<Program> make_program(std::string vertexSource, std::string frag
 
 bool program_ready(const Program* program) noexcept { return program != nullptr && program->linked(); }
 
-const std::vector<uint8_t>& saved_materials() noexcept { return g_savedMaterials; }
+std::vector<uint8_t> take_saved_materials() noexcept { return std::exchange(g_savedMaterials, {}); }
+
+void rewrite_materials(std::shared_ptr<const std::vector<uint8_t>> list) noexcept {
+  card_thread().submit([list = std::move(list)] { write_list(*list); });
+}
 
 void save_material(const void* record, size_t size) noexcept {
   const auto length = static_cast<uint32_t>(size);

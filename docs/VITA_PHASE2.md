@@ -8386,16 +8386,11 @@ What changed is the PC's side alone (`tools/vita_precompile`); the app is test 1
   The pack holds each GXP once too.
 - **`--card <folder>`** takes from a Vita's `shader_cache/` the programs it compiled and the lists don't make (23 of
   RinMaru's: the 3 and the 20), and compares the others with those compiled here.
-- **A list is read past a damaged spot** (`read_records`): a record is known by its own length and format, not by where
+- **A list is read past a damaged spot**: a record is known by its own length and format, not by where
   the one before it ended. The logs showed the need. The user's Vita has read 1,797 records at every start since test
-  97, while its list grew from 1,564 KiB to 5,041 (test 142). One batch had been cut short, most likely by a crash or
-  the power while it was written. The Vita's reader (`index_records`) stops there, so each session saves again, behind
-  that spot, what it draws and can't find before it. The sound lists give the same files as with the old reader, and
-  RinMaru's, damaged on purpose in nine ways (cut, zeros, random bytes), gives back every record left whole.
-- **Open, on the Vita:** its own reader still stops at the damage, or takes the cut record with the next one's first
-  bytes as its end. Of 1,500 lists cut at a random byte, 94 made the generator read out of bounds that way (on the PC,
-  with the address checks): on a Vita most likely a crash at every start, until the list is deleted. The whole list also
-  stays in memory for the session (5 MB on the user's, 2 MB on RinMaru's), though only the first seconds need it.
+  97, while its list grew from 1,564 KiB to 5,041 (test 142). The sound lists give the same files as with the old
+  reader, and RinMaru's, damaged on purpose in nine ways (cut, zeros, random bytes), gives back every record left whole.
+  The Vita's own reader is put right in test 144, and the tool uses that one since (`each_record`).
 
 The new pack holds 6,450 programs of 2,391 GXPs in 2,267 KiB (test 60's: 2,960 in 5,629). The 1,401 programs of tests
 47 to 59 are left out: no build since asks for them. The generator is the same since test 60, so the pack serves every
@@ -8404,3 +8399,50 @@ build since, releases 1.1 to 1.12 among them. It goes in `ux0:data/MetroidPrime/
 Checked on the PC (`~/tools/shaderpack`): all 545 of RinMaru's programs are in it, and the 522 made here are the same
 bytes as their Vita's; so are the 1,559 it shares with test 60's pack. The Vita's own reading code, built for the PC,
 gives back every program whole. Not run on a Vita yet: the start should say "precompiled: 6450".
+
+## Test 144: the list of materials repaired
+
+The user, about the damage found in their list while the shader pack was made: "damaged how?", then "Repair it".
+
+`shader_cache/materials.bin` is a list of every material the game has drawn, each with its length before it. The card
+thread adds the new ones at the end, a batch every three minutes at most. The next start makes their programs again and
+compiles those the card and the pack lack (the warm-up).
+
+- **What was wrong.** A Vita that stops while a batch is written leaves its last record cut short, and the next session
+  adds its own behind it. The reader went from one length to the next, so past the cut one it read something else as a
+  length and stopped. By the logs that happened to the user's list on 2026-12-01, between tests 95 (1,783 records, all
+  good) and 97 (1,797, 8 of them unusable). There is no crash report from that morning; closing the game from the
+  LiveArea at that moment, the power or a full card would do it too. Every start since read the same 1,797. What was
+  behind them was never found, so every session saved it again: 5,041 KiB by test 142.
+- **It could have been worse.** The cut record was taken with the next one's first bytes as its end. Of 1,500 lists cut
+  at a random byte, 94 made the generator read far outside its tables that way (on the PC, with address checks). On a
+  Vita that is most likely a crash at every start, until the list is deleted. Nobody has reported one.
+- **The reader** (`record_at`, `each_record` in `gx/vita_tev.cpp`) knows a record by what it holds: its length and
+  format agree, and every field is as small as GX's are. Another record's length and format among them are not. Where
+  there is none it goes on a byte at a time, so it finds the next whole one.
+- **The list written again** (`write_list` in `vita_gl.cpp`). When something was cut or repeated, the card thread writes
+  the whole records, each once, to `materials.bin.tmp`, and renames it over the old list. On the Vita a rename removes
+  the old file first. The power gone just then leaves the new one under its other name, and the next start takes it.
+- **Its memory.** The whole list stayed in memory for the session, 5 MB on the user's Vita and 2 on RinMaru's. It is
+  let go once the warm-up has made the last of it, a few seconds after the start.
+
+The generator is the same, so every program keeps its key: the pack of 2026-12-29 fits this build too. The PC's tool
+(`precompile_sources`) reads lists with the same code.
+
+Checked on the PC, with the game's own code cut out of the source (`~/tools/materiallist`); not run on a Vita yet:
+
+- 263,682 lists with a record cut at every byte, and others, zeros or random bytes after the cut, give back every record
+  left whole.
+- 27,609 sessions that could stop at any file call: 6,325 stopped while saving, and 1,396 of those were then spoilt as
+  the power would. None crashed, no record left whole was lost, and every list was clean after the next start. The old
+  code, in 1,980 such sessions, crashed 15 times at the start, and its next starts read 4,544 of 10,787 saved records.
+- A list of 5 MB damaged like the user's: all 3,121 different records in it are read, the file comes to 2.8 MB, and the
+  next start leaves it alone. A full card keeps the old list.
+- 37,211 records with random small values made the generator read nothing outside its tables. Reading the list while it
+  is written again showed no conflict between the threads.
+- The three sound lists' 3,186 records all count as whole, and make the same 6,427 programs.
+
+What to look for in test 144: nothing on screen. In the log, "the card's list of materials written again without its
+damage and repeats: N KiB" once, at the first start. The "material records" line counts what was left out in that
+session. From the next start on, its first number is every material the Vita has drawn, and grows with new ones. The
+`[heap]` lines show some 5 MB less in use on the user's Vita (136.8 MiB at the start of test 142).

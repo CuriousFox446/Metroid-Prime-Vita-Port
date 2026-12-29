@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -844,7 +845,7 @@ struct MaterialRecord {
 };
 static_assert(std::has_unique_object_representations_v<MaterialRecord>);
 constexpr size_t kRecordHead = offsetof(MaterialRecord, tevStages);
-// Records of another build's layout are skipped.
+// Records of another build's layout are skipped, and left out where the list is written again.
 constexpr u32 kRecordFormat = 1u << 24 | static_cast<u32>(sizeof(MaterialRecord));
 
 // The current GX state as a record, and its length (its stages past the count left off).
@@ -917,13 +918,81 @@ void swap_material(MaterialRecord& r) noexcept {
   std::swap(s.tevStages, r.tevStages);
 }
 
-// The warm-up's progress (FIFO thread): the card's records (where each is among
-// vita_gl::saved_materials, and their hashes with those saved since, so a record is saved once), the
-// next to make, and for the log the counts and how long making them all took from the first step.
+// A card's list of records: a 32-bit length and the record, again and again, each session's new ones
+// added at its end. 0.46.0 test 144: a record is known by what it holds, not by where the one before
+// it ended. A Vita that stops while it adds some (a crash, the power, the game closed) leaves one cut
+// short, with the next session's behind it. Read from one length to the next, as before, the list
+// ended there: the user's gave the same 1,797 records at every start from test 97 on, while each
+// session saved the rest again behind them (5 MB by test 142). And the cut one, with the next one's
+// first bytes for its last, could have the generator read far outside its tables (94 of 1,500 lists
+// cut at a random byte, on the PC): on a Vita most likely a crash at every start.
+u32 word_at(const u8* bytes) noexcept {
+  u32 value = 0;
+  std::memcpy(&value, bytes, sizeof(value));
+  return value;
+}
+
+// The length of the record whose length word is at `at`, 0 where no whole record is.
+u32 record_at(const std::vector<u8>& list, size_t at) noexcept {
+  const size_t left = list.size() - at;
+  if (left < sizeof(u32) + kRecordHead) {
+    return 0;
+  }
+  const u8* record = list.data() + at + sizeof(u32);
+  const u32 stages = record[offsetof(MaterialRecord, numTevStages)];
+  const u32 length = kRecordHead + stages * sizeof(TevStage);
+  if (word_at(list.data() + at) != length || word_at(record + offsetof(MaterialRecord, format)) != kRecordFormat ||
+      stages > MaxTevStages || record[offsetof(MaterialRecord, numIndStages)] > MaxIndStages ||
+      left - sizeof(u32) < length) {
+    return 0;
+  }
+  // GX's enumerators and flags are small. Another record's length and format among them are not, at
+  // whatever byte it begins; where only its length is, that is in the last stage's flags.
+  for (u32 offset = offsetof(MaterialRecord, fogType); offset < length; offset += sizeof(u32)) {
+    if (word_at(record + offset) > 0xFFFF) {
+      return 0;
+    }
+  }
+  static_assert(offsetof(TevStage, indTexUseOrigLOD) == sizeof(TevStage) - sizeof(u32));
+  for (const u8* stage = record + kRecordHead; stage < record + length; stage += sizeof(TevStage)) {
+    if (word_at(stage + offsetof(TevStage, indTexUseOrigLOD)) > 0x0101 ||
+        word_at(stage + offsetof(TevStage, tevSwapRas)) >= MaxTevSwap ||
+        word_at(stage + offsetof(TevStage, tevSwapTex)) >= MaxTevSwap) {
+      return 0;
+    }
+  }
+  return length;
+}
+
+// found(where it is past its length word, its length) for each whole record of `list`, in order (it
+// may move that one toward the list's start). Returns the bytes that are part of none.
+template <typename Found>
+size_t each_record(const std::vector<u8>& list, Found&& found) noexcept {
+  size_t lost = 0;
+  for (size_t at = 0; at < list.size();) {
+    if (const u32 length = record_at(list, at); length != 0) {
+      found(at + sizeof(u32), length);
+      at += sizeof(u32) + length;
+    } else {
+      ++lost;
+      ++at;
+    }
+  }
+  return lost;
+}
+
+// The warm-up's progress (FIFO thread): the card's list (vita_gl::take_saved_materials), held till
+// the last of its records is made again; where each is in it, and their hashes with those saved
+// since, so a record is saved once; the next to make; and for the log the counts and how long
+// making them all took from the first step.
 struct WarmUp {
   bool indexed = false;
+  std::shared_ptr<const std::vector<u8>> list;
   std::vector<std::pair<u32, u32>> records;
   std::unordered_set<u64> saved;
+  size_t count = 0;    // the list's records, each once
+  size_t repeated = 0; // and what was left out of it
+  size_t lostBytes = 0;
   size_t next = 0;
   std::chrono::steady_clock::time_point started{};
   double seconds = -1.0; // all made again in, once they are
@@ -939,18 +1008,23 @@ void index_records() noexcept {
     return;
   }
   sWarmUp.indexed = true;
-  const std::vector<u8>& bytes = vita_gl::saved_materials();
-  size_t at = 0;
-  while (bytes.size() - at >= sizeof(u32)) {
-    u32 length = 0;
-    std::memcpy(&length, bytes.data() + at, sizeof(length));
-    at += sizeof(length);
-    if (length > bytes.size() - at) {
-      break; // cut short (the power, a crash)
+  std::vector<u8> list = vita_gl::take_saved_materials();
+  const size_t size = list.size();
+  size_t kept = 0; // so far each whole record once, at the list's start
+  sWarmUp.lostBytes = each_record(list, [&list, &kept](size_t at, u32 length) {
+    if (!sWarmUp.saved.insert(XXH3_64bits(list.data() + at, length)).second) {
+      ++sWarmUp.repeated;
+      return;
     }
-    sWarmUp.records.emplace_back(static_cast<u32>(at), length);
-    sWarmUp.saved.insert(XXH3_64bits(bytes.data() + at, length));
-    at += length;
+    std::memmove(list.data() + kept, list.data() + at - sizeof(u32), sizeof(u32) + length);
+    sWarmUp.records.emplace_back(static_cast<u32>(kept + sizeof(u32)), length);
+    kept += sizeof(u32) + length;
+  });
+  list.resize(kept);
+  sWarmUp.count = sWarmUp.records.size();
+  sWarmUp.list = std::make_shared<const std::vector<u8>>(std::move(list));
+  if (kept != size) {
+    vita_gl::rewrite_materials(sWarmUp.list);
   }
 }
 
@@ -1598,7 +1672,7 @@ bool tev_record_program(const u8* bytes, size_t length, std::string& vertexSourc
 }
 
 void tev_warm_up_step() noexcept {
-  if (!tev_enabled()) {
+  if (!tev_enabled() || sWarmUp.seconds >= 0.0) {
     return;
   }
   index_records();
@@ -1612,7 +1686,7 @@ void tev_warm_up_step() noexcept {
   if (sWarmUp.next == 0) {
     sWarmUp.started = start;
   }
-  const std::vector<u8>& bytes = vita_gl::saved_materials();
+  const std::vector<u8>& bytes = *sWarmUp.list;
   while (sWarmUp.next < sWarmUp.records.size() && std::chrono::steady_clock::now() - start < kBudget &&
          vita_gl::warm_up_room()) {
     const auto [at, length] = sWarmUp.records[sWarmUp.next++];
@@ -1628,15 +1702,22 @@ void tev_warm_up_step() noexcept {
       vita_gl::warm_up(key, std::move(vertexSource), std::move(fragmentSource));
     }
   }
-  if (sWarmUp.seconds < 0.0 && sWarmUp.next == sWarmUp.records.size()) {
+  if (sWarmUp.next == sWarmUp.records.size()) {
     sWarmUp.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - sWarmUp.started).count();
+    // Nothing reads the list again: its memory (2 to 5 MB) goes to the game (0.46.0 test 144).
+    sWarmUp.list.reset();
+    decltype(sWarmUp.records)().swap(sWarmUp.records); // "= {}" would keep its memory
   }
 }
 
 void tev_log_warm_up() noexcept {
   const std::string took = sWarmUp.seconds >= 0.0 ? fmt::format(", all in {:.1f} s", sWarmUp.seconds) : "";
-  Log.info("material records: {} on the card at the start, {} saved since; warm-up: {} made again{} ({} on the card "
+  const std::string leftOut = sWarmUp.repeated != 0 || sWarmUp.lostBytes != 0
+                                  ? fmt::format(" ({} repeated and {} bytes of no whole one left out)",
+                                                sWarmUp.repeated, sWarmUp.lostBytes)
+                                  : "";
+  Log.info("material records: {} on the card at the start{}, {} saved since; warm-up: {} made again{} ({} on the card "
            "already, {} sent to be compiled, {} of another build or not drawable)",
-           sWarmUp.records.size(), sWarmUp.added, sWarmUp.next, took, sWarmUp.known, sWarmUp.sent, sWarmUp.skipped);
+           sWarmUp.count, leftOut, sWarmUp.added, sWarmUp.next, took, sWarmUp.known, sWarmUp.sent, sWarmUp.skipped);
 }
 } // namespace aurora::gx::vita

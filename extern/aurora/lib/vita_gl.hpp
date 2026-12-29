@@ -445,10 +445,12 @@ uint32_t frame_indices(const uint16_t* indices, uint32_t count) noexcept;
 Draw* last_recorded_draw() noexcept;
 Vertex* frame_vertex_at(uint32_t at) noexcept;
 void count_joined_draw() noexcept;
-// The warm-up's side here (gx/vita_tev.cpp has the rest): the material records on the card, read at
-// initialize, each a 32-bit length and its bytes; and a new one, appended there (FIFO thread; the
-// card thread writes them a batch at a time).
-const std::vector<uint8_t>& saved_materials() noexcept;
+// The warm-up's side here (gx/vita_tev.cpp has the rest), FIFO thread: the card's list of material
+// records, read at initialize, each a 32-bit length and its bytes, handed over once; the list
+// written again without what was damaged or repeated in it, before any new record; and a new one,
+// appended there (the card thread writes them a batch at a time).
+std::vector<uint8_t> take_saved_materials() noexcept;
+void rewrite_materials(std::shared_ptr<const std::vector<uint8_t>> list) noexcept;
 void save_material(const void* record, size_t size) noexcept;
 // FIFO thread: whether the program `key` is on the card, being compiled or waiting to be; whether
 // the warm-up has room for another (64 wait at most); and a program the card lacks, to compile
@@ -517,10 +519,8 @@ inline uint32_t frame_indices(const uint16_t*, uint32_t) noexcept { return 0; }
 inline Draw* last_recorded_draw() noexcept { return nullptr; }
 inline Vertex* frame_vertex_at(uint32_t) noexcept { return nullptr; }
 inline void count_joined_draw() noexcept {}
-inline const std::vector<uint8_t>& saved_materials() noexcept {
-  static const std::vector<uint8_t> none;
-  return none;
-}
+inline std::vector<uint8_t> take_saved_materials() noexcept { return {}; }
+inline void rewrite_materials(std::shared_ptr<const std::vector<uint8_t>>) noexcept {}
 inline void save_material(const void*, size_t) noexcept {}
 inline bool program_known(uint64_t) noexcept { return true; }
 inline bool program_ready(const Program*) noexcept { return false; }

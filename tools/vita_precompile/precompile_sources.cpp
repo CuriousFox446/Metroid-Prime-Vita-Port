@@ -20,13 +20,13 @@
 #include "gx/vita_tev.cpp"
 
 #include <bit>
-#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <set>
 #include <string>
 #include <unordered_set>
@@ -42,10 +42,8 @@ GXState g_gxState{};
 }
 namespace vita_gl {
 std::shared_ptr<Program> make_program(std::string, std::string, uint64_t) noexcept { return nullptr; }
-const std::vector<uint8_t>& saved_materials() noexcept {
-  static const std::vector<uint8_t> none;
-  return none;
-}
+std::vector<uint8_t> take_saved_materials() noexcept { return {}; }
+void rewrite_materials(std::shared_ptr<const std::vector<uint8_t>>) noexcept {}
 void save_material(const void*, size_t) noexcept {}
 bool program_known(uint64_t) noexcept { return true; }
 bool program_ready(const Program*) noexcept { return false; }
@@ -87,48 +85,6 @@ struct Sources {
     }
   }
 };
-
-// A card's list (a u32 length, then the record, again and again) into `records`, each different one
-// once. A record is known by its length and format, not by where the one before it ended: a Vita that
-// stops while it writes leaves one cut short, or zeros, and the sessions after add theirs behind it (the
-// user's list, by its logs: 1,797 records read at every start since 0.46.0 test 97, of 5 MB by test 142).
-struct RecordCounts {
-  size_t read = 0;
-  size_t lostBytes = 0; // part of no whole record of this build's layout
-};
-void read_records(const std::string& bytes, std::set<std::string>& records, RecordCounts& counts) {
-  using namespace aurora::gx;
-  // The length of the record whose length word is at `at`, 0 where there is none.
-  const auto length_at = [&bytes](size_t at) -> size_t {
-    if (bytes.size() - at < sizeof(u32) + vita::kRecordHead) {
-      return 0;
-    }
-    u32 words[2];
-    std::memcpy(words, bytes.data() + at, sizeof(words));
-    const size_t stages = static_cast<u8>(bytes[at + sizeof(u32) + offsetof(vita::MaterialRecord, numTevStages)]);
-    const size_t length = vita::kRecordHead + stages * sizeof(TevStage);
-    return words[0] == length && words[1] == vita::kRecordFormat && stages <= MaxTevStages &&
-                   length <= bytes.size() - at - sizeof(u32)
-               ? length
-               : 0;
-  };
-  size_t at = 0;
-  while (at < bytes.size()) {
-    const size_t length = length_at(at);
-    const size_t end = length != 0 ? at + sizeof(u32) + length : bytes.size();
-    size_t next = at + 1;
-    while (next < end && length_at(next) == 0) {
-      ++next;
-    }
-    if (length != 0 && next == end) {
-      records.insert(bytes.substr(at + sizeof(u32), length));
-      ++counts.read;
-    } else { // none, or cut short: another begins inside it
-      counts.lostBytes += next - at;
-    }
-    at = next;
-  }
-}
 
 // The programs the game can ask of a recorded material: its own; that returning GXSetDstAlpha's
 // constant, which the Vita doesn't record (the morph ball's shadow, the Phazon Beam, Samus in the
@@ -292,15 +248,20 @@ int main(int argc, char** argv) {
     return 2;
   }
   std::set<std::string> records;
-  RecordCounts counts;
+  size_t read = 0;
+  size_t lostBytes = 0;
   for (int i = 1; i < argc - 1; ++i) {
     std::ifstream in{argv[i], std::ios::binary};
     if (!in) {
       std::fprintf(stderr, "cannot read %s\n", argv[i]);
       return 1;
     }
-    const std::string bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-    read_records(bytes, records, counts);
+    const std::vector<uint8_t> list{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    // As the Vita reads it, past what is damaged.
+    lostBytes += aurora::gx::vita::each_record(list, [&](size_t at, uint32_t length) {
+      records.emplace(reinterpret_cast<const char*>(list.data() + at), length);
+      ++read;
+    });
   }
 
   Sources out{argv[argc - 1]};
@@ -320,8 +281,7 @@ int main(int argc, char** argv) {
   }
   std::printf("%zu records, %zu different (%zu not drawable), %zu bytes of no whole one: %zu programs, %zu with their "
               "other lights, fogs and constant alpha, of %zu sources\n",
-              counts.read, records.size(), skipped, counts.lostBytes, recorded.size(), out.keys.size(),
-              out.names.size());
+              read, records.size(), skipped, lostBytes, recorded.size(), out.keys.size(), out.names.size());
   if (!out.ok) {
     std::fprintf(stderr, "cannot write the sources to %s\n", argv[argc - 1]);
   }
