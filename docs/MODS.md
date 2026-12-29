@@ -76,6 +76,8 @@ disabled mods take effect on reload, PAK resources and native `.dds` textures al
   back as after a memory card load.
 - It runs at the next game tick, so unpause first. Pressed in the menus, it happens when a game
   starts.
+- Of the game's tweak tables (`CTWK`), the HUD's two (`Gui` and `GuiColors`) are read again too, so
+  a HUD mod's colours come and go with it. The others are read only when the application starts.
 
 Change the folder first, then reload: until then the game still reads the old files, so don't
 delete a loaded mod and keep playing.

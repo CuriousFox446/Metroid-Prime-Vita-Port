@@ -21,6 +21,10 @@
 
 #include <Kyoto/CResFactory.hpp>
 
+#ifdef TARGET_PC
+#include "port_log.h"
+#endif
+
 CTweakPlayer* gpTweakPlayer = nullptr;
 CTweakBall* gpTweakBall = nullptr;
 CTweakGame* gpTweakGame = nullptr;
@@ -152,3 +156,44 @@ void CTweaks::RegisterResourceTweaks() {
     mTweakObjects[11] = gpTweakPlayerRes = rs_new CTweakPlayerRes(*stream);
   }
 }
+
+#ifdef TARGET_PC
+namespace {
+// A tweak table by its name, from the PAKs as they are now; null if none holds it.
+rstl::auto_ptr< CInputStream > PortOpenTweak(const char* name) {
+  const SObjectTag* tag = gpResourceFactory->GetResourceIdByName(name);
+  if (tag == nullptr || gpResourceFactory->GetResourceTypeById(tag->GetId()) != 'CTWK') {
+    PortLog::Write("mods: the %s table is in no loaded PAK; it stays as it was\n", name);
+    return rstl::auto_ptr< CInputStream >();
+  }
+  return gpResourceFactory->GetResLoader().LoadNewResourceSync(SObjectTag('CTWK', tag->GetId()), nullptr);
+}
+} // namespace
+
+// Port (0.46.0 test 145): the tables are read once, as the game starts, so a HUD mod switched on or off
+// in F1 > Mods (a mod reload, no restart) changed the HUD's frames but not its colours. The Corruption
+// HUD then drew no energy number: Prime's colour for it has no opacity (Prime's pane also adds it, the
+// mod's pane, as Corruption's, only blends it). PortSaveState::ReloadModsNow calls this with the PAKs
+// open again and no HUD alive. They are read into the objects the game has: it keeps pointers to them,
+// and a TOneStatic has room for one object.
+void PortRereadHudTweaks() {
+  if (gpTweakGui == nullptr || gpTweakGuiColors == nullptr) {
+    return; // RegisterTweaks is still to read them
+  }
+  {
+    const rstl::auto_ptr< CInputStream > stream = PortOpenTweak("GuiColors");
+    if (!stream.null()) {
+      *gpTweakGuiColors = CTweakGuiColors(*stream);
+    }
+  }
+  {
+    const rstl::auto_ptr< CInputStream > stream = PortOpenTweak("Gui");
+    if (!stream.null()) {
+      *gpTweakGui = CTweakGui(*stream);
+    }
+  }
+  const CColor& digits = gpTweakGuiColors->GetVisorColors(0).x14_energyDigitsFont;
+  PortLog::Write("mods: the HUD's tables read again: energy digits %.2f %.2f %.2f, opacity %.2f\n", digits.GetRed(),
+                 digits.GetGreen(), digits.GetBlue(), digits.GetAlpha());
+}
+#endif

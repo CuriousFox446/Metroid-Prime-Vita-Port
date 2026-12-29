@@ -8446,3 +8446,35 @@ What to look for in test 144: nothing on screen. In the log, "the card's list of
 damage and repeats: N KiB" once, at the first start. The "material records" line counts what was left out in that
 session. From the next start on, its first number is every material the Vita has drawn, and grows with new ones. The
 `[heap]` lines show some 5 MB less in use on the user's Vita (136.8 MiB at the start of test 142).
+
+## Test 145: a HUD mod's colours come with it when the mods are reloaded
+
+The user, with two photos of the combat visor in the Corruption HUD: "You might need to update the HUD mod", and, about
+the second, with R held: "these two on the sides interferes with the hud, they're from the original hud".
+
+The two on the sides are Prime's free-look rulers. They are the mod's to leave out (its round 12: no model for the
+rulers and their masks in any visor), and need no build. The rest of the photos does:
+
+- **What they show.** No energy number, the energy bar in the tanks' blue instead of near white, and a pale missile icon:
+  Prime's HUD colours under the mod's frames. The number's colour there has an opacity of 0. Prime's own digits are drawn
+  twice, the second time added whatever the opacity, so they show; the mod's are blended once, so nothing of them did.
+- **Why.** A mod's frames, models and fonts are read when they are needed. The tweak tables (`CTWK`) are read once, by
+  `CTweaks::RegisterTweaks` at start-up. Switching the mod on in F1 > Mods and reloading gave its frames Prime's colours,
+  and switching it off gave Prime's frames the mod's.
+- **The change.** Once the PAKs are open again, `ReloadModsNow` calls `PortRereadHudTweaks` (`CTweaks.cpp`): the two tables
+  the HUD uses, `Gui` and `GuiColors`, are looked up by name and read as start-up reads them. The values go into the
+  tables the game already has, since it keeps pointers to them. The other tables still wait for a restart
+  (`docs/MODS.md` says so).
+
+Checked on the PC, not run on a Vita yet:
+
+- The whole game, with no window, on a software Vulkan driver (`~/tools/pcnull`, `hudrun.py`): it starts without the mod,
+  the mod's folder is put in, the mods are reloaded, and each visor is photographed with R held. The port as it was, with
+  round 11, gives the user's photos: the rulers, the frame's lines and the missile count cut off, no energy number. With
+  the change and round 12 all four visors are right, and taking the mod out again gives Prime's HUD back.
+- The two tables alone, on a made-up disc: 43 switches on and off give, each time, every value a restart would read, and
+  the tables stay where they are. With no PAK holding them, they keep their values.
+
+What to look for in test 145: with the mod switched on and reloaded, the energy number shows without a restart. In the
+log, just before "Mods reloaded": "mods: the HUD's tables read again: energy digits 0.29 0.71 1.00, opacity 1.00" with
+the mod, and "0.20 0.34 0.44, opacity 0.00" with Prime's HUD.

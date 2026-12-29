@@ -22,6 +22,11 @@ private:
 };
 CHECK_SIZEOF(CTweaks, 0x74)
 
+#ifdef TARGET_PC
+// Port: the HUD's two tables (Gui, GuiColors) read again, once the mods are reloaded (CTweaks.cpp).
+void PortRereadHudTweaks();
+#endif
+
 extern CTweakPlayerControl* gpTweakPlayerControlCurrent;
 extern CTweakPlayerControl* gpTweakPlayerControl1;
 extern CTweakPlayerControl* gpTweakPlayerControl2;

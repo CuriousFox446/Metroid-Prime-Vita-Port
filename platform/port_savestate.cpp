@@ -27,6 +27,7 @@
 #include "MetroidPrime/Player/CPlayer.hpp"
 #include "MetroidPrime/Player/CWorldTransManager.hpp"
 #include "MetroidPrime/Player/CWorldState.hpp"
+#include "MetroidPrime/Tweaks/CTweaks.hpp"
 
 #include "port_disc.h"
 #include "port_discord.h"
@@ -883,6 +884,8 @@ void ReloadModsNow() {
   // would otherwise pin the outgoing mods' models in gpSimplePool.
   PortWorldHolders::ReloadMods(&PortWorldHolders::Release,
                                [] { gpResourceFactory->PortReopenPaks(ReloadModFiles); });
+  // Read once at start-up otherwise: a HUD mod's frames would draw in the other HUD's colours.
+  PortRereadHudTweaks();
   const PortMods::Status& status = PortMods::CurrentStatus();
   SetMessage("Mods reloaded: " + std::to_string(status.overlays) + " disc file(s), " +
              std::to_string(PortMods::NativeTextureCount()) + " native texture(s)");
