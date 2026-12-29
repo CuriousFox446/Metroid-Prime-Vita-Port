@@ -12,17 +12,22 @@ binaries are the ones the Vita would make. The module is never copied into this 
   # oracle's import and trap maps for it
   precompile.py prepare --module libshacccg.suprx --oracle ~/open-shacccg --work ~/shacc/work
 
-  # the sources (precompile_sources: build.sh) compiled into the pack the Vita reads; each
-  # program's GXPs are kept in <work>/gxp, so a second run compiles only what is new
+  # the sources (precompile_sources: build.sh) compiled into the pack the Vita reads; each source's
+  # GXP is kept in <work>/gxp, so a second run compiles only what is new
   precompile.py compile --oracle ~/open-shacccg --work ~/shacc/work --sources <dir> --out precompiled.bin
+      [--card <a Vita's shader_cache folder>]...
+
+With --card, the programs that Vita compiled itself and the sources do not make (materials it drew
+only with GXSetDstAlpha's constant, which it does not record, and the port's own programs for copies)
+are taken from its files, and those both have are compared: the GXPs must be the same bytes.
 
 Run it with Python 3.10 or later and Unicorn 2 (pip install unicorn). Checked with the module of
 SDK 3.0.0 (shacc r13225): its GXPs were byte for byte the ones the Vita compiled.
 
 The pack (vita_gl.cpp, read_pack_index): "VPK1", the count, then per program sorted by key
 (u64 key, u32 vertex offset, u32 vertex size, u32 fragment offset, u32 fragment size), then the
-GXPs. It goes in ux0:data/MetroidPrime/shader_cache/ beside the card's program binaries (vita_programs/
-until 0.46.0 test 47; test 48 moves that folder there).
+GXPs, each different one once. It goes in ux0:data/MetroidPrime/shader_cache/ beside the card's program
+binaries (vita_programs/ until 0.46.0 test 47; test 48 moves that folder there).
 """
 from __future__ import annotations
 
@@ -213,68 +218,94 @@ def compile_shader(oracle, um, source: str, fragment: bool) -> tuple[bytes, list
     return gxp, messages
 
 
-def compile_program(task):
-    oracle_dir, work, sources, key = task
+def compile_source(task):
+    oracle_dir, work, source = task
     um = load_oracle(oracle_dir)
     oracle = um.Oracle(work / "libshacccg.elf", work / "imports.json", work / "trap_map.json")
-    out = {"key": key}
-    for stage, fragment in (("vertex", False), ("fragment", True)):
-        source = (sources / f"{key}.{'fcg' if fragment else 'vcg'}").read_text()
-        gxp, messages = compile_shader(oracle, um, source, fragment)
-        if gxp[:4] != b"GXP\0":
-            out["error"] = f"the {stage} program: " + "; ".join(messages[:3])
-            return out
-        out[stage] = gxp
-    return out
+    gxp, messages = compile_shader(oracle, um, source.read_text(), source.suffix == ".fcg")
+    return source.stem, gxp, "" if gxp[:4] == b"GXP\0" else "; ".join(messages[:3]) or "no GXP"
+
+
+def card_programs(folder: Path) -> dict[int, tuple[bytes, bytes]]:
+    """The programs a Vita compiled and kept (<key>.gxp: vita_gl.cpp's header, then vitaGL's program
+    binary, which holds the vertex GXP and then the fragment GXP as the compiler made them)."""
+    programs = {}
+    for path in sorted(folder.glob("*.gxp")):
+        data = path.read_bytes()
+        gxps = []
+        at = data.find(b"GXP\0")
+        while at >= 0:
+            # As long as it says, filled up to whole words, as the compiler gives it.
+            size = (int.from_bytes(data[at + 8:at + 12], "little") + 3) & ~3
+            if not 64 <= size <= len(data) - at:
+                break
+            gxps.append(data[at:at + size])
+            at = data.find(b"GXP\0", at + size)
+        if data[:4] == b"VTP2" and len(gxps) == 2:
+            programs[int(path.stem, 16)] = (gxps[0], gxps[1])
+        else:
+            print(f"{path}: not a program's binary, left out", file=sys.stderr)
+    return programs
 
 
 def compile_pack(ns) -> int:
-    keys = [line.split()[0] for line in (ns.sources / "manifest.txt").read_text().splitlines() if line.strip()]
-    # Each program's GXPs are kept as it is compiled (5 to 45 s each here), so a run cut short goes
-    # on where it stopped, and a pack made again with more material records compiles only theirs. A
-    # key is its sources' hash; prepare empties this for another module.
+    programs: dict[int, tuple[str, str]] = {}
+    for line in (ns.sources / "manifest.txt").read_text().splitlines():
+        key, vertex, fragment = line.split()
+        programs[int(key, 16)] = (vertex, fragment)
+    # Each source's GXP is kept as it is compiled (5 to 45 s each here), so a run cut short goes on
+    # where it stopped, and a pack made again with more material records compiles only what they add.
+    # A source's name is its text's hash; prepare empties this for another module.
     cache = ns.work / "gxp"
     cache.mkdir(exist_ok=True)
-    built: dict[int, tuple[bytes, bytes]] = {}
-    todo = []
-    for key in keys:
-        vertex, fragment = cache / f"{key}.vgxp", cache / f"{key}.fgxp"
-        if vertex.exists() and fragment.exists():
-            built[int(key, 16)] = (vertex.read_bytes(), fragment.read_bytes())
-        else:
-            todo.append(key)
-    print(f"{len(keys)} programs: {len(built)} compiled before, {len(todo)} to compile", flush=True)
-    tasks = [(ns.oracle, ns.work, ns.sources, key) for key in todo]
+    names = sorted({name for pair in programs.values() for name in pair})
+    todo = [name for name in names if not (cache / f"{name}.gxp").exists()]
+    print(f"{len(programs)} programs of {len(names)} sources: {len(todo)} to compile", flush=True)
+    tasks = [(ns.oracle, ns.work, ns.sources / f"{name}.{name[0]}cg") for name in todo]
     failed = 0
     start = time.time()
     with multiprocessing.Pool(ns.jobs, maxtasksperchild=1) as pool:
-        for n, result in enumerate(pool.imap_unordered(compile_program, tasks), 1):
-            if "error" in result:
+        for n, (name, gxp, error) in enumerate(pool.imap_unordered(compile_source, tasks), 1):
+            if error:
                 failed += 1
-                print(f"{result['key']}: {result['error']}", file=sys.stderr)
+                print(f"{name}: {error}", file=sys.stderr)
             else:
-                key = result["key"]
-                # The fragment GXP last: both there means both whole.
-                for stage, suffix in (("vertex", "vgxp"), ("fragment", "fgxp")):
-                    partial = cache / f"{key}.{suffix}.part"
-                    partial.write_bytes(result[stage])
-                    partial.replace(cache / f"{key}.{suffix}")
-                built[int(key, 16)] = (result["vertex"], result["fragment"])
+                partial = cache / f"{name}.part"
+                partial.write_bytes(gxp)
+                partial.replace(cache / f"{name}.gxp")
             if n % 25 == 0 or n == len(tasks):
                 print(f"{n}/{len(tasks)} ({failed} failed), {time.time() - start:.0f} s", flush=True)
-    order = sorted(built)
-    header = MAGIC + struct.pack("<I", len(order))
-    table_size = 24 * len(order)
-    offset = len(header) + table_size
+
+    kept = [(name, cache / f"{name}.gxp") for name in names]
+    gxps = {name: path.read_bytes() for name, path in kept if path.exists()}
+    built = {key: (gxps[v], gxps[f]) for key, (v, f) in programs.items() if v in gxps and f in gxps}
+    different = 0
+    for folder in ns.card:
+        card = card_programs(folder)
+        shared = [key for key in card if key in built]
+        odd = [key for key in shared if built[key] != card[key]]
+        different += len(odd)
+        for key in odd:
+            print(f"{key:016x}: not the bytes {folder} has", file=sys.stderr)
+        print(f"{folder}: {len(card)} programs, {len(shared)} made here too ({len(odd)} of them different), "
+              f"{len(card) - len(shared)} taken from it")
+        for key, pair in card.items():
+            built.setdefault(key, pair)
+
     table, blobs = bytearray(), bytearray()
-    for key in order:
+    first = len(MAGIC) + 4 + 24 * len(built)
+    places: dict[bytes, int] = {}
+    for key in sorted(built):
+        for gxp in built[key]:
+            if gxp not in places:
+                places[gxp] = first + len(blobs)
+                blobs += gxp
         vertex, fragment = built[key]
-        table += struct.pack("<QIIII", key, offset + len(blobs), len(vertex),
-                             offset + len(blobs) + len(vertex), len(fragment))
-        blobs += vertex + fragment
-    ns.out.write_bytes(header + table + blobs)
-    print(f"{ns.out}: {len(order)} programs, {failed} failed, {(len(header) + len(table) + len(blobs)) / 1024:.0f} KiB")
-    return 0 if not failed else 1
+        table += struct.pack("<QIIII", key, places[vertex], len(vertex), places[fragment], len(fragment))
+    ns.out.write_bytes(MAGIC + struct.pack("<I", len(built)) + table + blobs)
+    print(f"{ns.out}: {len(built)} programs of {len(places)} GXPs, {len(programs) - sum(k in built for k in programs)} "
+          f"left out, {ns.out.stat().st_size / 1024:.0f} KiB")
+    return 0 if not failed and not different else 1
 
 
 def main() -> int:
@@ -289,6 +320,7 @@ def main() -> int:
     c.add_argument("--work", type=Path, required=True)
     c.add_argument("--sources", type=Path, required=True)
     c.add_argument("--out", type=Path, required=True)
+    c.add_argument("--card", type=Path, action="append", default=[])
     c.add_argument("--jobs", type=int, default=multiprocessing.cpu_count())
     ns = ap.parse_args()
     return prepare(ns) if ns.command == "prepare" else compile_pack(ns)

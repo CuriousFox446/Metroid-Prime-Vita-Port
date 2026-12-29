@@ -4,28 +4,33 @@
 // generator (extern/aurora/lib/gx/vita_tev.cpp, tev_record_program), so the Vita's compiler can
 // compile them here (precompile.py) rather than on the Vita. Built by build.sh.
 //
-//   precompile_sources <materials.bin> <out dir>
+//   precompile_sources <materials.bin>... <out dir>
 //   precompile_sources --self-test [lava|plain [out dir]]
 //
-// Writes <key>.vcg and <key>.fcg (the vertex and fragment programs; key as the card names a
-// program's binary, 16 hex digits) for each program the records make, once each, and manifest.txt
-// (one line a program: key, the two sources' lengths). Records of another build's layout, and
-// materials no program draws, are counted and left out. --self-test makes a textured, vertex
-// coloured, fogged material's record and prints the program it makes again; with `lava`, the
-// bump-mapped lava's (CFluidPlaneCPU::RenderSetup, kFT_Lava: an emboss coordinate); with `lava` or
-// `plain` (the first, a particle's shape) and an out dir its sources and manifest there too, for
-// precompile.py to compile.
+// Writes the vertex and fragment programs' sources, each different one once (v<hash>.vcg, f<hash>.fcg),
+// and manifest.txt (one line a program: its key as the card names its binary, 16 hex digits, and its
+// two sources' names). A material makes the programs the game can ask of it (record_programs), not
+// only the one recorded. Materials no program draws, and what is no whole record of this build's
+// layout, are counted and left out. --self-test makes a textured, vertex coloured, fogged material's record and
+// prints the program it makes again; with `lava`, the bump-mapped lava's (CFluidPlaneCPU::RenderSetup,
+// kFT_Lava: an emboss coordinate); with `lava` or `plain` (the first, a particle's shape) and an out
+// dir its sources and manifest there too, for precompile.py to compile.
 
-#include "gx/vita_tev.hpp"
+// The generator itself: its records (MaterialRecord) are its own.
+#include "gx/vita_tev.cpp"
 
+#include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <string>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 // What the generator links against on the Vita, none of it used here.
@@ -54,6 +59,124 @@ bool write_file(const std::filesystem::path& path, const std::string& text) {
   std::ofstream out{path, std::ios::binary};
   out.write(text.data(), static_cast<std::streamsize>(text.size()));
   return static_cast<bool>(out);
+}
+
+// The sources written so far and the programs made of them (manifest.txt).
+struct Sources {
+  std::filesystem::path dir;
+  std::ofstream manifest;
+  std::unordered_set<uint64_t> keys;
+  std::unordered_set<std::string> names;
+  bool ok = true;
+
+  explicit Sources(const char* outDir) : dir{outDir} {
+    std::filesystem::create_directories(dir);
+    manifest.open(dir / "manifest.txt");
+  }
+  std::string source(char stage, const std::string& text) {
+    std::string name = fmt::format("{}{:016x}", stage, XXH3_64bits(text.data(), text.size()));
+    if (names.insert(name).second) {
+      ok = write_file(dir / fmt::format("{}.{}cg", name, stage), text) && ok;
+    }
+    return name;
+  }
+  void add(uint64_t key, const std::string& vertexSource, const std::string& fragmentSource) {
+    if (keys.insert(key).second) {
+      manifest << fmt::format("{:016x} {} {}\n", key, source('v', vertexSource), source('f', fragmentSource));
+      ok = static_cast<bool>(manifest) && ok;
+    }
+  }
+};
+
+// A card's list (a u32 length, then the record, again and again) into `records`, each different one
+// once. A record is known by its length and format, not by where the one before it ended: a Vita that
+// stops while it writes leaves one cut short, or zeros, and the sessions after add theirs behind it (the
+// user's list, by its logs: 1,797 records read at every start since 0.46.0 test 97, of 5 MB by test 142).
+struct RecordCounts {
+  size_t read = 0;
+  size_t lostBytes = 0; // part of no whole record of this build's layout
+};
+void read_records(const std::string& bytes, std::set<std::string>& records, RecordCounts& counts) {
+  using namespace aurora::gx;
+  // The length of the record whose length word is at `at`, 0 where there is none.
+  const auto length_at = [&bytes](size_t at) -> size_t {
+    if (bytes.size() - at < sizeof(u32) + vita::kRecordHead) {
+      return 0;
+    }
+    u32 words[2];
+    std::memcpy(words, bytes.data() + at, sizeof(words));
+    const size_t stages = static_cast<u8>(bytes[at + sizeof(u32) + offsetof(vita::MaterialRecord, numTevStages)]);
+    const size_t length = vita::kRecordHead + stages * sizeof(TevStage);
+    return words[0] == length && words[1] == vita::kRecordFormat && stages <= MaxTevStages &&
+                   length <= bytes.size() - at - sizeof(u32)
+               ? length
+               : 0;
+  };
+  size_t at = 0;
+  while (at < bytes.size()) {
+    const size_t length = length_at(at);
+    const size_t end = length != 0 ? at + sizeof(u32) + length : bytes.size();
+    size_t next = at + 1;
+    while (next < end && length_at(next) == 0) {
+      ++next;
+    }
+    if (length != 0 && next == end) {
+      records.insert(bytes.substr(at + sizeof(u32), length));
+      ++counts.read;
+    } else { // none, or cut short: another begins inside it
+      counts.lostBytes += next - at;
+    }
+    at = next;
+  }
+}
+
+// The programs the game can ask of a recorded material: its own; that returning GXSetDstAlpha's
+// constant, which the Vita doesn't record (the morph ball's shadow, the Phazon Beam, Samus in the
+// pause screen); and its own in each fog the game sets, with each count of lights a program is made
+// for (program_lights) on either channel. As the game gives them: a model's lights are channel 0's,
+// but the one casting a shadow, alone on channel 1 (CWorldShadow); a fluid's are channel 1's; and a
+// channel without a light is switched off (CGX::SetChanCtrl). Till 0.46.0 test 143 the recorded ones
+// alone were made: of the 326 programs a tester's Vita had compiled past the pack, 110 returned the
+// constant and 47 were known materials in another fog or light.
+void record_programs(const std::string& bytes, Sources& out) {
+  using namespace aurora::gx;
+  vita::MaterialRecord recorded;
+  std::memcpy(&recorded, bytes.data(), bytes.size());
+  const auto make = [&out](vita::MaterialRecord record, bool constantAlpha) {
+    vita::swap_material(record);
+    if (const vita::TevLayout layout = vita::tev_layout(); layout.supported) {
+      vita::TevProgram info;
+      std::string vertexSource;
+      std::string fragmentSource;
+      uint64_t key = 0;
+      vita::generate(layout, info, vertexSource, fragmentSource, key, constantAlpha);
+      out.add(key, vertexSource, fragmentSource);
+    }
+    vita::swap_material(record);
+  };
+  make(recorded, false);
+  make(recorded, true);
+  // A channel the game never lights has no diffuse function.
+  const auto can_light = [&recorded](GXChannelID part) {
+    return recorded.colorChannelConfig[part].lightingEnabled || recorded.colorChannelConfig[part].diffFn != GX_DF_NONE;
+  };
+  const bool vary0 = can_light(GX_COLOR0) && std::popcount(recorded.lightMasks[GX_COLOR1]) <= 1;
+  const bool vary1 = can_light(GX_COLOR1) && !recorded.colorChannelConfig[GX_COLOR0].lightingEnabled;
+  for (const GXFogType fog : {GX_FOG_NONE, GX_FOG_PERSP_LIN, GX_FOG_PERSP_EXP}) {
+    vita::MaterialRecord inFog = recorded;
+    inFog.fogType = fog;
+    make(inFog, false);
+    for (const auto& [part, vary] : {std::pair{GX_COLOR0, vary0}, std::pair{GX_COLOR1, vary1}}) {
+      for (const u32 lights : {0x0u, 0x1u, 0x3u, 0xFu, 0xFFu}) {
+        if (vary) {
+          vita::MaterialRecord record = inFog;
+          record.colorChannelConfig[part].lightingEnabled = lights != 0;
+          record.lightMasks[part] = lights;
+          make(record, false);
+        }
+      }
+    }
+  }
 }
 
 // The bump-mapped lava's state as CFluidPlaneCPU::RenderSetup leaves it (kFT_Lava with a bump map):
@@ -143,14 +266,9 @@ int self_test(bool lava, const char* outDir) {
   std::printf("record %zu bytes, key %016llx\n-- vertex --\n%s-- fragment --\n%s", record.size(),
               static_cast<unsigned long long>(key), vertexSource.c_str(), fragmentSource.c_str());
   if (outDir != nullptr) {
-    char name[17];
-    std::snprintf(name, sizeof(name), "%016llx", static_cast<unsigned long long>(key));
-    const std::filesystem::path dir{outDir};
-    std::filesystem::create_directories(dir);
-    std::ofstream manifest{dir / "manifest.txt"};
-    manifest << name << ' ' << vertexSource.size() << ' ' << fragmentSource.size() << '\n';
-    if (!write_file(dir / (std::string{name} + ".vcg"), vertexSource) ||
-        !write_file(dir / (std::string{name} + ".fcg"), fragmentSource) || !manifest) {
+    Sources out{outDir};
+    out.add(key, vertexSource, fragmentSource);
+    if (!out.ok) {
       std::fprintf(stderr, "cannot write the sources to %s\n", outDir);
       return 1;
     }
@@ -169,54 +287,43 @@ int main(int argc, char** argv) {
     }
     return self_test(lava, (lava || plain) && argc == 4 ? argv[3] : nullptr);
   }
-  if (argc != 3) {
-    std::fprintf(stderr, "usage: %s <materials.bin> <out dir> | --self-test [lava|plain [out dir]]\n", argv[0]);
+  if (argc < 3) {
+    std::fprintf(stderr, "usage: %s <materials.bin>... <out dir> | --self-test [lava|plain [out dir]]\n", argv[0]);
     return 2;
   }
-  std::ifstream in{argv[1], std::ios::binary};
-  if (!in) {
-    std::fprintf(stderr, "cannot read %s\n", argv[1]);
-    return 1;
-  }
-  const std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-  const std::filesystem::path outDir{argv[2]};
-  std::filesystem::create_directories(outDir);
-  std::ofstream manifest{outDir / "manifest.txt"};
-
-  std::unordered_set<uint64_t> written;
-  size_t records = 0;
-  size_t skipped = 0;
-  size_t at = 0;
-  while (bytes.size() - at >= sizeof(uint32_t)) {
-    uint32_t length = 0;
-    std::memcpy(&length, bytes.data() + at, sizeof(length));
-    at += sizeof(length);
-    if (length > bytes.size() - at) {
-      break; // cut short, as the Vita reads it (index_records)
+  std::set<std::string> records;
+  RecordCounts counts;
+  for (int i = 1; i < argc - 1; ++i) {
+    std::ifstream in{argv[i], std::ios::binary};
+    if (!in) {
+      std::fprintf(stderr, "cannot read %s\n", argv[i]);
+      return 1;
     }
-    ++records;
+    const std::string bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    read_records(bytes, records, counts);
+  }
+
+  Sources out{argv[argc - 1]};
+  std::unordered_set<uint64_t> recorded;
+  size_t skipped = 0;
+  for (const std::string& record : records) {
     std::string vertexSource;
     std::string fragmentSource;
     uint64_t key = 0;
-    const bool made = aurora::gx::vita::tev_record_program(bytes.data() + at, length, vertexSource, fragmentSource, key);
-    at += length;
-    if (!made) {
+    if (!aurora::gx::vita::tev_record_program(reinterpret_cast<const uint8_t*>(record.data()), record.size(),
+                                              vertexSource, fragmentSource, key)) {
       ++skipped;
       continue;
     }
-    if (!written.insert(key).second) {
-      continue;
-    }
-    char name[17];
-    std::snprintf(name, sizeof(name), "%016llx", static_cast<unsigned long long>(key));
-    if (!write_file(outDir / (std::string{name} + ".vcg"), vertexSource) ||
-        !write_file(outDir / (std::string{name} + ".fcg"), fragmentSource)) {
-      std::fprintf(stderr, "cannot write %s's sources\n", name);
-      return 1;
-    }
-    manifest << name << ' ' << vertexSource.size() << ' ' << fragmentSource.size() << '\n';
+    recorded.insert(key);
+    record_programs(record, out);
   }
-  std::printf("%zu records: %zu programs, %zu of another build or not drawable\n", records, written.size(),
-              skipped);
-  return 0;
+  std::printf("%zu records, %zu different (%zu not drawable), %zu bytes of no whole one: %zu programs, %zu with their "
+              "other lights, fogs and constant alpha, of %zu sources\n",
+              counts.read, records.size(), skipped, counts.lostBytes, recorded.size(), out.keys.size(),
+              out.names.size());
+  if (!out.ok) {
+    std::fprintf(stderr, "cannot write the sources to %s\n", argv[argc - 1]);
+  }
+  return out.ok ? 0 : 1;
 }

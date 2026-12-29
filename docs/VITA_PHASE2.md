@@ -8304,11 +8304,12 @@ program comes back.
 
 ## Test 143: the yellow patches and orange lines near lava, the pale ones near water
 
-Two photos from the user in Magmoor's Twin Fires Tunnel, a yellow patch made of blocks lying over the floor after a
-charged shot, on tests 141 and 142 alike: "They sorta follow you when you move, so the port must be copying something",
-"They'll disappear when you pull up the scan visor but they still show up". RinMaru's picture from release 1.12, orange
-lines hanging in Magmoor, "an issue around lava". Then a third photo from the user, in Tallon Overworld's Root Cave on
-test 142, a pale blue patch: "It happens near water too, the charged shots are leaving copies of something".
+Two photos from the user in the Chozo Ruins' Magma Pool (from a save state of RinMaru's), a yellow patch made of blocks
+lying over the floor after a charged shot, on tests 141 and 142 alike: "They sorta follow you when you move, so the port
+must be copying something", "They'll disappear when you pull up the scan visor but they still show up". RinMaru's
+picture from release 1.12, orange lines hanging in Magmoor, "an issue around lava". Then a third photo from the user, in
+Tallon Overworld's Root Cave on test 142, a pale blue patch: "It happens near water too, the charged shots are leaving
+copies of something".
 
 - **What it was.** The haze over lava and water (a fog volume, `CCubeRenderer::ReallyRenderFogVolume`) is worked out
   from two pictures of the screen's depth, copied into a buffer it shares with other effects. The port doesn't make
@@ -8352,3 +8353,54 @@ on screen, and "with black" stays at 0 there.
 
 What to look for in test 143: charged shots near lava and water leave no patch, no orange lines in Magmoor, no pale
 shapes in Tallon's Root Tunnel and Root Cave. The charged shot's warp, the heat haze and the scan window as before.
+
+## The shader pack from RinMaru's list (2026-12-29)
+
+RinMaru sent their Vita's `shader_cache/`: a list of 2,104 materials (428 of them in neither of ours) and the 545
+programs their Vita had compiled itself (since test 61 a program taken from the pack is not saved to the card). "Their
+shaders are most useful since they're the only one who've played long enough" (the user). Test 60's pack held 219 of
+those programs, every one byte for byte what RinMaru's Vita had made. The other 326:
+
+- 146 are of materials that were in no list here.
+- 110 are of known materials drawn with `GXSetDstAlpha` on (the morph ball's shadow, the Phazon Beam, Samus in the pause
+  screen): their programs also return that constant. The Vita doesn't record those, so no pack ever held one.
+- 47 are of known materials in another fog or with other lights.
+- 3 are the port's own (`vita_gl.cpp`: the copies', the palettes' and the sharpening's), which every Vita compiled at
+  its first start.
+- 20 are none of these: 2 are known materials with two changes at once, 18 of materials in no list. Most likely the game
+  only ever draws those with `GXSetDstAlpha` on.
+
+What changed is the PC's side alone (`tools/vita_precompile`); the app is test 143's and the pack's format the same.
+
+- **A recorded material makes the programs the game can ask of it** (`record_programs`): its own, the one with the
+  constant, and its own in each fog with each count of lights. The lights are as the game gives them: a model's on
+  channel 0, the one casting a shadow alone on channel 1, a fluid's on channel 1, and a channel without a light off.
+  The three lists' 3,186 materials make 6,427 programs.
+- **What that is worth**, with one player's lists foretelling the other's: our two lists of November lack 353 programs
+  RinMaru's Vita drew, and with these versions they hold 268 of them. The other way round it is 247 of 452. Of
+  RinMaru's 545 those two lists alone would now give 468, not 219. Versions with other alpha tests would double the pack
+  for 12 more, so they are left out.
+- **A first rule** gave both channels the same count of lights. It foretold fewer (210 of those 452), and Sony's
+  compiler gave up on its 18 vertex programs of 16 lights ("fatal internal error"). The game asks for none of them.
+- **Each different source is compiled once.** Those 6,427 programs are made of 608 vertex and 2,667 fragment sources.
+  The pack holds each GXP once too.
+- **`--card <folder>`** takes from a Vita's `shader_cache/` the programs it compiled and the lists don't make (23 of
+  RinMaru's: the 3 and the 20), and compares the others with those compiled here.
+- **A list is read past a damaged spot** (`read_records`): a record is known by its own length and format, not by where
+  the one before it ended. The logs showed the need. The user's Vita has read 1,797 records at every start since test
+  97, while its list grew from 1,564 KiB to 5,041 (test 142). One batch had been cut short, most likely by a crash or
+  the power while it was written. The Vita's reader (`index_records`) stops there, so each session saves again, behind
+  that spot, what it draws and can't find before it. The sound lists give the same files as with the old reader, and
+  RinMaru's, damaged on purpose in nine ways (cut, zeros, random bytes), gives back every record left whole.
+- **Open, on the Vita:** its own reader still stops at the damage, or takes the cut record with the next one's first
+  bytes as its end. Of 1,500 lists cut at a random byte, 94 made the generator read out of bounds that way (on the PC,
+  with the address checks): on a Vita most likely a crash at every start, until the list is deleted. The whole list also
+  stays in memory for the session (5 MB on the user's, 2 MB on RinMaru's), though only the first seconds need it.
+
+The new pack holds 6,450 programs of 2,391 GXPs in 2,267 KiB (test 60's: 2,960 in 5,629). The 1,401 programs of tests
+47 to 59 are left out: no build since asks for them. The generator is the same since test 60, so the pack serves every
+build since, releases 1.1 to 1.12 among them. It goes in `ux0:data/MetroidPrime/shader_cache/` in place of the old one.
+
+Checked on the PC (`~/tools/shaderpack`): all 545 of RinMaru's programs are in it, and the 522 made here are the same
+bytes as their Vita's; so are the 1,559 it shares with test 60's pack. The Vita's own reading code, built for the PC,
+gives back every program whole. Not run on a Vita yet: the start should say "precompiled: 6450".

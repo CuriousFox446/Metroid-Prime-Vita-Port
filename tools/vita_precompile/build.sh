@@ -10,7 +10,8 @@ OUT="${1:-$ROOT/build/vita-precompile}"
 AURORA="$ROOT/extern/aurora"
 mkdir -p "$OUT"
 
-# As the Vita build compiles vita_tev.cpp (its defines and include paths), fmt header-only.
+# As the Vita build compiles vita_tev.cpp, which precompile_sources.cpp takes in whole (its defines and
+# include paths), fmt header-only.
 FLAGS=(
   -std=gnu++20 -O2 -DNDEBUG -DFMT_HEADER_ONLY=1
   -DAURORA -DAURORA_ENABLE_GX -DAURORA_NULL_GPU -DAURORA_VITA_GL -DTARGET_PC -DWEBGPU_DAWN
@@ -28,7 +29,6 @@ for src in container/internal/raw_hash_set hash/internal/hash hash/internal/city
   g++ "${FLAGS[@]}" -c "$DEPS/abseil-cpp-src/absl/$src.cc" -o "$OUT/$(basename "$src").o"
   ABSL+=("$OUT/$(basename "$src").o")
 done
-g++ "${FLAGS[@]}" -c "$AURORA/lib/gx/vita_tev.cpp" -o "$OUT/vita_tev.o"
 g++ "${FLAGS[@]}" -c "$ROOT/tools/vita_precompile/precompile_sources.cpp" -o "$OUT/precompile_sources.o"
-g++ "$OUT/precompile_sources.o" "$OUT/vita_tev.o" "${ABSL[@]}" "$OUT/xxhash.o" -o "$OUT/precompile_sources"
+g++ "$OUT/precompile_sources.o" "${ABSL[@]}" "$OUT/xxhash.o" -o "$OUT/precompile_sources"
 echo "$OUT/precompile_sources"
