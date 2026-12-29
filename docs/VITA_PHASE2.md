@@ -8253,3 +8253,51 @@ frame made and their time.
 What to look for in test 141: the ball's and the enemies' shadows, shiny floors and the charge shot's warp as
 before; the scan window a little soft for the few frames it is opening, then sharp; no stutter as it opens but
 perhaps the first time; and no crash or missing shadow late in a long session.
+
+## Test 142: vitaGL's table of programs never fills (the crash after seven hours)
+
+A dump and a log from RinMaru on release 1.12 (test 141): "Game crashed after about 5 or so hours and graphical
+garbage still shows up in Magmooor Cavern and Talon IV". By the log's clock and the dump's time it was 6 h 57 min
+after the start, 955,153 frames in.
+
+- **The crash.** vitaGL has places for 1,024 programs. With none left `glCreateProgram` answers 0xFFFFFFFF, the port
+  took that for a program, and `glLinkProgram` read outside the table (`Program::link_compiled`; the number is in the
+  dump's R5). The log's last count: 1,023 built, none failed.
+- **Why it filled.** A material's program was held from its first draw to the end of the session. That is no leak,
+  but a session through every world has more materials than there are places. It took RinMaru over six hours.
+- **Nothing else was growing.** The game's heap, the video memory, the textures and the shader patcher were all level
+  over those hours, and test 141's fix held: 21 render targets at most, 20 in the dump, where the crashes on 1.1
+  had all 48.
+
+What changed:
+
+- **Programs are let go** (`vita_program_room.hpp`). At the end of a frame with 960 held, the ones drawn with the
+  longest ago go, down to 900. Never one drawn with in the last 120 frames, as up to three recorded frames still wait
+  to be drawn, and never one that could not come back: it has to be on the card or in the precompiled pack. A round
+  waits for the GPU once and should take some tens of ms, after some six hours of play and then an hour or so apart.
+- **They come back as at a first visit.** One drawn with again is read from the card or the pack, some 100 ms, and its
+  draws use a stand-in or the fixed functions meanwhile.
+- **A full table is no crash any more.** The port counts the places and checks the answer. With none left (no pack,
+  and a full card, so that nothing can come back) new materials wait, drawn with fixed functions.
+- A binary the card did not take (a full card) no longer counts as being there.
+
+Checked on the PC, where the Vita's drawing code does not run: ~/tools/programroom plays sessions through the header
+the Vita build uses, against a model of the render worker and of vitaGL's table. 4 million checks, none failed, and
+each of eight faults put in on purpose was caught. In sessions of 700,000 frames and some 2,400 materials the old rule
+crashes at its 1,025th program. The new one never takes more than 959 places, and no draw finds its program gone.
+
+**probe.txt proves it on a Vita.** It holds 120 programs instead of 960 (`MP_PROGRAMS_HELD=120`, for that run only),
+so programs go every few rooms from the fifth room on, and the route now ends with the first two rooms again, whose
+programs have gone by then. Its frame rates are not to be compared with earlier runs'; delete the line for that.
+
+In the log: "programs held N of vitaGL's 1024 places" in the memory lines; a "programs: the N drawn with the longest
+ago let go" line for each round, with its time; `[hitch render]` lines say when a slow frame had one. A "draws left
+out: recorded with a program that was let go" line should never come.
+
+The orange lines RinMaru sees: Tallon Overworld's are normal (the user's word). Magmoor's look the same, a trail
+effect close to the camera, but nothing proves it. The game rounds a trail's corners only when the effect's file says
+so, and the port does that as the original's code does. `[trail]` lines now name each trail effect once, with its
+points, its rounding and the colours of its two ends, so a log from Magmoor settles it.
+
+What to look for in test 142: everything drawn as before. In a probe run, a surface may look flat for a moment as its
+program comes back.

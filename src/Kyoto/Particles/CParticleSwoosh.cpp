@@ -23,8 +23,10 @@
 #include "MetroidPrime/Cameras/CCameraManager.hpp"
 #include "port_beam_colours.h"
 #include "port_debug.h"
+#include <algorithm>
 #include <climits>
 #include "port_fx_debug.h"
+#include "port_log.h"
 #include "port_room_env.h"
 #include "port_swoosh_ring.h"
 #include "port_vfx_particles.h"
@@ -848,6 +850,10 @@ void CParticleSwoosh::Render() {
                               CTransform4f::Scale(x14c_localScale));
     CGraphics::SetCullMode(kCM_None);
 #ifdef TARGET_PC
+    if (!xPortTrailLogged && x1ac_particleCount >= rstl::min_val(x1b4_LENG, 12)) {
+      xPortTrailLogged = true;
+      PortLogTrail();
+    }
     if (PortVfxSwoosh()) {
       PortRenderVfx();
       CGraphics::SetAlphaCompare(kAF_Always, 0, kAO_And, kAF_Always, 0);
@@ -920,6 +926,45 @@ void CParticleSwoosh::Render() {
 }
 
 #ifdef TARGET_PC
+// PS Vita, 0.46.0 test 142: what a trail is made of, logged once an effect (64 effects at most), the first
+// time one draws all the points its file allows, or twelve (its oldest then shows whether it fades). A
+// player's pictures of Magmoor Caverns show orange lines in the air, a few straight pieces in one colour
+// from end to end: this names the effect, and says whether its file asks for that.
+void CParticleSwoosh::PortLogTrail() const {
+  static std::vector< uint > sLogged;
+  const uint asset = PortFxAsset();
+  if (sLogged.size() >= 64 || std::find(sLogged.begin(), sLogged.end(), asset) != sLogged.end()) {
+    return;
+  }
+  sLogged.push_back(asset);
+  const SSwooshData* newest = nullptr;
+  const SSwooshData* oldest = nullptr;
+  for (int i = 0; i < x15c_swooshes.capacity(); ++i) {
+    const SSwooshData& point = x15c_swooshes.data()[i];
+    if (!point.mActive) {
+      continue;
+    }
+    if (newest == nullptr || point.mStartFrame > newest->mStartFrame) {
+      newest = &point;
+    }
+    if (oldest == nullptr || point.mStartFrame < oldest->mStartFrame) {
+      oldest = &point;
+    }
+  }
+  if (newest == nullptr) {
+    return;
+  }
+  const CVector3f at = CTransform4f::Translate(xa4_globalTranslation) * xb0_globalOrientation * xec_scaleXf *
+                       CTransform4f::Scale(x14c_localScale) * newest->mTranslation;
+  PortLog::Write("[trail] SWHC %08X: %d points of %d, SIDE %d, SPLN %d%s, %s, %s; its newest point %08X, %.2f wide, "
+                 "its oldest %08X, %.2f wide, %d of its ticks before; %.1f from the camera, at (%.1f, %.1f, %.1f)\n",
+                 asset, x1ac_particleCount, x1b4_LENG, x1b8_SIDE, x1b0_SPLN, x1d0_27_renderGaps ? " (with gaps)" : "",
+                 x1c_desc->x3c_TEXR ? "textured" : "untextured", x1d0_25_AALP ? "added" : "blended",
+                 newest->mColor.GetColor_u32(), newest->mLeftRad + newest->mRightRad, oldest->mColor.GetColor_u32(),
+                 oldest->mLeftRad + oldest->mRightRad, newest->mStartFrame - oldest->mStartFrame,
+                 (at - CGraphics::GetViewPoint()).Magnitude(), at.GetX(), at.GetY(), at.GetZ());
+}
+
 // Draws the swoosh between its last two tick states when uncapped. Segments
 // are matched by age (head - index), so an emitter's trail slides along
 // instead of growing a segment per tick; swooshes their owner writes directly

@@ -7,7 +7,7 @@
 // the frames that were not long) by 15 ms and by six tenths of the usual, or when its first-time work
 // came to 8 ms or more; at most 8 lines a second each, with MP_TRACE_TIMING. First-time work is timed
 // only where it happens (a display list decoded, a material worked out, a texture made, a program
-// linked, a shader vitaGL compiles itself, a copy's surface made): rare enough that the clock's reads
+// linked, a shader vitaGL compiles itself, a copy's surface made, programs let go): rare enough that the clock's reads
 // cost nothing seen. A scope's time is its own: one inside it (a texture made for a material) is taken
 // out of it.
 
@@ -22,6 +22,7 @@ enum Work : uint8_t {
   kLinkCompiled, // render worker: a program linked once compiled (Program::link_compiled)
   kVitaShader,   // render worker: a shader vitaGL compiled for itself (fixed function), in a draw
   kCopySurface,  // render worker: an EFB copy's surface made, its first draw included (0.46.0 test 141)
+  kProgramsGone, // render worker: a round of programs let go, its wait for the GPU included (0.46.0 test 142)
   kWorkCount
 };
 

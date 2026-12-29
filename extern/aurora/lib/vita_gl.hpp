@@ -261,7 +261,9 @@ struct RenderState {
 // A Cg program generated from a GX material's TEV configuration (gx/vita_tev.cpp). Built on the
 // render worker at its first draw, one a frame at most: loaded from the memory card when a session
 // before compiled it (by `key`, a hash of its source), else compiled with vitaGL's Cg compiler and
-// saved there. Until it is ready, or if it fails, its draws use the fixed-function path.
+// saved there. Until it is ready, or if it fails, its draws use the fixed-function path. One not drawn
+// with for the longest is let go when vitaGL's table fills, and built again when it is drawn with again
+// (vita_program_room.hpp, 0.46.0 test 142).
 class Program;
 std::shared_ptr<Program> make_program(std::string vertexSource, std::string fragmentSource, uint64_t key) noexcept;
 // The binaries' format: the seed of a generated program's key (gx/vita_tev.cpp), changed when the same
@@ -309,8 +311,9 @@ struct ProgramInputs {
 // (4x4, rows, already in GL's depth range), its texture units and its state. Only a draw drawn
 // fixed-function reads it (one without a program, or whose program is not linked yet), so it is kept
 // apart, among its frame's (record_fixed), for the draws that may be: one whose program is linked as
-// it is recorded never is, a program once linked staying so. It was 240 of a draw's 464 bytes, built
-// for each draw and copied, and its two units' matrices worked out, for nothing.
+// it is recorded never is, the program staying so till its frame is drawn (vita_program_room.hpp). It was
+// 240 of a draw's 464 bytes, built for each draw and copied, and its two units' matrices worked out, for
+// nothing.
 struct DrawFixed {
   float modelView[12];
   float projection[16];
@@ -454,7 +457,7 @@ bool program_known(uint64_t key) noexcept;
 bool warm_up_room() noexcept;
 void warm_up(uint64_t key, std::string vertexSource, std::string fragmentSource) noexcept;
 // Any thread (the FIFO thread's tev_stand_in): whether `program` is linked, so a draw recorded with
-// it now is drawn with it (a program once linked stays so).
+// it now is drawn with it (one drawn with is not let go before its frame is drawn: vita_program_room.hpp).
 bool program_ready(const Program* program) noexcept;
 // Render worker: clears the screen, draws the overlay (null: none) and swaps.
 void present(ImDrawData* overlay) noexcept;

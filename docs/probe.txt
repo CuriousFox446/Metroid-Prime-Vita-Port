@@ -1,7 +1,7 @@
 # Metroid Prime Vita probe run (platform/port_probe.cpp, 0.46.0 test 74). Copy to
 # ux0:data/MetroidPrime/probe.txt and start the game: it starts a new game by itself (in an empty
 # save slot, without saving), tours rooms of every world (30 seconds each), measures what parts of the
-# picture cost in Phendrana's snow, tries the visors and the map screen, and quits by itself, about 15
+# picture cost in Phendrana's snow, tries the visors and the map screen, and quits by itself, about 16
 # minutes in all. Leave it running untouched, then send ux0:data/MetroidPrime/metroid_prime_port.log.
 # Rename or remove probe.txt to play normally.
 #
@@ -42,6 +42,12 @@ MP_PROBE_REVEAL=1
 # Each area's streaming logged (0.46.0 test 120): when it starts, how many loads it starts, when its
 # dependencies are all loaded and when it is set up; and the doors' waits. For this run only.
 MP_LOG_DOORS=1
+
+# Shader programs held at most (0.46.0 test 142; 960 as a rule): a long session let the renderer's table of
+# 1,024 fill, and crashed. 120 here, for this run only, so that the ones drawn with the longest ago are let
+# go every few rooms, and the last two rooms, seen before, need some of them back. Delete the line for a run
+# to compare with the ones before test 142.
+MP_PROGRAMS_HELD=120
 
 # The game's first room, until it plays.
 settle
@@ -122,4 +128,14 @@ after 1800 probe end
 press z 10
 after 120 probe 19 Phazon Processing Center, map screen
 after 600 probe end
+press z 10
+
+# Two rooms seen before (0.46.0 test 142): the programs let go since come back.
+after 120 warp 39F2DE28 B2701146
+settle
+probe 20 Tallon Overworld, Landing Site again
+after 900 warp 83F6FF6F D5CDB809
+settle
+probe 21 Chozo Ruins, Main Plaza again
+after 900 probe end
 quit

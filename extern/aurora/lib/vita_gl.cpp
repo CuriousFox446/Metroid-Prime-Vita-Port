@@ -2,6 +2,7 @@
 #include "vita_copy_sizes.hpp"
 #include "vita_fifo_clock.hpp"
 #include "vita_hitch.hpp"
+#include "vita_program_room.hpp"
 #include "vita_side_jobs.hpp"
 
 #include "gfx/render_worker.hpp"
@@ -100,7 +101,7 @@ std::atomic<int64_t> g_pendingBytes;
 
 // vitaGL's shader patcher's heaps (vglSetupShaderPatcher; 1 MiB each by default). Every program
 // is patched once for each blend state it draws with (the colour mask and factors among them) and
-// each stays for the session (vitaGL releases none), in the fragment USSE heap above all; vitaGL
+// each stays as long as the program (vitaGL releases none before), in the fragment USSE heap above all; vitaGL
 // does not check the patch, so a full heap leaves a draw a broken program: a GPU crash. tallon19's
 // map crashed so, likely: the pause screen and the map draw with an alpha channel, where
 // GXSetDstAlpha's zero gives every program another blend state (dst_alpha_mode), and the map
@@ -108,6 +109,52 @@ std::atomic<int64_t> g_pendingBytes;
 constexpr uint32_t kPatcherBuffer = 2 * 1024 * 1024;
 constexpr uint32_t kPatcherVertexUsse = 2 * 1024 * 1024;
 constexpr uint32_t kPatcherFragmentUsse = 4 * 1024 * 1024;
+
+// 0.46.0 test 142: the places taken in vitaGL's table of programs, by the generated programs (program_room
+// keeps them few enough), the copies' own and the warm-up's. The render worker's, and a link's thread's
+// while the render worker waits for it (on_compile_stack).
+struct ProgramPlaces {
+  uint32_t held = 0;
+  uint32_t peak = 0;
+  bool warned = false;
+};
+ProgramPlaces g_places;
+
+// The first time it does not: said in the log.
+void warn_no_place() noexcept {
+  if (!std::exchange(g_places.warned, true)) {
+    Log.warn("vitaGL has no place left for a program ({} held): the materials new from here on are drawn "
+             "fixed-function until one is let go",
+             g_places.held);
+  }
+}
+
+// Whether vitaGL has a place for one more.
+bool place_free() noexcept {
+  if (g_places.held < program_room::kPlaces) {
+    return true;
+  }
+  warn_no_place();
+  return false;
+}
+
+// A program of vitaGL's, or 0 with no place left. Its glCreateProgram answers 0xFFFFFFFF then (0 when built
+// with its checks), which every call after it takes for a place far outside the table: the crash that ended a
+// player's seven hours with release 1.12. A program has two shaders, and vitaGL has places for twice as many.
+GLuint create_program() noexcept {
+  const GLuint program = glCreateProgram();
+  if (program == 0 || program > program_room::kPlaces) {
+    warn_no_place();
+    return 0;
+  }
+  g_places.peak = std::max(g_places.peak, ++g_places.held);
+  return program;
+}
+
+void delete_program(GLuint program) noexcept {
+  glDeleteProgram(program);
+  --g_places.held;
+}
 
 // vitaGL's memory by pool, free of total (MiB), and its shader patcher's heaps in use (KiB). The
 // game's heap is in the [heap] lines.
@@ -126,6 +173,8 @@ void log_memory(const char* when) {
                           kPatcherVertexUsse / 1024, sceGxmShaderPatcherGetBufferMemAllocated(gxm_shader_patcher) / 1024,
                           kPatcherBuffer / 1024, sceGxmShaderPatcherGetHostMemAllocated(gxm_shader_patcher) / 1024);
   }
+  patcher += fmt::format("; programs held {} of vitaGL's {} places ({} at most so far)", g_places.held,
+                         program_room::kPlaces, g_places.peak);
   Log.info("{}: vitaGL memory free of total (MiB): VRAM {}, RAM {}, phycont {}, budget {}; "
            "textures on the GPU: {} RGBA8 ({:.1f} MiB), {} BC1 ({:.1f} MiB), {} I8 ({:.1f} MiB), {} IA8 ({:.1f} "
            "MiB); not yet uploaded: {} ({:.1f} MiB){}",
@@ -1696,6 +1745,13 @@ std::atomic<uint32_t> g_compilesFinished{0};
 // A job's sources to the compiler thread. Without a thread the job is done at once with nothing
 // compiled, and the program stays fixed-function.
 void send_to_compiler(const std::shared_ptr<CompileJob>& job) noexcept {
+  if (job->vertexSource.empty()) {
+    // A program let go and asked for again (Program::let_go), its sources gone since its first link: the
+    // pack was to give it back.
+    job->error = "the precompiled pack did not give it back";
+    job->done.store(true, std::memory_order_release);
+    return;
+  }
   g_compilesSent.fetch_add(1, std::memory_order_relaxed);
   const bool taken = compiler_thread().submit([job] {
     const auto start = std::chrono::steady_clock::now();
@@ -2105,25 +2161,26 @@ void read_cached(LoadJob& job) noexcept {
 }
 
 // Card thread: a binary written aside and renamed, so a file cut short (the power, a crash) is
-// never read.
-void write_cached(uint64_t key, uint32_t vertexLength, uint32_t fragmentLength, GLenum format,
+// never read. False when it is not there after all (a full card).
+bool write_cached(uint64_t key, uint32_t vertexLength, uint32_t fragmentLength, GLenum format,
                   const std::vector<uint8_t>& binary) noexcept {
   const std::string path = cache_path(key);
   const std::string temp = path + ".tmp";
   std::FILE* file = std::fopen(temp.c_str(), "wb");
   if (file == nullptr) {
-    return;
+    return false;
   }
   const uint32_t header[5] = {kCacheMagic, vertexLength, fragmentLength, format, static_cast<uint32_t>(binary.size())};
-  const bool ok = std::fwrite(header, sizeof(header), 1, file) == 1 &&
-                  std::fwrite(binary.data(), binary.size(), 1, file) == 1;
-  std::fclose(file);
+  const bool written = std::fwrite(header, sizeof(header), 1, file) == 1 &&
+                       std::fwrite(binary.data(), binary.size(), 1, file) == 1;
+  const bool ok = std::fclose(file) == 0 && written;
   std::error_code ec;
   if (ok) {
     std::filesystem::rename(temp, path, ec);
-  } else {
-    std::filesystem::remove(temp, ec);
+    return !ec;
   }
+  std::filesystem::remove(temp, ec);
+  return false;
 }
 
 // Render worker: a linked program's binary in vitaGL's format, for the card. vitaGL's
@@ -2153,14 +2210,17 @@ public:
   ~Program() {
     if (m_id != 0) {
       const GLuint id = m_id;
-      gfx::render_worker::enqueue_work([id] { glDeleteProgram(id); });
+      gfx::render_worker::enqueue_work([id] { delete_program(id); });
     }
   }
+
+  // FIFO thread's (program_room): let go, and not drawn with since.
+  bool gone = false;
 
   // Render worker: true once linked. A program not tried yet is read back from the card (the card's
   // index has it) or compiled, both on threads of their own (one the warm-up is compiling waits for
   // it, then is read back); done, it is linked while the frame's budget allows (a few milliseconds
-  // each). Its draws are fixed-function till then.
+  // each) and vitaGL has a place for it. Its draws are fixed-function till then.
   bool ready(int& buildBudget) noexcept {
     if (m_state == State::Pending) {
       bool onCard = false;
@@ -2176,12 +2236,14 @@ public:
         compile();
       }
     }
-    if (m_state == State::Loading && buildBudget > 0 && m_load->done.load(std::memory_order_acquire)) {
+    if (m_state == State::Loading && buildBudget > 0 && m_load->done.load(std::memory_order_acquire) &&
+        place_free()) {
       --buildBudget;
       hitch::Scope hitchScope{hitch::kLinkLoaded};
       on_compile_stack(&Program::link_loaded);
     }
-    if (m_state == State::Compiling && buildBudget > 0 && m_job->done.load(std::memory_order_acquire)) {
+    if (m_state == State::Compiling && buildBudget > 0 && m_job->done.load(std::memory_order_acquire) &&
+        place_free()) {
       --buildBudget;
       hitch::Scope hitchScope{hitch::kLinkCompiled};
       on_compile_stack(&Program::link_compiled);
@@ -2190,10 +2252,31 @@ public:
   }
 
   GLuint id() const noexcept { return m_id; }
+  uint64_t key() const noexcept { return m_key; }
   // Linked, or failed: nothing more to build.
   bool settled() const noexcept { return m_state == State::Ready || m_state == State::Failed; }
-  // Any thread: linked (the FIFO thread's program_ready). Set once, with the state Ready.
+  // Any thread: linked (the FIFO thread's program_ready). Set with the state Ready, and unset by the
+  // FIFO thread alone (unlink).
   bool linked() const noexcept { return m_linked.load(std::memory_order_acquire); }
+  // FIFO thread (program_room's round), a linked one: for the draws recorded from now on it is not. The
+  // render worker lets it go next; the frames recorded and not yet drawn have no draw with it.
+  void unlink() noexcept { m_linked.store(false, std::memory_order_relaxed); }
+
+  // Render worker, between presents: its place in vitaGL's table given back, and with it the shaders and
+  // the uniforms' memory (glDeleteProgram waits for the GPU first). A draw that needs it again builds it
+  // again (ready), from the card or the pack: its sources went with its first link.
+  void let_go() noexcept {
+    if (m_state != State::Ready) {
+      return; // does not come: a linked one stays Ready
+    }
+    delete_program(m_id);
+    m_id = 0;
+    m_vertexSent = {};
+    m_constantsSent = {};
+    m_wasLetGo = true;
+    m_notBack = 0;
+    m_state = State::Pending;
+  }
   GLint attr(int index) const noexcept { return m_attrs[index]; }
   GLint samplers[kSamplers] = {-1, -1, -1, -1, -1, -1, -1, -1};
 
@@ -2272,15 +2355,31 @@ private:
     pthread_attr_destroy(&attr);
   }
 
+  // One let go that neither the card nor the pack gave back: asked for again at its next draw, as a read
+  // may have failed once; after a few times fixed-function, as one that did not build.
+  void not_back() noexcept {
+    m_load.reset();
+    m_job.reset();
+    if (++m_notBack < kBackTries) {
+      m_state = State::Pending;
+    } else {
+      finish("let go, and neither the card nor the precompiled pack gave it back", {}, {});
+    }
+  }
+
   // Its sources to the compiler thread, or its GXPs from the precompiled pack when it has them; the
   // draws are fixed-function till its GXPs are linked.
   void compile() noexcept {
+    const auto packed = g_pack.find(m_key);
+    const bool inPack = packed != g_pack.end();
+    if (m_wasLetGo && !inPack) {
+      not_back();
+      return;
+    }
     {
       std::lock_guard lock{g_keysMutex};
       g_compilingKeys.insert(m_key);
     }
-    const auto packed = g_pack.find(m_key);
-    const bool inPack = packed != g_pack.end();
     m_job = submit_compile(std::move(m_vertexSource), std::move(m_fragmentSource), inPack ? &packed->second : nullptr);
     ++(inPack ? g_programStats.precompiled : g_programStats.queued);
     m_state = State::Compiling;
@@ -2311,20 +2410,27 @@ private:
     const auto start = std::chrono::steady_clock::now();
     LoadJob& job = *m_load;
     if (job.ok) {
-      const GLuint program = glCreateProgram();
+      const GLuint program = create_program();
+      if (program == 0) {
+        return; // no place for it: tried again at a later frame
+      }
       glProgramBinary(program, job.format, job.binary.data(), static_cast<GLsizei>(job.binary.size()));
       GLint ok = GL_FALSE;
       glGetProgramiv(program, GL_LINK_STATUS, &ok);
       if (ok == GL_TRUE) {
         m_id = program;
       } else {
-        glDeleteProgram(program);
+        delete_program(program);
       }
     }
     g_programStats.loadMs +=
         job.ms + std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     ++g_programStats.loaded;
     m_load.reset();
+    if (m_id == 0 && m_wasLetGo) {
+      not_back(); // the card's file stays: it linked before, in this session
+      return;
+    }
     if (m_id == 0) {
       ++g_programStats.reloaded;
       {
@@ -2350,9 +2456,12 @@ private:
       // No glBindAttribLocation: glLinkProgram looks every bound name up in the compiled program
       // and passes the result on unchecked, so a name the compiler dropped would crash it. The
       // locations are asked for after the link instead.
+      const GLuint program = create_program();
+      if (program == 0) {
+        return; // no place for it: tried again at a later frame
+      }
       const GLuint vs = shader_from_gxp(GL_CG_VERTEX_SHADER_EXT, job.vertexGxp);
       const GLuint fs = shader_from_gxp(GL_CG_FRAGMENT_SHADER_EXT, job.fragmentGxp);
-      const GLuint program = glCreateProgram();
       glAttachShader(program, vs);
       glAttachShader(program, fs);
       glLinkProgram(program);
@@ -2371,17 +2480,34 @@ private:
             std::lock_guard lock{g_keysMutex};
             g_cardKeys.insert(m_key);
           }
-          card_thread().submit([key = m_key, vertexLength = m_vertexLength, fragmentLength = m_fragmentLength,
-                                format, binary = std::move(binary)] {
-            write_cached(key, vertexLength, fragmentLength, format, binary);
-          });
+          // One the card did not take is not on it (0.46.0 test 142: a program let go must find it there).
+          const auto not_saved = [key = m_key] {
+            std::lock_guard lock{g_keysMutex};
+            g_cardKeys.erase(key);
+          };
+          if (!card_thread().submit([key = m_key, vertexLength = m_vertexLength, fragmentLength = m_fragmentLength,
+                                     format, binary = std::move(binary), not_saved] {
+                if (!write_cached(key, vertexLength, fragmentLength, format, binary)) {
+                  not_saved();
+                }
+              })) {
+            not_saved();
+          }
         }
       } else {
         error = "the link failed";
-        glDeleteProgram(program);
+        delete_program(program);
       }
       glDeleteShader(vs);
       glDeleteShader(fs);
+    }
+    if (m_id == 0 && m_wasLetGo) {
+      {
+        std::lock_guard lock{g_keysMutex};
+        g_compilingKeys.erase(m_key);
+      }
+      not_back();
+      return;
     }
     if (m_id == 0 && job.packed) {
       // The pack's GXPs did not link: compiled here after all (it stays among those compiling).
@@ -2449,11 +2575,65 @@ private:
   Sent m_vertexSent;
   Sent m_constantsSent;
   State m_state = State::Pending;
+  // Let go since its first link (let_go), and how many times it was not given back (not_back).
+  bool m_wasLetGo = false;
+  static constexpr uint8_t kBackTries = 5;
+  uint8_t m_notBack = 0;
   std::atomic<bool> m_linked{false};
 };
 
+namespace {
+// The generated programs held (FIFO thread). Never destroyed: at the exit it would delete them all, with
+// vitaGL gone.
+program_room::Room<Program>& g_programRoom = *new program_room::Room<Program>;
+
+// Render worker: a round's programs let go. The first deletion waits for the GPU.
+void delete_programs(const std::vector<std::shared_ptr<Program>>& programs) noexcept {
+  hitch::Scope hitchScope{hitch::kProgramsGone};
+  glUseProgram(0);
+  for (const std::shared_ptr<Program>& program : programs) {
+    program->let_go();
+  }
+}
+
+// FIFO thread, the frame `serial` recorded and handed over: the programs drawn with the longest ago let go
+// (program_room). The render worker does it before it draws this frame, and maybe one or two before it, none
+// of which has a draw with them (kRecentFrames).
+void let_programs_go(uint32_t serial) noexcept {
+  program_room::Room<Program>::Gone gone;
+  {
+    std::lock_guard lock{g_keysMutex};
+    gone = g_programRoom.round(serial, [](const Program& program) {
+      return g_pack.contains(program.key()) || g_cardKeys.contains(program.key());
+    });
+  }
+  if (gone.programs.empty()) {
+    return;
+  }
+  gfx::render_worker::enqueue_work([gone = std::move(gone), held = g_programRoom.held(),
+                                    letGo = g_programRoom.let_go(), rounds = g_programRoom.rounds(),
+                                    back = g_programRoom.back()] {
+    const uint32_t before = g_places.held;
+    const uint32_t vertexBefore = sceGxmShaderPatcherGetVertexUsseMemAllocated(gxm_shader_patcher);
+    const uint32_t fragmentBefore = sceGxmShaderPatcherGetFragmentUsseMemAllocated(gxm_shader_patcher);
+    const uint64_t start = sceKernelGetProcessTimeWide();
+    delete_programs(gone.programs);
+    Log.info("programs: the {} drawn with the longest ago let go ({} to {} frames before) in {:.1f} ms: {} of vitaGL's "
+             "{} places taken, {} before; shader patcher (KiB): vertex USSE {}, {} before, fragment USSE {}, {} "
+             "before. Since the start: {} let go in {} rounds, {} drawn with again; {} left of those made",
+             gone.programs.size(), gone.longest, gone.shortest,
+             static_cast<double>(sceKernelGetProcessTimeWide() - start) / 1000.0, g_places.held, program_room::kPlaces,
+             before, sceGxmShaderPatcherGetVertexUsseMemAllocated(gxm_shader_patcher) / 1024, vertexBefore / 1024,
+             sceGxmShaderPatcherGetFragmentUsseMemAllocated(gxm_shader_patcher) / 1024, fragmentBefore / 1024, letGo,
+             rounds, back, held);
+  });
+}
+} // namespace
+
 std::shared_ptr<Program> make_program(std::string vertexSource, std::string fragmentSource, uint64_t key) noexcept {
-  return std::make_shared<Program>(std::move(vertexSource), std::move(fragmentSource), key);
+  auto program = std::make_shared<Program>(std::move(vertexSource), std::move(fragmentSource), key);
+  g_programRoom.add(program);
+  return program;
 }
 
 bool program_ready(const Program* program) noexcept { return program != nullptr && program->linked(); }
@@ -2667,7 +2847,13 @@ T* keep_in_frame(const std::shared_ptr<T>& object) noexcept {
 
 Mesh* keep(const std::shared_ptr<Mesh>& object) noexcept { return keep_in_frame(object); }
 Texture* keep(const std::shared_ptr<Texture>& object) noexcept { return keep_in_frame(object); }
-Program* keep(const std::shared_ptr<Program>& object) noexcept { return keep_in_frame(object); }
+Program* keep(const std::shared_ptr<Program>& object) noexcept {
+  Program* const program = keep_in_frame(object);
+  if (program != nullptr) {
+    g_programRoom.drawn(*program);
+  }
+  return program;
+}
 
 uint32_t record_constants(const float (*rows)[4], int count) noexcept {
   // As one run, in one chunk: a lit program's rows are 30 or more a draw.
@@ -2720,6 +2906,10 @@ void end_frame_draws() noexcept {
   // recorded (FrameDraws, FrameChunks).
   g_recording.kept.reserve(kept);
   g_recording.indices.reserve(indices);
+  // 0.46.0 test 142: as many programs held as vitaGL should hold.
+  if (g_programRoom.due(serial)) {
+    let_programs_go(serial);
+  }
 }
 
 namespace {
@@ -2809,6 +2999,10 @@ struct PresentStats {
   // Draws whose program was not ready, left out rather than drawn fixed-function without any of
   // their textures (left_out_while_pending).
   uint64_t pendingLeftOut = 0;
+  // Of them, draws recorded with a linked program that was not when they were drawn: none should be
+  // (program_room, since 0.46.0 test 142). An alpha pass, which writes no colour and never has a
+  // fixed-function part, is not counted.
+  uint64_t linkLost = 0;
   // Draws with a stand-in (ProgramInputs::wanted): another light count's program of their
   // material, while theirs was on its way.
   uint64_t standIns = 0;
@@ -4040,8 +4234,9 @@ void draw_world(const Frame& frame) {
         glUseProgram(usedProgram);
       }
       if (!ready) {
-        // Without a fixed-function part (its program linked as it was recorded: does not come) it
-        // cannot be drawn so: left out.
+        // Without a fixed-function part (an alpha pass; or its program linked as it was recorded, and
+        // not now: does not come) it cannot be drawn so: left out.
+        g_presentStats.linkLost += fixed == nullptr && draw.program.state.colorWrite ? 1 : 0;
         leaveOut = fixed == nullptr || (!program->settled() && left_out_while_pending(draw, *fixed));
         program = nullptr;
       }
@@ -4435,9 +4630,17 @@ bool initialize() noexcept {
   const bool clamped = vglInitExtended(kLegacyPool, kWidth, kHeight, kRamThreshold, SCE_GXM_MULTISAMPLE_NONE);
   VertexArena::get().init();
   use_compiler_heap();
-  g_copyProgram = make_program(std::string(kCopyVertex), std::string(kCopyFragment), kCopyProgramKey);
-  g_paletteProgram = make_program(std::string(kCopyVertex), std::string(kPaletteFragment), kPaletteProgramKey);
-  g_sharpenProgram = make_program(std::string(kCopyVertex), std::string(kSharpenFragment), kSharpenProgramKey);
+  // Not make_program's, whose programs may be let go: the render worker draws with these by itself.
+  g_copyProgram = std::make_shared<Program>(std::string(kCopyVertex), std::string(kCopyFragment), kCopyProgramKey);
+  g_paletteProgram =
+      std::make_shared<Program>(std::string(kCopyVertex), std::string(kPaletteFragment), kPaletteProgramKey);
+  g_sharpenProgram =
+      std::make_shared<Program>(std::string(kCopyVertex), std::string(kSharpenFragment), kSharpenProgramKey);
+  // For a test (docs/probe.txt): fewer held, so that programs are let go within minutes, not hours.
+  if (const char* held = std::getenv("MP_PROGRAMS_HELD"); held != nullptr && held[0] != '\0') {
+    g_programRoom.hold_at_most(static_cast<uint32_t>(std::strtoul(held, nullptr, 10)));
+    Log.info("programs: {} held at most (MP_PROGRAMS_HELD={})", g_programRoom.hold(), held);
+  }
   // The GPU's clock: each frame's end, as the display thread sees it drawn (GpuClock).
   vglSetDisplayCallback(on_display);
   g_active = true;
@@ -4861,6 +5064,10 @@ void present(ImDrawData* overlay) noexcept {
                                  : 0.0,
              g_world.width, g_world.height, g_pacing[0], g_pacing[1], g_pacing[2], g_pacing[3], g_pacing[4],
              g_swapApplied);
+    if (g_presentStats.linkLost != 0) {
+      Log.warn("{} draws left out: recorded with a program that was let go before they were drawn (none should be)",
+               g_presentStats.linkLost);
+    }
     {
       uint32_t taken = 0;
       uint32_t missed = 0;
@@ -5124,16 +5331,19 @@ void render_frame_end(uint64_t frameId, uint64_t busyUs, uint64_t wallUs) noexce
   const Taken compiled = take(kLinkCompiled);
   const Taken shaders = take(kVitaShader);
   const Taken surfaces = take(kCopySurface);
+  const Taken gone = take(kProgramsGone);
   const double busyMs = static_cast<double>(busyUs) / 1000.0;
   const double usual = frames.usualMs;
   uint32_t unlogged = 0;
-  if (judge(frames, now, busyMs, loaded.us + compiled.us + shaders.us + surfaces.us, unlogged)) {
+  if (judge(frames, now, busyMs, loaded.us + compiled.us + shaders.us + surfaces.us + gone.us, unlogged)) {
     const auto ms = [](uint64_t us) { return static_cast<double>(us) / 1000.0; };
     Log.info("[hitch render] frame {}: busy {:.1f} ms (usual {:.1f}), {:.1f} ms since the last frame's end | programs "
              "linked: {} from the card ({:.1f} ms), {} compiled ({:.1f} ms); vitaGL's own shaders compiled {} "
-             "({:.1f} ms); copy surfaces made {} ({:.1f} ms){}",
+             "({:.1f} ms); copy surfaces made {} ({:.1f} ms){}{}",
              frameId, busyMs, usual, ms(wallUs), loaded.calls, ms(loaded.us), compiled.calls, ms(compiled.us),
-             shaders.calls, ms(shaders.us), surfaces.calls, ms(surfaces.us), more(unlogged));
+             shaders.calls, ms(shaders.us), surfaces.calls, ms(surfaces.us),
+             gone.calls != 0 ? fmt::format("; a round of programs let go ({:.1f} ms)", ms(gone.us)) : std::string{},
+             more(unlogged));
   }
 }
 } // namespace hitch

@@ -228,6 +228,8 @@ private:
   std::vector< SPortSegment > xPortSaved;
   bool PortBeginPresent();
   void PortEndPresent();
+  bool xPortTrailLogged = false; // PortLogTrail, once a swoosh
+  void PortLogTrail() const;
   // A converted Remastered swoosh with a VMAT: ITEN and the VPMT rows per point (by slot),
   // evaluated with COLR, and its draw through the VFX material.
   struct SPortVfxPoint {

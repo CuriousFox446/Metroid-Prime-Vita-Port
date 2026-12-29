@@ -2885,7 +2885,7 @@ void record_draw(const std::shared_ptr<vita_gl::Mesh>& mesh, const Material& mat
     }
   }
   // Its fixed-function part (0.46.0 test 45), only where it may be drawn so: without a program, or
-  // with one not linked yet (a program once linked stays so). A draw with a linked one, nearly every
+  // with one not linked (a linked one stays so till this frame is drawn). A draw with a linked one, nearly every
   // draw, has none: its units' matrices are not worked out, nor its textures kept for them.
   if (drawn == nullptr || !vita_gl::program_ready(drawn->program.get())) {
     vita_gl::DrawFixed& fixed = *vita_gl::record_fixed(draw.fixed);
