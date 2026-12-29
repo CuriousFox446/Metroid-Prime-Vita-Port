@@ -8301,3 +8301,54 @@ points, its rounding and the colours of its two ends, so a log from Magmoor sett
 
 What to look for in test 142: everything drawn as before. In a probe run, a surface may look flat for a moment as its
 program comes back.
+
+## Test 143: the yellow patches and orange lines near lava, the pale ones near water
+
+Two photos from the user in Magmoor's Twin Fires Tunnel, a yellow patch made of blocks lying over the floor after a
+charged shot, on tests 141 and 142 alike: "They sorta follow you when you move, so the port must be copying something",
+"They'll disappear when you pull up the scan visor but they still show up". RinMaru's picture from release 1.12, orange
+lines hanging in Magmoor, "an issue around lava". Then a third photo from the user, in Tallon Overworld's Root Cave on
+test 142, a pale blue patch: "It happens near water too, the charged shots are leaving copies of something".
+
+- **What it was.** The haze over lava and water (a fog volume, `CCubeRenderer::ReallyRenderFogVolume`) is worked out
+  from two pictures of the screen's depth, copied into a buffer it shares with other effects. The port doesn't make
+  depth copies. A draw reading one was given black, with which the haze adds nothing, but only while no other effect had
+  copied the screen into that buffer. After the first charged shot, heat haze or scan window the haze took their picture
+  for its depths, every frame from then on.
+- **Why it looked so.** By the haze's ramp only pure white comes out: a picture's blue of 253 gives 10%, 254 gives 22%
+  and 255 the whole of the lava's colour. So a borrowed picture shows as flat patches with hard edges.
+- **The numbers.** A charged shot copies 192 x 192 of the GameCube's pixels around itself. Spread over the haze's
+  rectangle (844 x 476), each is a block of 4.40 x 2.48 pixels of the screen. Both lava photos measure 4.39 x 2.5. The
+  one by the water measures 3.55 x 2.49: the same copy over a mist that covers less of the screen's width.
+- **It moved with the player** as a picture of the screen does, and the scan visor hid it: its window copies the screen
+  into the same buffer each frame, and that picture has no flash in it.
+- **RinMaru's Tallon Overworld picture** has it too: not the orange trails at its top, which are the game's own (the
+  user's word), but the pale three-armed shape in the middle. "It's a regular shot from the wave beam" (the user), only
+  not in its purple: one flat blue-grey (170, 193, 198 all over), the haze's colour there. So a charged shot isn't
+  needed; any effect that copies the screen with something white in it will do.
+- **RinMaru's lines in Magmoor** are one flat orange (250, 195, 101), equally bright from end to end, where the game's
+  own spark trails fade. The Wave Beam is out in that picture as well, so they are probably its shots. Both pictures
+  have steps of one pixel: borrowed from a copy of the whole screen.
+- **In RinMaru's log of seven hours** a haze was on screen in 487 stretches of 300 frames (461 in Magmoor, 14 in the
+  Chozo Ruins, 12 in Tallon Overworld), and it read a borrowed picture in every one. So it did in all 25 of the user's
+  walk from Canyon Cavern through Tallon Canyon and Root Tunnel to Root Cave.
+
+What changed (`gx/vita_draw.cpp`):
+
+- **A depth copy now counts as one.** From then on its destination holds nothing for a draw to read, until another
+  effect copies the screen there again.
+- **The haze's last passes are left out.** With black for the depths they add nothing, and they covered up to the whole
+  screen, reading four textures a pixel. A little GPU time back near lava and water.
+
+The haze itself is still missing on the Vita, as it has been in every build.
+
+Checked on the PC, where the Vita's drawing code does not run: `~/tools/depthcopies` cuts the copy bookkeeping out of
+the source, old and new, and plays it. In a session by the lava the old code showed the haze with a borrowed picture in
+2,899 of 3,000 frames, the new one in none. With copies and draws in any order, 1.3 million of them, the new code
+always gave what the GameCube's memory would hold, or nothing for a depth.
+
+In the log: the textures line ends with "N materials left out for reading a depth copy", about one a frame with a haze
+on screen, and "with black" stays at 0 there.
+
+What to look for in test 143: charged shots near lava and water leave no patch, no orange lines in Magmoor, no pale
+shapes in Tallon's Root Tunnel and Root Cave. The charged shot's warp, the heat haze and the scan window as before.

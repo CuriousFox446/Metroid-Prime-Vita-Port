@@ -11,6 +11,7 @@
 #include "texture.hpp"
 #include "vita_tev.hpp"
 
+#include <absl/container/flat_hash_set.h>
 #include <dolphin/gx/GXCommandList.h>
 #include <fmt/format.h>
 
@@ -277,6 +278,7 @@ struct Stats {
   u32 unitsWithoutCopy = 0;
   u32 copyStandIns = 0; // materials given the transparent black stand-in for an EFB copy (one not made)
   u32 copyTextures = 0; // materials given an EFB copy's Vita texture
+  u32 depthReads = 0;   // materials left out for reading a depth copy (reads_depth_copy)
   u32 loneTextures = 0; // materials freed for holding a texture nothing else held (drop_lone_textures)
   // EFB copies the game made, the alpha copies among them, and those not recorded (record_copy):
   // depth copies, repeats of the last one into their destination, and those past a frame's limit.
@@ -405,7 +407,7 @@ void add_window(LostTotals& t, const Stats& s) noexcept {
   t.indirectMaterials += s.indirectMaterials;
   t.indirectFixed += s.indirectUnsupported + s.indirectWithoutCopy;
   t.unitsWithoutCopy += s.unitsWithoutCopy;
-  t.copyStandIns += s.copyStandIns;
+  t.copyStandIns += s.copyStandIns + s.depthReads;
   t.copies += s.copies;
   t.copiesOverLimit += s.copiesOverLimit;
   t.depthCopies += s.depthCopies;
@@ -2131,9 +2133,16 @@ const std::shared_ptr<vita_gl::Texture>& copy_stand_in() noexcept {
 // one idle there when render targets run short (let_idle_copies_go).
 absl::flat_hash_map<const void*, std::shared_ptr<vita_gl::Texture>> sCopyTextures;
 
+// The destinations whose last copy was a depth one, which isn't made (record_copy). What a colour copy
+// left there before is no longer the memory's: a fog volume (Magmoor's lava) copies its two depths into
+// the buffer the charged shot's warp, the scan window and the heat haze copy the screen into, and till
+// 0.46.0 test 143 read their pictures as its depths, a haze at full strength wherever they were white:
+// a yellow patch in blocks after a charged shot, orange lines in RinMaru's pictures.
+absl::flat_hash_set<const void*> sDepthCopies;
+
 const std::shared_ptr<vita_gl::Texture>& copy_texture(const void* dest) noexcept {
   const auto it = sCopyTextures.find(dest);
-  if (it == sCopyTextures.end()) {
+  if (it == sCopyTextures.end() || sDepthCopies.contains(dest)) {
     ++sStats.copyStandIns;
     return copy_stand_in();
   }
@@ -2343,6 +2352,18 @@ int resolve_units(vita_gl::TexUnit units[kTexUnits], const TcgConfig* tcgs[kTexU
   return unitCount;
 }
 
+// Whether a program's draw reads a depth copy: a fog volume's last passes, the only ones the game has.
+// With black for the depths (copy_texture) both read the same place of the fog's ramp and the pass adds
+// nothing, over most of the screen: left out instead (current_material).
+bool reads_depth_copy(const TevLayout& layout) noexcept {
+  if (!layout.supported || sDepthCopies.empty()) {
+    return false;
+  }
+  return std::any_of(layout.maps.begin(), layout.maps.begin() + layout.samplerCount, [](GXTexMapID map) {
+    return sDepthCopies.contains(g_gxState.loadedTextures[map].data);
+  });
+}
+
 // What the GX state decides for a draw apart from its matrices and constants: its texture units
 // (textures, samplers, combine), the attributes their coordinates come from, and the
 // fixed-function state. Working it out is most of a call's cost, so it is kept: for the next
@@ -2356,7 +2377,8 @@ struct alignas(32) Material {
   bool valid = false;
   u32 used = 0;       // sMaterialClock at its last use, for the set's replacement
   u32 window = 0;     // the stats window it was last used in (log_stats frees the idle ones)
-  int unitCount = 0;  // -1: a texture without a Vita copy (resolve_units)
+  int unitCount = 0;  // -1: a texture without a Vita copy (resolve_units), or left out
+  bool leftOut = false;      // it adds nothing: no draw here, nor on Aurora's own path (reads_depth_copy)
   bool alphaMatters = false; // its alpha test or blending reads the fragment's alpha
   TexAttrs texAttrs = kNoTexAttrs;
   vita_gl::TexUnit units[kTexUnits];
@@ -2664,6 +2686,12 @@ const Material& current_material() noexcept {
   if (!layout.supported && tev_enabled()) {
     ++sStats.layoutUnsupported;
     log_unsupported_layout();
+  }
+  if (reads_depth_copy(layout)) {
+    ++sStats.depthReads;
+    material.unitCount = -1;
+    material.leftOut = true;
+    return material;
   }
   material.unitCount = resolve_units(material.units, material.tcgs, material.texAttrs, layout);
   if (material.unitCount < 0) {
@@ -3732,7 +3760,7 @@ bool draw_resident(const void* key, const resident::Entry& entry, u32 size) noex
   const Material& material = current_material();
   vita_gl::fifo_clock::mark(vita_gl::fifo_clock::kMaterial);
   if (material.unitCount < 0) {
-    return false;
+    return material.leftOut;
   }
   const TexAttrs& texAttrs = material.texAttrs;
   // Positions made at run time (CPU skinning) change under the same list, so such a call is
@@ -3787,7 +3815,7 @@ bool draw_immediate(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, std::span<cons
   const Material& material = current_material();
   vita_gl::fifo_clock::mark(vita_gl::fifo_clock::kMaterial);
   if (material.unitCount < 0) {
-    return false;
+    return material.leftOut;
   }
   const TexAttrs& texAttrs = material.texAttrs;
   // A program's draw but a line strip's or points': its vertices decoded into the frame's own
@@ -3927,7 +3955,7 @@ bool draw_indexed(GXVtxFmt fmt, u16 vtxCount, std::span<const u8> vertices, std:
   const Material& material = current_material();
   vita_gl::fifo_clock::mark(vita_gl::fifo_clock::kMaterial);
   if (material.unitCount < 0) {
-    return false;
+    return material.leftOut;
   }
   const TexAttrs& texAttrs = material.texAttrs;
   std::vector<vita_gl::Vertex>& prims = sPrims; // as draw_immediate's
@@ -4004,10 +4032,13 @@ bool sSelfTestCopies = false;
 void record_copy() noexcept {
   ++sStats.copies;
   const GXTexFmt fmt = g_gxState.texCopyFmt;
+  const void* dest = g_gxState.texCopyDest;
   if ((fmt & _GX_TF_ZTF) != 0) {
     ++sStats.depthCopies;
+    sDepthCopies.insert(dest);
     return;
   }
+  sDepthCopies.erase(dest);
   vita_gl::CopyKind kind;
   switch (fmt) {
   case GX_TF_I4:
@@ -4047,7 +4078,6 @@ void record_copy() noexcept {
   }
   sStats.alphaCopies += kind == vita_gl::CopyKind::Alpha ? 1 : 0;
   const gfx::ClipRect& src = g_gxState.texCopySrc;
-  const void* dest = g_gxState.texCopyDest;
   // Halved where the destination is (GX's box filter: the blur's half-size copy); else the
   // screen's pixels, sampled at the same coordinates whatever its size.
   const bool half = static_cast<s64>(g_gxState.texCopyDstWidth) * 3 < static_cast<s64>(src.width) * 2;
@@ -4105,6 +4135,7 @@ void record_selftest_reads(const void* const* dests, vita_gl::ReadBack* into, si
 void forget_copy(const void* dest) noexcept {
   sStats.copiesForgotten += sCopyTextures.erase(dest) != 0 ? 1 : 0;
   sCopyVersions.erase(dest);
+  sDepthCopies.erase(dest);
   absl::erase_if(sPaletteCopies, [dest](const auto& entry) { return entry.first.first == dest; });
   // Another texture at the address, copied into this same frame, is no repeat (record_copy).
   std::erase_if(sFrameCopies, [dest](const FrameCopy& copy) { return copy.dest == dest; });
@@ -4371,6 +4402,7 @@ void log_stats() noexcept {
   // still holding one keeps its texture till the material goes.
   absl::erase_if(sCopyTextures, [](const auto& entry) { return !g_gxState.copyTextures.contains(entry.first); });
   absl::erase_if(sCopyVersions, [](const auto& entry) { return !g_gxState.copyTextures.contains(entry.first); });
+  absl::erase_if(sDepthCopies, [](const void* dest) { return !g_gxState.copyTextures.contains(dest); });
   const u32 idleCopies = let_idle_copies_go();
   absl::erase_if(sPaletteCopies, [](const auto& entry) { return !sCopyTextures.contains(entry.first.first); });
   Log.info("materials: {} draws kept the last draw's, {} found theirs cached, {} worked one out ({} sampling an EFB "
@@ -4421,12 +4453,13 @@ void log_stats() noexcept {
            "smaller viewport; EFB copies: {} ({} of alpha; not made: {} depth, {} repeating the last, {} past a "
            "frame's {}; {} destinations, {} let go with their memory, {} idle ones as render targets ran short; "
            "{} converted through a palette), {} clears ({} of the colour or the alpha "
-           "alone); TEV alpha: {} constant ({} rejected), {} from a texture",
+           "alone); TEV alpha: {} constant ({} rejected), {} from a texture; {} materials left out for reading a "
+           "depth copy",
            s.drawsByUnits[0], s.drawsByUnits[1], s.drawsByUnits[2], s.unitsWithoutCopy, s.copyTextures,
            s.copyStandIns, s.lateCopies, s.additiveUnits, s.blended, s.alphaTested, s.culled, s.depthRanged,
            s.cornered, s.copies, s.alphaCopies, s.depthCopies, s.copiesRepeated, s.copiesOverLimit, kCopiesPerFrame,
            sCopyTextures.size(), s.copiesForgotten, idleCopies, s.paletteCopies, s.copyClears, s.maskedClears,
-           s.alphaConstant, s.alphaRejected, s.alphaTexture);
+           s.alphaConstant, s.alphaRejected, s.alphaTexture, s.depthReads);
   {
     const DecodeStats& d = sDecodeStats;
     if (d.lists + d.fellBack != 0) {
