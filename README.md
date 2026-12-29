@@ -273,6 +273,11 @@ This port would not exist without the work of these projects. Thank you.
 - [open-shacccg](https://github.com/frangarcj/open-shacccg) by frangarcj and
   [Unicorn](https://www.unicorn-engine.org): the shader pack builder's oracle and CPU emulator.
 
+**Testing**
+
+- [RinMaru](https://github.com/RinMaru), who plays the Vita builds and found the crashes after long
+  sessions.
+
 **Randomizer and Archipelago**
 
 - [randomprime](https://github.com/aprilwade/randomprime): the room patches for skippable cutscenes
