@@ -8478,3 +8478,49 @@ Checked on the PC, not run on a Vita yet:
 What to look for in test 145: with the mod switched on and reloaded, the energy number shows without a restart. In the
 log, just before "Mods reloaded": "mods: the HUD's tables read again: energy digits 0.29 0.71 1.00, opacity 1.00" with
 the mod, and "0.20 0.34 0.44, opacity 0.00" with Prime's HUD.
+
+## Test 146: Echoes' arm cannon follows its switch at once, and the log's lines stay whole
+
+The user, with test 145's log: "the echoes arm cannon in first person is not working".
+
+- **What it was.** "Echoes arm cannon in first person" is a switch in F1 > Mods > Metroid Prime 2: Echoes, with the
+  looks of each beam's cannon below it. Both were read only when a beam was picked, as their help said. In the log the
+  user turned the switch off and on and then tried all three looks, and the cannon on screen stayed as it was.
+  Later they reloaded the mods, took the HD add-on out and imported the suits again. The session's last act is the
+  switch going on, seven seconds with the same parts drawn, and a reload. The other cannons in that menu (Dread's,
+  Dark Samus's, the marine's rifle) follow their switches at once. With the "(original)" looks, the user's setting,
+  Prime's and Echoes' cannon differ only in the colour of their plates.
+- **Nothing else was found wrong.** After every reload the parts drawn add up to the cannon asked for: 18 others, Echoes'
+  cannon 13 (Prime's has 8) and its arms 9 make the log's 40 a frame. With the switch off it stayed at 40, where Prime's
+  cannon makes 35. The mirrored half and the barrel came out with the same numbers as on the PC. The new shader pack, in
+  use for the first time there, has the same bytes as the old one in all 1,559 programs they share.
+- **The change.** The gun looks at both settings every tick (`CGunWeapon::PortOtherCannonReady`). Another look goes on as
+  soon as its textures are in. The other cannon loads beside the one shown and takes its place in one step, with nothing
+  missing in between (`PortTakeOtherCannon`). That waits for the gun to be at rest: not amid a beam change, a charge, a
+  missile's motions or a combo (`CPlayerGun::PortFollowCannonSwitch`). With missiles up it comes with its petals out.
+- **The cannons that stand in** (Dread's, the marine's rifle, Dark Samus's) have five sets of textures, one a beam. They
+  were drawn with the set of Echoes' cannon. For the original looks of Ice, Wave and Plasma that is 5 to 7, which they
+  lack, so they wore the Power Beam's. They go by the beam now.
+- With the PED suit mod on as well, both cannons are that mod's, and the switch shows no difference.
+- The console's `echoescannon` also takes `ice|wave|plasma prime|echoes`.
+
+**The log.** In the same log one line has lost its start and is followed by a stretch of the program's own strings. The
+Vita's C library has no lock on its streams, and all threads print to the same two, so two that print at once spoil each
+other's text. What is printed to stdout and stderr is now made whole first and put in the log's queue under the queue's
+lock (`platform/vita/vita_printf.cpp`, `PortLogFile::QueueText`). That covers `fwrite`, `fputs` and the like too, which
+the compiler puts in place of some `printf` calls.
+
+Checked on the PC, not run on a Vita yet:
+
+- The whole game with no window (`~/tools/pcnull/portns.sh`: this port's code, the PC's renderer). As it was, the switch
+  left the old cannon on screen until a beam change. Now the other one is there two ticks later, and so is each look, by
+  the count of parts drawn and in pictures.
+- The switch turned in a beam change, while charging, with missiles up, in the ball, in the scan, thermal and X-ray
+  visors, in third person, seven times in a row, and 20 times while the gun stood idle. Also with "Reload mods" before,
+  after and at the same moment, with the mod taken out and put back, with the PED suit alone, and with no mods.
+- `vita_log_text_test.cpp`: 160,000 lines printed by eight threads at once all come out whole, also under the address and
+  thread checkers.
+
+What to look for in test 146: the cannon changes a moment after the switch or a look is changed; the game goes on under
+the F1 menu, so it can be seen there. The log says which cannon each beam has: "gun: beam 0 has Echoes' cannon
+(57F78890, set 0)", and for a look "gun: beam 1 changes from set 5 to 1".

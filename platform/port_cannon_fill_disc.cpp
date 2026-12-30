@@ -285,8 +285,9 @@ void Collect(std::map<std::pair<uint32_t, uint32_t>, PortMods::LooseResource>& l
     {
       std::vector<std::string> stampedUses;
       const std::string stamped = folder.Stamped(stampedUses);
+      const std::string from = model.From(); // before serve, which puts its own files in the model's place
       if (stamped == "made" && hold(stampedUses) && serve(folder, {{kCMDL, gun.cmdl}, {kCSKR, gun.cskr}})) {
-        PortLog::Write("cannon fill: %s from %s: from the cache in %s\n", gun.what, model.From().c_str(),
+        PortLog::Write("cannon fill: %s from %s: from the cache in %s\n", gun.what, from.c_str(),
                        PortUtf8::ToUtf8(folder.dir).c_str());
         continue;
       }

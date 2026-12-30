@@ -389,10 +389,10 @@ std::mutex& sRingMutex = *new std::mutex;
 std::condition_variable& sRingData = *new std::condition_variable;
 std::condition_variable& sRingRoom = *new std::condition_variable;
 
-// The streams' write function (newlib's FILE::_write), in place of the write to the file.
-_READ_WRITE_RETURN_TYPE QueueWrite(struct _reent*, void*, const char* data, _READ_WRITE_BUFSIZE_TYPE size) {
+// Puts text in the ring under one hold of its lock, so that it stays in one piece.
+void Queue(const char* data, size_t size) {
   std::unique_lock< std::mutex > lock(sRingMutex);
-  for (size_t left = static_cast< size_t >(size); left > 0;) {
+  for (size_t left = size; left > 0;) {
     // Full only while the card takes no writes for a long time: wait rather than lose lines.
     sRingRoom.wait(lock, [] { return sQueued - sWritten < kRingSize; });
     const size_t at = sQueued % kRingSize;
@@ -403,6 +403,12 @@ _READ_WRITE_RETURN_TYPE QueueWrite(struct _reent*, void*, const char* data, _REA
     sQueued += n;
     sRingData.notify_one();
   }
+}
+
+// The streams' write function (newlib's FILE::_write), in place of the write to the file: for what
+// still prints through the streams themselves (the C library's own messages; see QueueText).
+_READ_WRITE_RETURN_TYPE QueueWrite(struct _reent*, void*, const char* data, _READ_WRITE_BUFSIZE_TYPE size) {
+  Queue(data, static_cast< size_t >(size));
   return size;
 }
 
@@ -616,6 +622,12 @@ void Write(const char* tag, const char* text) {
 #endif
 }
 
+#if defined(__vita__)
+bool TakesStream(const std::FILE* stream) { return sFd >= 0 && (stream == stderr || stream == stdout); }
+
+void QueueText(const char* data, size_t size) { Queue(data, size); }
+#endif
+
 #if !defined(_WIN32)
 void WriteRaw(const char* data, size_t size) {
 #if defined(__ANDROID__)
@@ -811,8 +823,8 @@ bool Start() {
   }
 #elif defined(__vita__)
   // No processes, pipes or dup2: stdout and stderr are reopened onto the file
-  // itself, line by line, and each line goes to the ring (QueueWrite), which a thread
-  // writes out through stderr's descriptor.
+  // itself, and from here on what is printed to them goes to the ring (QueueText), which a
+  // thread writes out through stderr's descriptor.
   if (std::freopen(path.c_str(), "w", stderr) == nullptr) {
     return false;
   }

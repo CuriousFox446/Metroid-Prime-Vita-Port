@@ -814,10 +814,12 @@ if(VITA)
     target_sources(metroid_prime_port PRIVATE platform/vita/vita_platform.cpp platform/vita/vita_printf.cpp
         platform/vita/vita_gx_sources.cpp platform/vita/vita_think_profile.cpp)
     # newlib's printf here lacks C99 length modifiers (%zu); every caller goes through
-    # platform/vita/vita_printf.cpp, which rewrites them.
+    # platform/vita/vita_printf.cpp, which rewrites them. Its streams have no lock either: what
+    # any thread prints to stdout or stderr goes to the log from there, each text whole.
     target_link_options(metroid_prime_port PRIVATE
         "LINKER:--wrap=printf,--wrap=fprintf,--wrap=sprintf,--wrap=snprintf"
-        "LINKER:--wrap=vprintf,--wrap=vfprintf,--wrap=vsprintf,--wrap=vsnprintf")
+        "LINKER:--wrap=vprintf,--wrap=vfprintf,--wrap=vsprintf,--wrap=vsnprintf"
+        "LINKER:--wrap=fwrite,--wrap=fputs,--wrap=fputc,--wrap=putc,--wrap=puts,--wrap=putchar")
     # vitaGL's own splash screen (its logo, drawn from vglInit until the first frame) is not
     # started: the game starts on black (extern/aurora/lib/vita_gl.cpp's
     # __wrap_invoke_splashscreen).

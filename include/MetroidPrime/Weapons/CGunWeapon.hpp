@@ -194,6 +194,12 @@ public:
   // That gun's elbow (skElbowLocator) as posed, in the model's scaled space (where Draw puts the
   // suit arm), and the model's scale; false where PortDrawThirdPersonCannon would be.
   bool PortThirdPersonCannonPose(CTransform4f& elbow, float& scale) const;
+  // Mods > Echoes changed since this gun loaded (0.46.0 test 146; until then a change waited for the
+  // beam to be picked again). Every tick: another look goes on as soon as its textures are in; Echoes'
+  // cannon switched on or off loads beside the one shown. True once that one can be drawn whole.
+  bool PortOtherCannonReady(CStateManager& mgr);
+  // It takes this one's place, in the beam's own pose; CPlayerGun picks the moment.
+  void PortTakeOtherCannon(CStateManager& mgr);
 #endif
   void ReturnToDefault(CStateManager& mgr);
   bool ComboFireOver() const;
@@ -319,6 +325,21 @@ protected:
   float mPortAnimStandIn = -1.f;
   int mPortEchoesMissileAnims[5] = {-1, -1, -1, -1, -1};
   bool mPortMissilePose = false;
+
+  // The beam's ANCS and material set as Mods > Echoes has them now (PortEchoesSuits::GunAncs).
+  CAssetId PortWantedCannon(uint& set) const;
+  // The ANCS LoadGunModels took, and the cannon on its way in (PortOtherCannonReady): its models and
+  // anims, held so that LoadGunModels finds all of them in memory.
+  CAssetId mPortCannonAncs = kInvalidAssetId;
+  CAssetId mPortOtherAncs = kInvalidAssetId;
+  rstl::optional_object< CToken > mPortOtherCharacter;
+  rstl::optional_object< CModelData > mPortOtherSolid;
+  rstl::optional_object< CModelData > mPortOtherHolo;
+  rstl::vector< CToken > mPortOtherAnims;
+  void PortDropOtherCannon();
+  // The material set of what stands in for the cannon (mPortDreadCannon): one a beam, in beam order.
+  // x20c_shaderIdx can be a look that only Echoes' cannon has (PortEchoesSuits::kOriginalSets on).
+  int PortStandInSet() const { return int(x200_beamId); }
 #endif
 };
 CHECK_SIZEOF(CGunWeapon, 0x21c)

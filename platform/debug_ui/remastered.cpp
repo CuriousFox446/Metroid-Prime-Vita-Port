@@ -417,7 +417,7 @@ void DrawBuiltinMods() {
       MarkDirty();
     }
     ItemHelp("Off keeps Prime's own arm cannon in first person; the suits stay as the switch above has them. "
-             "Applies the next time a beam is selected.");
+             "Applies at once.");
     // Ice, Wave and Plasma: their Echoes beam's textures or Prime's original beam's (the shape stays).
     static const char* const kBeamNames[PortEchoesSuits::kCannonLookBeams] = {"Power Beam", "Ice Beam",
                                                                               "Wave Beam", "Plasma Beam"};
@@ -436,7 +436,7 @@ void DrawBuiltinMods() {
     ImGui::EndDisabled();
     ItemHelp("The textures each beam's cannon wears: Prime's original Ice, Wave or Plasma Beam's, or Echoes' "
              "Dark, Light or Annihilator Beam's, on Echoes' cannon (its shape and missile motions stay). "
-             "Applies the next time a beam is selected.");
+             "Applies at once.");
     // Power, Gravity and Phazon each pick one of their two looks (kSuitLookChoices); the Varia is
     // always Echoes' Varia (CPlayerState::EPlayerSuit indices).
     static const int kSuitOrder[3] = {0, 1, 3};

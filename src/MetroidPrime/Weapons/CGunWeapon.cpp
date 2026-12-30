@@ -156,10 +156,11 @@ void CGunWeapon::LoadGunModels(CStateManager& mgr) {
 #ifdef TARGET_PC
   // Echoes' arm cannon (echoes-suits mod): the ANCS variant with Echoes' gun and hologram of the
   // beam slot whose cannon this beam wears (echoes_cannon_looks), drawn with that slot's set.
-  int echoesSet = -1;
-  const CAssetId ancsId = PortEchoesSuits::GunAncs(x214_ancsId, &echoesSet);
+  const CAssetId ancsId = PortWantedCannon(x20c_shaderIdx);
+  mPortCannonAncs = ancsId;
   mPortEchoesCannon = ancsId != x214_ancsId;
-  x20c_shaderIdx = echoesSet >= 0 ? u32(echoesSet) : u32(x200_beamId);
+  PortLog::Write("gun: beam %d has %s cannon (%08X, set %u)\n", int(x200_beamId),
+                 mPortEchoesCannon ? "Echoes'" : "Prime's", uint(ancsId), x20c_shaderIdx);
   mPortAnimStandIn = -1.f;
   mPortMissilePose = false;
   x10_solidModelData = CAnimRes(ancsId, 0, x4_scale, defaultAnim, false);
@@ -430,7 +431,7 @@ void CGunWeapon::Update(float dt, CStateManager& mgr) {
         CSkinnedModel& model = x10_solidModelData->PickAnimatedModel(CModelData::kWM_Normal);
         bool flag1 = model.GetModel()->IsLoaded(x20c_shaderIdx);
 #ifdef TARGET_PC
-        bool flag2 = xb0_suitArmModelData->IsLoaded(mPortDreadCannon ? x20c_shaderIdx : 0);
+        bool flag2 = xb0_suitArmModelData->IsLoaded(mPortDreadCannon ? PortStandInSet() : 0);
 #else
         bool flag2 = xb0_suitArmModelData->IsLoaded(0);
 #endif
@@ -665,7 +666,7 @@ void CGunWeapon::Draw(const bool drawSuitArm, const CStateManager& mgr, const CT
       }
       if (mPortDreadCannon) {
         // The cannon is drawn whether or not the suit arm is: it is the gun model too.
-        xb0_suitArmModelData->Render(mgr, cannonXf, lights, flags.UseShaderSet(x20c_shaderIdx));
+        xb0_suitArmModelData->Render(mgr, cannonXf, lights, flags.UseShaderSet(PortStandInSet()));
       } else {
         x10_solidModelData->Render(mgr, xf, lights, flags.UseShaderSet(x20c_shaderIdx));
       }
@@ -706,7 +707,8 @@ void CGunWeapon::PortDrawDepth(const bool drawSuitArm, const CStateManager& mgr,
   // Draw's cold path without the rain splashes, which a second skinning would emit again.
   if (!x218_26_loaded || x218_29_drawHologram)
     return;
-  const CModelFlags flags = CModelFlags::Normal().UseShaderSet(x20c_shaderIdx);
+  const CModelFlags flags =
+      CModelFlags::Normal().UseShaderSet(mPortDreadCannon ? PortStandInSet() : int(x20c_shaderIdx));
   if (mPortDreadCannon) {
     const CTransform4f cannonXf = PortDreadCannonXf(xf);
     xb0_suitArmModelData->Render(mgr, cannonXf, nullptr, flags);
@@ -775,7 +777,7 @@ void CGunWeapon::DrawHologram(const CStateManager& mgr, const CTransform4f& xf,
   // stands in for it, unlit like the hologram.
   if (mPortDreadCannon) {
     const CTransform4f cannonXf = PortDreadCannonXf(xf);
-    xb0_suitArmModelData->Render(mgr, cannonXf, nullptr, flags.UseShaderSet(x20c_shaderIdx));
+    xb0_suitArmModelData->Render(mgr, cannonXf, nullptr, flags.UseShaderSet(PortStandInSet()));
     CTransform4f gripXf = CTransform4f::Identity();
     if (PortLeftGripXf(cannonXf, gripXf)) {
       mPortGripModelData->Render(mgr, gripXf, nullptr, flags);
@@ -1068,10 +1070,23 @@ CAABox CGunWeapon::GetBounds(const CTransform4f& xf) const {
 
 void CGunWeapon::Touch(const CStateManager& mgr) {
   if (x10_solidModelData) {
+#ifdef TARGET_PC
+    // Mods > Echoes changed (PortOtherCannonReady): the textures on their way in, every frame, or
+    // they would be let go again between two ticks. The look shown is touched after them.
+    if (x218_26_loaded) {
+      uint set = x20c_shaderIdx;
+      if (PortWantedCannon(set) == mPortCannonAncs) {
+        if (set != x20c_shaderIdx)
+          x10_solidModelData->Touch(mgr, set);
+      } else if (mPortOtherSolid) {
+        mPortOtherSolid->Touch(mgr, set);
+      }
+    }
+#endif
     x10_solidModelData->Touch(mgr, x20c_shaderIdx);
     if (xb0_suitArmModelData)
 #ifdef TARGET_PC
-      xb0_suitArmModelData->Touch(mgr, mPortDreadCannon ? x20c_shaderIdx : 0);
+      xb0_suitArmModelData->Touch(mgr, mPortDreadCannon ? PortStandInSet() : 0);
     if (mPortGripModelData)
       mPortGripModelData->Touch(mgr, 0);
 #else
@@ -1113,6 +1128,7 @@ void CGunWeapon::Unload(CStateManager& mgr) {
 #ifdef TARGET_PC
   mPortDreadCannon = false;
   mPortGripModelData = rstl::optional_object_null();
+  PortDropOtherCannon();
 #endif
   x100_gunController = nullptr;
   x1bc_rainSplashGenerator = nullptr;
@@ -1123,6 +1139,71 @@ void CGunWeapon::Unload(CStateManager& mgr) {
 }
 
 bool CGunWeapon::IsLoaded() const { return x218_26_loaded; }
+
+#ifdef TARGET_PC
+CAssetId CGunWeapon::PortWantedCannon(uint& set) const {
+  int echoesSet = -1;
+  const CAssetId ancsId = PortEchoesSuits::GunAncs(x214_ancsId, &echoesSet);
+  set = echoesSet >= 0 ? uint(echoesSet) : uint(x200_beamId);
+  return ancsId;
+}
+
+void CGunWeapon::PortDropOtherCannon() {
+  mPortOtherAncs = kInvalidAssetId;
+  mPortOtherSolid = rstl::optional_object_null();
+  mPortOtherHolo = rstl::optional_object_null();
+  mPortOtherAnims = rstl::vector< CToken >();
+  mPortOtherCharacter = rstl::optional_object_null();
+}
+
+bool CGunWeapon::PortOtherCannonReady(CStateManager& mgr) {
+  if (!x218_26_loaded) {
+    return false; // LoadGunModels, or the ticks after it, take the settings as they are
+  }
+  uint set = 0;
+  const CAssetId ancsId = PortWantedCannon(set);
+  if (ancsId == mPortCannonAncs) {
+    if (mPortOtherAncs != kInvalidAssetId) {
+      PortDropOtherCannon(); // switched back before the other one came
+    }
+    if (set != x20c_shaderIdx) {
+      x10_solidModelData->Touch(mgr, set);
+      if (x10_solidModelData->IsLoaded(set)) {
+        PortLog::Write("gun: beam %d changes from set %u to %u\n", int(x200_beamId), x20c_shaderIdx, set);
+        x20c_shaderIdx = set;
+      }
+    }
+    return false;
+  }
+  if (ancsId != mPortOtherAncs) {
+    PortDropOtherCannon();
+    mPortOtherAncs = ancsId;
+    mPortOtherCharacter = gpSimplePool->GetObj(SObjectTag('ANCS', ancsId));
+    mPortOtherCharacter->Lock();
+  }
+  if (!mPortOtherSolid) {
+    if (!mPortOtherCharacter->IsLoaded()) {
+      return false;
+    }
+    mPortOtherSolid = CAnimRes(ancsId, 0, x4_scale, 0, false);
+    mPortOtherHolo = CAnimRes(ancsId, 1, x4_scale, 0, false);
+    NWeaponTypes::get_token_vector(*mPortOtherSolid->GetAnimationData(), 0, 15, mPortOtherAnims, true);
+  }
+  mPortOtherSolid->Touch(mgr, set);
+  return mPortOtherSolid->IsLoaded(set) && NWeaponTypes::are_tokens_ready(mPortOtherAnims);
+}
+
+void CGunWeapon::PortTakeOtherCannon(CStateManager& mgr) {
+  x100_gunController = nullptr; // it refers to the models
+  x10_solidModelData = rstl::optional_object_null();
+  x60_holoModelData = rstl::optional_object_null();
+  x218_27_subtypeBasePose = true;
+  LoadGunModels(mgr);
+  LoadAnimations();
+  x10_solidModelData->Touch(mgr, x20c_shaderIdx);
+  PortDropOtherCannon();
+}
+#endif
 
 void CGunWeapon::AllocResPools(CPlayerState::EBeamId beam) {
   const CTweakGunRes::ResIdVec& wPair = gpTweakGunRes->GetBeamResIdVec(beam);

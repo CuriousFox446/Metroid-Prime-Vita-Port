@@ -1,5 +1,7 @@
 #ifndef METROID_PRIME_PORT_PORT_LOG_FILE_H
 #define METROID_PRIME_PORT_PORT_LOG_FILE_H
+#include <cstddef>
+#include <cstdio>
 #include <string>
 
 // The "write the log to a file" setting (F1 > System > Log, MP_LOG_FILE). Everything
@@ -35,6 +37,15 @@ void Write(const char* tag, const char* text);
 // Async-signal-safe, for the crash report (port_crash.h): appends the bytes to the
 // log as they are. On Android straight to the files, elsewhere to stderr.
 void WriteRaw(const char* data, size_t size);
+#endif
+#if defined(__vita__) || defined(PORT_LOG_TEXT_TEST)
+// Whether a stream is one of the log's: stdout and stderr, once Start has reopened them.
+bool TakesStream(const std::FILE* stream);
+// Hands text meant for those streams to the log's writer, in one piece. newlib's streams have no
+// lock on the Vita and every thread has the same two: two threads that printed at once left a
+// line without its start, followed by a stretch of the program's own strings. So everything that
+// prints to them comes here instead (platform/vita/vita_printf.cpp).
+void QueueText(const char* data, size_t size);
 #endif
 // The log's path, empty without a user folder.
 std::string Path();

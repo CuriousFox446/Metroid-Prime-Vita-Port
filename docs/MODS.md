@@ -386,15 +386,14 @@ ids, and the loader serves it over the suits that wear it; the helmet bodies fro
   Beam take its Power, Dark, Light, Annihilator and fifth look (Echoes' own beams sit in Prime's
   gun slots in that order), moved by Prime's gun animations (the two guns share one skeleton),
   with Echoes' own missile animations from mod version 9. "Echoes arm cannon in first person"
-  (`echoes_first_person_cannon`, on by default; console `echoescannon 0|1`) switches it, from the
-  next beam selected.
+  (`echoes_first_person_cannon`, on by default; console `echoescannon 0|1`) switches it, at once.
 - Ice, Wave and Plasma each wear their Echoes beam's textures (Dark, Light, Annihilator) or their
   own original Prime look ("... Beam's cannon", `echoes_cannon_looks` in Power, Ice, Wave, Plasma
   order, `prime` for the original, default `power,dark,light,annihilator`): only the textures, the
   Echoes barrel's shape and missile motions stay. The original is Prime's Ice, Wave or Plasma Beam
   textures on Echoes' cannon, with the Power Beam's body, as Prime's body is the same for every
   beam (mod version 14; an older import shows the Echoes look). The Power Beam always wears the
-  Power Beam's. From the next beam selected.
+  Power Beam's. A change shows at once (console `echoescannon ice|wave|plasma prime|echoes`).
 - "Play as Dark Samus" (`echoes_dark_samus`, off by default; console `darksamus 0|1`) puts Echoes'
   Dark Samus body in place of every suit's, in third person, cutscenes and the pause screen, and
   her Morph Ball (the one from the Aerie fight) in place of every suit's ball, from the next mod

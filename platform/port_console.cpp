@@ -3102,13 +3102,26 @@ void CmdDreadCannon() {
 }
 
 void CmdEchoesCannon() {
-  const std::string value = sCmd.args.size() > 1 ? sCmd.args[1] : "";
+  static const char* const kBeams[PortEchoesSuits::kCannonLookBeams] = {"power", "ice", "wave", "plasma"};
+  const std::string value = sCmd.args.size() > 1 ? Lower(sCmd.args[1]) : "";
+  const std::string look = sCmd.args.size() > 2 ? Lower(sCmd.args[2]) : "";
   if (value == "0" || value == "1") {
     PortEchoesSuits::SetFirstPersonCannonShown(value == "1");
   } else if (!value.empty()) {
-    return Finish("usage: echoescannon [0|1]");
+    int beam = 1; // Power has no choice
+    while (beam < PortEchoesSuits::kCannonLookBeams && value != kBeams[beam]) {
+      ++beam;
+    }
+    if (beam == PortEchoesSuits::kCannonLookBeams || (look != "prime" && look != "echoes")) {
+      return Finish("usage: echoescannon [0|1 | ice|wave|plasma prime|echoes]");
+    }
+    PortEchoesSuits::SetCannonOriginal(beam, look == "prime");
   }
-  Out(PortEchoesSuits::FirstPersonCannonShown() ? "echoescannon 1" : "echoescannon 0");
+  std::string now = PortEchoesSuits::FirstPersonCannonShown() ? "echoescannon 1" : "echoescannon 0";
+  for (int beam = 1; beam < PortEchoesSuits::kCannonLookBeams; ++beam) {
+    now += std::string(", ") + kBeams[beam] + (PortEchoesSuits::CannonOriginal(beam) ? " prime" : " echoes");
+  }
+  Out("%s", now.c_str());
   Finish();
 }
 
@@ -4763,8 +4776,8 @@ const CommandSpec kCommands[] = {
     {"dreadcannon", CmdDreadCannon, nullptr,
      "dreadcannon [0|1]   the Dread arm cannon in first person (dread_first_person_cannon); prints it"},
     {"echoescannon", CmdEchoesCannon, nullptr,
-     "echoescannon [0|1]  the Echoes arm cannon in first person (echoes_first_person_cannon), from the "
-     "next beam selected; prints it"},
+     "echoescannon [0|1 | ice|wave|plasma prime|echoes]  the Echoes arm cannon in first person "
+     "(echoes_first_person_cannon), or whose textures a beam's wears (echoes_cannon_looks); prints them"},
     {"echoessuits", CmdEchoesSuits, nullptr,
      "echoessuits [0|1]   the Echoes Suit models (echoes_suit_models; off: every suit Prime's own, the arm "
      "cannon as echoescannon has it), from the next mod reload; prints it"},

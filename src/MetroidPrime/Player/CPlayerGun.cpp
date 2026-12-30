@@ -1136,6 +1136,9 @@ void CPlayerGun::Update(float grappleSwingT, float cameraBobT, float dt, CStateM
     CancelFiring(mgr);
   }
 
+#ifdef TARGET_PC
+  PortFollowCannonSwitch(mgr);
+#endif
   x72c_currentBeam->Update(switchDt, mgr);
   x73c_gunMotion->Update(advDt * x370_gunMotionSpeedMult, mgr);
   x740_grappleArm->Update(grappleSwingT, advDt, mgr);
@@ -1558,6 +1561,26 @@ void CPlayerGun::ProcessInput(const CFinalInput& input, CStateManager& mgr) {
 #ifdef TARGET_PC
 float CPlayerGun::PortBeamSwitchScale() const {
   return IsWeaponStateSet(0x8) ? float(PortDebug::BeamSwitchSpeed()) / 100.f : 1.f;
+}
+
+void CPlayerGun::PortFollowCannonSwitch(CStateManager& mgr) {
+  if (!x72c_currentBeam->PortOtherCannonReady(mgr)) {
+    return;
+  }
+  // Not amid a beam change, a missile's or charge's animation or a combo, which wait on the gun's
+  // models or have posed them: the next tick that finds the gun at rest.
+  if (x678_morph.GetGunState() != CGunMorph::kGS_OutWipeDone || x338_nextState != kNS_StatusQuo ||
+      IsWeaponStateSet(0x8) || IsWeaponStateSet(0x10) || x32c_chargePhase != kCP_NotCharging ||
+      x832_24_coolingCharge || x832_26_comboFiring) {
+    return;
+  }
+  if (x3a4_fidget.GetState() != CFidget::kS_NoFidget) {
+    ResetIdle(mgr); // the fidget's animation, playing or loading, is the outgoing cannon's
+  }
+  x72c_currentBeam->PortTakeOtherCannon(mgr);
+  if (!IsWeaponStateSet(0x1)) {
+    x72c_currentBeam->PlayAnim(NWeaponTypes::kGAT_ToMissile, false); // missiles are up
+  }
 }
 
 // Port: the beam change HandleBeamChange starts, without the input.
