@@ -106,6 +106,10 @@ private:
   bool x270_29_pulseBoots : 1;
   bool x270_30_pulseVisor : 1;
   bool x270_31_loaded : 1;
+#ifdef TARGET_PC
+  // Port: the cannon on its way in when the Echoes arm cannon's switch or looks change (Update).
+  rstl::optional_object< TCachedToken< CModel > > xPortNextBeam;
+#endif
 };
 CHECK_SIZEOF(CSamusDoll, 0x274)
 

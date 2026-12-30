@@ -370,9 +370,9 @@ the Power Suit wears Echoes' helmet and Gravity and Phazon the Varia in their co
 ids, and the loader serves it over the suits that wear it; the helmet bodies from 13.
 
 - It is the mod `echoes-suits` ("Use the Echoes models": the suits and the arm cannon together). Its
-  bodies carry their own arm cannon, so Prime's is not drawn on them. They are skinned onto Prime's
-  skeleton: joints Prime lacks fold into their nearest parent Prime has.
-- The suits and the first-person arm cannon each have a switch, so either can be Prime's while the
+  bodies are skinned onto Prime's skeleton: joints Prime lacks fold into their nearest parent Prime
+  has. Their right forearm ends bare, as Prime's bodies' does: the beam's cannon is drawn on it.
+- The suits and the arm cannon each have a switch, so either can be Prime's while the
   other stays Echoes'. "Echoes Suit models" (`echoes_suit_models`, on by default; console
   `echoessuits 0|1`) off gives every suit Prime's own models back: its bodies in cutscenes and third
   person, the pause screen's doll, the first-person arms and the Morph and Spider Balls, from the next
@@ -385,8 +385,13 @@ ids, and the loader serves it over the suits that wear it; the helmet bodies fro
 - The first-person arm cannon is Echoes' too, for every suit: Power, Ice, Wave, Plasma and Phazon
   Beam take its Power, Dark, Light, Annihilator and fifth look (Echoes' own beams sit in Prime's
   gun slots in that order), moved by Prime's gun animations (the two guns share one skeleton),
-  with Echoes' own missile animations from mod version 9. "Echoes arm cannon in first person"
+  with Echoes' own missile animations from mod version 9. "Echoes arm cannon"
   (`echoes_first_person_cannon`, on by default; console `echoescannon 0|1`) switches it, at once.
+- The cannon on Samus's body follows the same switch and looks from mod version 25 (import again): in
+  third person, photo mode, the pause screen, cutscenes, elevators and the Morph Ball's transitions
+  the game draws a closed cannon of its own for each beam, and Echoes has each of them too. The Phazon
+  Beam's stays Prime's there (Echoes has none). With "Third-person cannon moves" on, third person draws
+  the first-person cannon itself, as before.
 - Ice, Wave and Plasma each wear their Echoes beam's textures (Dark, Light, Annihilator) or their
   own original Prime look ("... Beam's cannon", `echoes_cannon_looks` in Power, Ice, Wave, Plasma
   order, `prime` for the original, default `power,dark,light,annihilator`): only the textures, the

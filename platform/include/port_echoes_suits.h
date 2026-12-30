@@ -294,6 +294,7 @@ struct Result {
   size_t balls = 0;                // Morph Balls written
   size_t arms = 0;                 // right arms written
   size_t guns = 0;                 // beam ANCS variants written
+  size_t bodyCannons = 0;          // arm cannons for Samus's body written (kBodyCannons)
   std::vector<std::string> files;  // every file written, in order
 };
 

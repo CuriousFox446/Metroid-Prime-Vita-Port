@@ -2601,6 +2601,18 @@ bool MaterialTextureIds(const MaterialSet& set, size_t material, std::vector<uin
   return true;
 }
 
+// The set's own texture list from the ids each material's slots take, so it loads no others.
+void ListTextures(MaterialSet& set, const std::vector<std::vector<uint32_t>>& ids) {
+  set.textures.clear();
+  for (size_t m = 0; m < set.materials.size(); ++m) {
+    for (size_t i = 0; i < ids[m].size(); ++i) {
+      auto it = std::find(set.textures.begin(), set.textures.end(), ids[m][i]);
+      if (it == set.textures.end()) it = set.textures.insert(set.textures.end(), ids[m][i]);
+      Set32(set.materials[m], 8 + i * 4, uint32_t(it - set.textures.begin()));
+    }
+  }
+}
+
 // Prime's original look of a beam (Ice, Wave or Plasma) on Echoes' cannon (kOriginalSets): Echoes'
 // set of that beam (`echoes`, converted) with Prime's set of it (`prime`) in the two materials Echoes
 // built on Prime's, its material 0 from Prime's 0 and its 3 from Prime's 2 (the beam's scrolling
@@ -2653,15 +2665,63 @@ bool OriginalGunSet(const std::vector<uint8_t>& echoes, const std::vector<uint8_
   if (!MaterialTextureIds(powerSet, 2, powerIds, error)) return false;
   if (powerIds.size() != ids[2].size()) return Fail(error, "the Power set's material 2 is not its own");
   ids[2] = powerIds;
-  // The set's own list: the textures its materials use, so it loads none of the Echoes beam's.
-  set.textures.clear();
-  for (size_t m = 0; m < set.materials.size(); ++m) {
-    for (size_t i = 0; i < ids[m].size(); ++i) {
-      auto it = std::find(set.textures.begin(), set.textures.end(), ids[m][i]);
-      if (it == set.textures.end()) it = set.textures.insert(set.textures.end(), ids[m][i]);
-      Set32(set.materials[m], 8 + i * 4, uint32_t(it - set.textures.begin()));
-    }
+  ListTextures(set, ids);
+  out = WriteSet(set);
+  return true;
+}
+
+// Prime's original look of a beam (Ice, Wave or Plasma) on Echoes' cannon for Samus's body (kBodyCannons),
+// as OriginalGunSet has it in first person: the beam's coils from Prime's cannon (`prime`), its body the
+// Power Beam's (`power`), and its metal drawn as the Power Beam's too, so the beams differ by their shape
+// and coils alone, as Prime's do: Echoes gives the Dark Beam's metal a brighter shine and draws the Light
+// Beam's under a flat one, where the Annihilator's (`annihilator`) is the Power Beam's. The orange
+// circuits and light strips stay Echoes'. Every material of these models maps its textures by one mapping,
+// so one drawn on the same vertices can be taken whole. All of them converted but `prime`.
+bool OriginalBodySet(int beam, const std::vector<uint8_t>& echoes, const std::vector<uint8_t>& power,
+                     const std::vector<uint8_t>& annihilator, const std::vector<uint8_t>& prime,
+                     std::vector<uint8_t>& out, std::string* error) {
+  enum Donor { kPrime, kPower, kAnnihilator };
+  struct Take {
+    int beam;
+    size_t to;
+    Donor donor;
+    size_t from;
+  };
+  static constexpr Take kTakes[] = {
+      {1, 3, kPrime, 0},       {1, 0, kPrime, 2},       {1, 1, kPower, 5},  // Ice: inner and outer coil, body
+      {2, 5, kPrime, 0},       {2, 1, kPrime, 2},       {2, 0, kPower, 5},  // Wave: the same
+      {2, 3, kAnnihilator, 1}, {2, 4, kAnnihilator, 3},                     // its barrel, its frame
+      {3, 0, kPrime, 0},       {3, 2, kPower, 5},                           // Plasma: both coils in one, body
+  };
+  constexpr uint32_t kDarkBeamShine = 0x268C5D8B, kPowerBeamShine = 0xFAD708D1;
+  MaterialSet set, donors[3];
+  if (!ParseSet(echoes, set, error) || !ParseSet(prime, donors[kPrime], error) ||
+      !ParseSet(power, donors[kPower], error) || !ParseSet(annihilator, donors[kAnnihilator], error)) {
+    return false;
   }
+  std::vector<std::vector<uint32_t>> ids(set.materials.size());
+  for (size_t m = 0; m < set.materials.size(); ++m) {
+    if (!MaterialTextureIds(set, m, ids[m], error)) return false;
+  }
+  for (const Take& take : kTakes) {
+    if (take.beam != beam) continue;
+    const MaterialSet& donor = donors[take.donor];
+    if (take.to >= set.materials.size() || take.from >= donor.materials.size()) {
+      return Fail(error, "its materials are not laid out as the disc's");
+    }
+    std::vector<uint32_t> theirs;
+    if (!MaterialTextureIds(donor, take.from, theirs, error)) return false;
+    if (((VertexFlags(set.materials[take.to]) ^ VertexFlags(donor.materials[take.from])) & 0x00FFFFFF) != 0) {
+      return Fail(error, "material " + std::to_string(take.to) + " is drawn on other vertices than the one it takes");
+    }
+    set.materials[take.to] = donor.materials[take.from];
+    ids[take.to] = theirs;
+    // Its group is the donor model's, which names other materials here (CCubeMaterial::SetCurrent sets up
+    // no more than the textures of a material of the last one's group): none.
+    Set32(set.materials[take.to], VertexFlagsAt(set.materials[take.to]) + 4, 0xFFFFFFFF);
+  }
+  for (std::vector<uint32_t>& material : ids) std::replace(material.begin(), material.end(), kDarkBeamShine, kPowerBeamShine);
+  ListTextures(set, ids);
   out = WriteSet(set);
   return true;
 }
@@ -3582,6 +3642,78 @@ bool Import(const Io& io, Result& result, std::string& error) {
       }
       ++result.guns;
     }
+    // The arm cannon on Samus's body (kBodyCannons). One the disc doesn't have as this knows it is left
+    // out, with whatever is made from it: Prime's stays there.
+    PrimeCmdl bodies[kCannonLookBeams];
+    const auto keep = [&](const std::string& what, uint32_t id, const PrimeCmdl& model, bool original) {
+      if (io.retailId(id)) {
+        error = what + ": output id " + Hex8(id) + " is a Prime resource.";
+        return false;
+      }
+      std::vector<uint32_t> used;
+      PrimeCmdl one = model;
+      why.clear();
+      if (!KeepMaterialSet(one, 0, used, &why)) {
+        error = what + ": " + why;
+        return false;
+      }
+      if (!write(Hex8(id) + ".CMDL", WriteCmdl(one))) return false;
+      for (const uint32_t texture : used) {
+        // An original look's coils are Prime's own textures, on its disc already.
+        if (!original || !io.retailId(texture)) textures.insert(texture);
+      }
+      ++result.bodyCannons;
+      log("echoes: " + what + " -> " + Hex8(id) + ", " + std::to_string(used.size()) + " textures");
+      return true;
+    };
+    for (int beam = 0; beam < kCannonLookBeams; ++beam) {
+      const BodyCannonSource& cannon = kBodyCannons[beam];
+      const std::string what = std::string("the ") + cannon.what + "'s cannon on the body";
+      std::vector<uint32_t> all;
+      why.clear();
+      if (!io.echoes(kCMDL, cannon.echoes, data) || !ConvertCmdl(data, bodies[beam], all, &why) ||
+          bodies[beam].materialSets.size() != 1) {
+        log("echoes: " + what + " (" + Hex8(cannon.echoes) + ") is " +
+            (why.empty() ? "not on the disc as known" : "unreadable: " + why) + "; Prime's stays");
+        bodies[beam] = PrimeCmdl{};
+        continue;
+      }
+      if (!keep(what, BodyCannonId(beam, false), bodies[beam], false)) return false;
+    }
+    static const char* const kOriginalBody[kCannonLookBeams] = {"", "Ice", "Wave", "Plasma"};
+    for (int beam = 1; beam < kCannonLookBeams; ++beam) {
+      const std::string what = std::string("the original ") + kOriginalBody[beam] + " Beam's cannon on the body";
+      PrimeCmdl prime, model = bodies[beam];
+      std::vector<uint8_t> set;
+      why.clear();
+      if (bodies[beam].materialSets.empty() || bodies[0].materialSets.empty() || bodies[3].materialSets.empty() ||
+          !io.retail(kCMDL, kBodyCannons[beam].cutscene, data) || !ReadCmdl(data, prime, &why) ||
+          prime.materialSets.size() != 1 ||
+          !OriginalBodySet(beam, bodies[beam].materialSets[0], bodies[0].materialSets[0], bodies[3].materialSets[0],
+                           prime.materialSets[0], set, &why)) {
+        log("echoes: " + what + " can't be made" + (why.empty() ? "" : ": " + why) + "; Echoes' look stays");
+        continue;
+      }
+      model.materialSets[0] = std::move(set);
+      if (!keep(what, BodyCannonId(beam, true), model, true)) return false;
+    }
+    PrimeCmdl ball;
+    std::vector<uint32_t> all;
+    why.clear();
+    if (!io.echoes(kCMDL, kEchoesBallCannon, data) || !ConvertCmdl(data, ball, all, &why) ||
+        ball.materialSets.size() != size_t(kCannonLookBeams)) {
+      log("echoes: the Morph Ball transitions' cannon (" + Hex8(kEchoesBallCannon) + ") is " +
+          (why.empty() ? "not on the disc as known" : "unreadable: " + why) + "; Prime's stays");
+    } else {
+      for (int beam = 0; beam < kCannonLookBeams; ++beam) {
+        PrimeCmdl one = ball;
+        one.materialSets = {ball.materialSets[size_t(beam)]};
+        if (!keep(std::string("the Morph Ball transitions' cannon of the ") + kBodyCannons[beam].what, BallCannonId(beam),
+                  one, false)) {
+          return false;
+        }
+      }
+    }
   }
   for (const uint32_t id : textures) {
     if (cancelled()) {
@@ -3610,6 +3742,7 @@ bool Import(const Io& io, Result& result, std::string& error) {
   if (io.progress) io.progress(total, total);
   log("echoes: " + std::to_string(result.converted) + " bodies and left arms, " + std::to_string(result.balls) +
       " balls, " + std::to_string(result.arms) + " right arms, " + std::to_string(result.guns) + " beam guns, " +
+      std::to_string(result.bodyCannons) + " cannons for the body, " +
       std::to_string(textures.size()) + " textures");
   return true;
 }

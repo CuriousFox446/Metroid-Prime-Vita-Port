@@ -147,7 +147,8 @@ are included.
 3. Make sure **Use the Echoes models** is on, then choose what you want:
    - **Echoes Suit models**: Echoes' Varia, Dark and Light Suits in place of Prime's Varia, Gravity
      and Phazon Suits.
-   - **Echoes arm cannon in first person**: Echoes' arm cannon, on a switch of its own.
+   - **Echoes arm cannon**: Echoes' arm cannon, in first person and on Samus's body, on a switch of
+     its own.
    - **Play as Dark Samus**: her body, Morph Ball and first-person left hand.
      **Dark Samus's arm cannon in first person** adds her arm cannon.
    - **Play as a Federation Marine**: the marine in place of Samus.

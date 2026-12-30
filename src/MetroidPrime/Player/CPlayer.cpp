@@ -451,6 +451,9 @@ CPlayer::CPlayer(TUniqueId uid, const CTransform4f& xf, const CAABox& aabb, CAss
   PortSetTouchReacts(kPTR_Physics); // 0.46.0 test 111: its morph ball's Touch reacts to physics actors
 #endif
   PortDebug::ResetMouseAim();
+#ifdef TARGET_PC
+  xPortTransitionBeamId = gpTweakPlayerRes->GetBallTransitionBeamResId(x7ec_beam);
+#endif
   CModelData ballTransitionBeamModelData(
       CStaticRes(gpTweakPlayerRes->GetBallTransitionBeamResId(x7ec_beam), playerScale));
   x7f0_ballTransitionBeamModel = ballTransitionBeamModelData.IsNull()
@@ -1134,7 +1137,14 @@ void CPlayer::Update(float dt, CStateManager& mgr) {
   }
 
   CPlayerState::EBeamId newBeam = mgr.GetPlayerState()->GetCurrentBeam();
+#ifdef TARGET_PC
+  // Or the same beam's other cannon: the Echoes arm cannon's switch and looks apply at once (0.46.0 test 147).
+  const CAssetId transitionBeamId = gpTweakPlayerRes->GetBallTransitionBeamResId(newBeam);
+  if (x7ec_beam != newBeam || xPortTransitionBeamId != transitionBeamId) {
+    xPortTransitionBeamId = transitionBeamId;
+#else
   if (x7ec_beam != newBeam) {
+#endif
     x7ec_beam = newBeam;
     CModelData modelData(CStaticRes(gpTweakPlayerRes->GetBallTransitionBeamResId(x7ec_beam),
                                     x7d0_animRes.GetScale()));

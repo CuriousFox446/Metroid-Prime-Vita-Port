@@ -6,6 +6,9 @@
 #include "rstl/string.hpp"
 
 #include <string.h>
+#ifdef TARGET_PC
+#include "port_echoes_suits_mod.h"
+#endif
 
 static inline CAssetId get_asset_id_from_name(const char* name) {
   CAssetId id = gpResourceFactory->GetResourceIdByName(name)->GetId();
@@ -100,12 +103,21 @@ CAssetId CTweakPlayerRes::GetBallTransitionBeamResId(CPlayerState::EBeamId id) c
   if (id < CPlayerState::kBI_Power || id > CPlayerState::kBI_Phazon) {
     return xc8_ballTransitions[0];
   }
+#ifdef TARGET_PC
+  // Echoes' cannon on her body too while the Echoes arm cannon is on (0.46.0 test 147).
+  return PortEchoesSuits::BodyCannon(xc8_ballTransitions[id], id);
+#else
   return xc8_ballTransitions[id];
+#endif
 }
 
 CAssetId CTweakPlayerRes::GetCinematicBeamResId(CPlayerState::EBeamId id) const {
   if (id < CPlayerState::kBI_Power || id > CPlayerState::kBI_Phazon) {
     return xdc_cineGun[0];
   }
+#ifdef TARGET_PC
+  return PortEchoesSuits::BodyCannon(xdc_cineGun[id], id);
+#else
   return xdc_cineGun[id];
+#endif
 }

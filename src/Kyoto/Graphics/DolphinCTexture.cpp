@@ -314,6 +314,20 @@ void CTexture::Load(GXTexMapID tex, EClampMode clamp) const {
       mCanLoadPalette = false;
     }
 
+#ifdef TARGET_PC
+    // Port: the texture object changed since it was last loaded: its memory moved (LoadToARAM and back), it
+    // was filled again (UnLock), or it wraps otherwise. Then every slot that still holds it as it was has to
+    // load it again, not only this one. Retail clears the mark at the first slot's load, so a model with the
+    // texture in a second slot too went on drawing from the memory it had left: Echoes' arm cannon in an
+    // elevator ride, which moves every texture, in the colours of whatever was there by then (0.46.0 test 147).
+    if (mCanLoadObj || mClampMode != wantS || mPortClampT != wantT) {
+      for (const CTexture*& loaded : sLoadedTextures) {
+        if (loaded == this) {
+          loaded = nullptr;
+        }
+      }
+    }
+#endif
     mCanLoadObj = false;
 
 #ifdef TARGET_PC

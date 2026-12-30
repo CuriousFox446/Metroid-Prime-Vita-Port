@@ -97,6 +97,8 @@ std::set<uint32_t> sDarkSamusBodies;
 std::set<uint32_t> sDarkSamusCannons;
 // The beam ANCS whose Echoes cannon variant it serves (PortEchoesSuits::GunAncs).
 std::set<uint32_t> sEchoesGuns;
+// The cannons for Samus's body it serves, by the ids its import writes (PortEchoesSuits::BodyCannon).
+std::set<uint32_t> sEchoesBodyCannons;
 // Whether it serves Dark Samus in place of the suit bodies (PortEchoesSuits::DarkSamusServed).
 bool sDarkSamusServed = false;
 bool sPlayAsDarkSamus = false;  // the setting echoes_dark_samus
@@ -606,6 +608,29 @@ uint32_t PortEchoesSuits::GunAncs(uint32_t ancs, int* shaderSet) {
   }
   return Cannon(ancs);
 }
+uint32_t PortEchoesSuits::BodyCannon(uint32_t cmdl, int beam) {
+  if (!sEchoesCannonShown || PortMods::sEchoesBodyCannons.empty()) return cmdl;
+  static constexpr uint32_t kBall[kCannonLookBeams] = {BallCannonId(0), BallCannonId(1), BallCannonId(2),
+                                                       BallCannonId(3)};
+  static constexpr uint32_t kOwn[kCannonLookBeams] = {BodyCannonId(0, false), BodyCannonId(1, false),
+                                                      BodyCannonId(2, false), BodyCannonId(3, false)};
+  static constexpr uint32_t kOriginal[kCannonLookBeams] = {BodyCannonId(0, true), BodyCannonId(1, true),
+                                                           BodyCannonId(2, true), BodyCannonId(3, true)};
+  const auto served = [](uint32_t id) { return PortMods::sEchoesBodyCannons.count(id) != 0; };
+  if (cmdl == kBallCannon) {
+    // Echoes' for this beam; Prime's original looks and the Phazon Beam have Power's, as Prime has this one
+    // cannon for every beam.
+    const bool own = beam >= 0 && beam < kCannonLookBeams && !CannonOriginal(beam);
+    const uint32_t id = kBall[own ? beam : 0];
+    return served(id) ? id : cmdl;
+  }
+  // By the cannon asked for, which names its beam: the pause screen has the Power Beam's for Phazon.
+  for (int i = 0; i < kCannonLookBeams; ++i) {
+    if (cmdl != kBodyCannons[i].cutscene && cmdl != kBodyCannons[i].pause) continue;
+    return CannonOriginal(i) && served(kOriginal[i]) ? kOriginal[i] : served(kOwn[i]) ? kOwn[i] : cmdl;
+  }
+  return cmdl;
+}
 
 uint32_t PortDreadSamus::Skeleton(uint32_t bodyCmdl) {
   const uint32_t cinf = DreadCinf(bodyCmdl);
@@ -787,6 +812,7 @@ void Initialize() {
   sDarkSamusBodies.clear();
   sDarkSamusCannons.clear();
   sEchoesGuns.clear();
+  sEchoesBodyCannons.clear();
   sDarkSamusServed = false;
   for (int& served : sServedSuitLooks) served = PortEchoesSuits::kLookPrime;
   sEchoesHelmetBodies.clear();
@@ -1517,6 +1543,19 @@ void Initialize() {
     }
     if (!sEchoesGuns.empty()) {
       PortLog::Write("mods: %s serves the arm cannon of %zu beam(s)\n", PortEchoesSuits::kModName, sEchoesGuns.size());
+    }
+    // The cannons on her body (PortEchoesSuits::BodyCannon), with Echoes' own cannon in first person: a
+    // mod that serves its cannon over that one (ped-suit) has its own on the body under Prime's ids.
+    if (!sEchoesGuns.empty() && echoes(0x434D444Cu, PortEchoesSuits::Cannon(PortEchoesSuits::kGuns[0].cmdl))) {
+      for (int beam = 0; beam < PortEchoesSuits::kCannonLookBeams; ++beam) {
+        for (const uint32_t id : {PortEchoesSuits::BodyCannonId(beam, false), PortEchoesSuits::BodyCannonId(beam, true),
+                                  PortEchoesSuits::BallCannonId(beam)}) {
+          if (echoes(0x434D444Cu, id)) sEchoesBodyCannons.insert(id);
+        }
+      }
+      PortLog::Write("mods: %s serves %zu arm cannon model(s) for Samus's body%s\n", PortEchoesSuits::kModName,
+                     sEchoesBodyCannons.size(),
+                     sEchoesBodyCannons.empty() ? " (from mod version 25: import the Echoes suits again); Prime's stay" : "");
     }
   }
 

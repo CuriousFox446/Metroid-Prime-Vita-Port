@@ -45,7 +45,8 @@ inline constexpr const char* kStampName = ".echoes-suits-version";
 // 22: the first-person left hand's arm straight on from its forearm, unbent at the elbow.
 // 23: Dark Samus's first-person arm cannon (kDarkCannon).
 // 24: Dark Samus's first-person left arm (DarkSamusId(kDarkArmCinf)).
-inline constexpr int kVersion = 24;
+// 25: the arm cannon on Samus's body (kBodyCannons).
+inline constexpr int kVersion = 25;
 
 // What each of Prime's suits wears (the setting echoes_suit_looks; the next mod reload applies a
 // change), by CPlayerState::EPlayerSuit: Power, Gravity, Varia, Phazon. A look covers the suit's
@@ -196,6 +197,44 @@ void SetCannonOriginal(int beam, bool original);
 uint32_t GunAncs(uint32_t ancs, int* shaderSet = nullptr);
 void SetFirstPersonCannonShown(bool shown);
 bool FirstPersonCannonShown();
+
+// The arm cannon on Samus's body (version 25; 0.46.0 test 147, the user, of photo mode, the pause screen
+// and third person with the cannon above on: "it's still using Prime's arm cannon model"). There the game
+// draws a static model of each beam's closed cannon, not the first-person gun: the cutscene cannons
+// (CTweakPlayerRes's: cutscenes, elevators, third person), the pause screen's copies of them (CSamusDoll's
+// CMDL_Inv*Beam) and the Morph Ball transitions' (also photo mode's and the reflections'), one for every
+// beam. Echoes has each under an id of its own, in the same space (the barrel along +X, the same muzzle
+// and bore), so it takes Prime's place as it is, and its Morph Ball one has a material set per beam. It
+// has none for the Phazon Beam, which keeps Prime's.
+struct BodyCannonSource {
+  const char* what;          // Echoes' beam, for the log
+  uint32_t echoes;           // Echoes' model
+  uint32_t cutscene, pause;  // Prime's
+};
+// By CPlayerState::EBeamId (Power, Ice, Wave, Plasma), Echoes' in the slots kGunSets has them in.
+inline constexpr BodyCannonSource kBodyCannons[kCannonLookBeams] = {
+    {"Power Beam", 0xDC235A39, 0xE88D10E1, 0x18B4FE9D},
+    {"Dark Beam", 0xAE9B4A39, 0x87D38E46, 0xA54B81F9},
+    {"Light Beam", 0x95059A10, 0x5596BE79, 0x4808FE38},
+    {"Annihilator Beam", 0x9375CC02, 0x1B4938AE, 0xE1232206},
+};
+inline constexpr uint32_t kEchoesBallCannon = 0xAA96E3F0;  // its material sets by beam
+inline constexpr uint32_t kBallCannon = 0x6A05C799;        // Prime's
+// The CMDLs the import writes: each beam's cannon as Echoes has it and, for Ice, Wave and Plasma, with
+// Prime's original look (CannonOriginal: the Power Beam's cannon but for the beam's own shape and coils,
+// as Prime's body is the same for every beam); the Morph Ball transitions' for each beam's Echoes look
+// (Power's stands for the originals, as Prime's one does).
+inline constexpr int kOriginalCannonKey = 0x4D504F;  // "MPO"
+inline constexpr int kBallCannonKey = 0x4D4230;      // "MB0", the beam added
+constexpr uint32_t BodyCannonId(int beam, bool original) {
+  return PortModelVariant::Id(kBodyCannons[beam].cutscene, original ? kOriginalCannonKey : kCannonKey);
+}
+constexpr uint32_t BallCannonId(int beam) { return PortModelVariant::Id(kBallCannon, kBallCannonKey + beam); }
+// The CMDL the game draws for one of Prime's body cannons with this beam (CPlayerState::EBeamId): Echoes'
+// in the beam's look, while the mod serves it and the first-person cannon's switch
+// (SetFirstPersonCannonShown) is on; else `cmdl`. A mod that serves its own cannon over the Echoes
+// first-person one (ped-suit) has its own on the body too, under Prime's ids, so those stay.
+uint32_t BodyCannon(uint32_t cmdl, int beam);
 
 // The Prime body CMDLs a look can be served over (kSuitResources' bodies and kPhazonBodyCopy):
 // cutscene Varia, Gravity, Phazon, the Tallon Phazon copy, in-game Varia, Gravity, Phazon, the

@@ -308,6 +308,7 @@ struct State {
   float phazonAngle = 0.f;
   // The cannon.
   int beam = -1;
+  CAssetId beamId = kInvalidAssetId;  // its model (Prime's, or the Echoes mod's in its place)
   std::unique_ptr<TToken<CModel>> beamModel;
   std::unique_ptr<CModelData> beamData;
   // The muzzle as Render last posed it, for the charge effect (TakeMuzzle).
@@ -1688,11 +1689,14 @@ void Build(CStateManager& mgr) {
 
 void PumpBeam(const CStateManager& mgr) {
   const int beam = mgr.GetPlayerState()->GetCurrentBeam();
-  if (beam != s.beam) {
+  // The model too: the Echoes arm cannon's switch and looks change it under one beam, at once (0.46.0
+  // test 147; PortEchoesSuits::BodyCannon).
+  const CAssetId id = gpTweakPlayerRes->GetCinematicBeamResId(CPlayerState::EBeamId(beam));
+  if (beam != s.beam || id != s.beamId) {
     s.beam = beam;
+    s.beamId = id;
     s.beamData.reset();
     s.beamModel.reset();
-    const CAssetId id = gpTweakPlayerRes->GetCinematicBeamResId(CPlayerState::EBeamId(beam));
     if (gpSimplePool->HasObject(SObjectTag('CMDL', id))) {
       s.beamModel.reset(new TToken<CModel>(gpSimplePool->GetObj(SObjectTag('CMDL', id))));
       s.beamModel->Lock();
@@ -1700,9 +1704,7 @@ void PumpBeam(const CStateManager& mgr) {
     }
   }
   if (s.beamModel && !s.beamData && s.beamModel->IsLoaded()) {
-    // The id is the one the token was made from.
-    const CAssetId id = gpTweakPlayerRes->GetCinematicBeamResId(CPlayerState::EBeamId(s.beam));
-    s.beamData.reset(new CModelData(CStaticRes(id, CVector3f(kBodyScale, kBodyScale, kBodyScale))));
+    s.beamData.reset(new CModelData(CStaticRes(s.beamId, CVector3f(kBodyScale, kBodyScale, kBodyScale))));
   }
 }
 

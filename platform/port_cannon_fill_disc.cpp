@@ -405,6 +405,7 @@ void Collect(std::map<std::pair<uint32_t, uint32_t>, PortMods::LooseResource>& l
   struct Still {
     const char* what;
     uint32_t cmdl;
+    bool echoes = false;  // the Echoes mod's (PortEchoesSuits::BodyCannonId): none without it
   };
   static const Still stills[] = {
       {"the Power Beam's cutscene cannon", kPowerCutsceneCannon},  {"the Ice Beam's cutscene cannon", 0x87D38E46u},
@@ -412,10 +413,21 @@ void Collect(std::map<std::pair<uint32_t, uint32_t>, PortMods::LooseResource>& l
       {"the Phazon Beam's cutscene cannon", 0xAE89AB8Cu}, {"the Morph Ball transitions' cannon", 0x6A05C799u},
       {"the pause screen's Power Beam", 0x18B4FE9Du},     {"the pause screen's Ice Beam", 0xA54B81F9u},
       {"the pause screen's Wave Beam", 0x4808FE38u},      {"the pause screen's Plasma Beam", 0xE1232206u},
+      // Echoes' own, each for the cutscene and the pause screen both (its Morph Ball one has no bore).
+      {"Echoes' Power Beam cannon on the body", PortEchoesSuits::BodyCannonId(0, false), true},
+      {"Echoes' Dark Beam cannon on the body", PortEchoesSuits::BodyCannonId(1, false), true},
+      {"Echoes' Light Beam cannon on the body", PortEchoesSuits::BodyCannonId(2, false), true},
+      {"Echoes' Annihilator Beam cannon on the body", PortEchoesSuits::BodyCannonId(3, false), true},
+      {"Echoes' cannon on the body, the original Ice Beam's", PortEchoesSuits::BodyCannonId(1, true), true},
+      {"Echoes' cannon on the body, the original Wave Beam's", PortEchoesSuits::BodyCannonId(2, true), true},
+      {"Echoes' cannon on the body, the original Plasma Beam's", PortEchoesSuits::BodyCannonId(3, true), true},
   };
   size_t cachedMade = 0, cachedUnchanged = 0;
   for (const Still& still : stills) {
     Source model = find(kCMDL, still.cmdl);
+    if (still.echoes && model.loose == nullptr) {
+      continue;
+    }
     if (model.loose != nullptr && !fetch(model)) {
       PortLog::Write("cannon fill: %s: cannot read %s from %s; left as it is\n", still.what,
                      FileName(kCMDL, still.cmdl).c_str(), model.From().c_str());
@@ -435,6 +447,7 @@ void Collect(std::map<std::pair<uint32_t, uint32_t>, PortMods::LooseResource>& l
       }
     }
     folder.Unstamp();
+    const std::string from = model.From();  // for the log: serve() puts the made file in this one's place
     std::string why;
     std::vector<uint8_t> out;
     BarrelStats stats;
@@ -458,7 +471,7 @@ void Collect(std::map<std::pair<uint32_t, uint32_t>, PortMods::LooseResource>& l
     }
     PortLog::Write("cannon fill: %s from %s: its bore ribbed: %zu ribs along its %zu lines (%.1f cm long, %.1f cm "
                    "across), %zu walls out, %zu triangles and %zu vertices in; made in %s\n",
-                   still.what, model.From().c_str(), stats.ribs, stats.lines, stats.length * 100.0,
+                   still.what, from.c_str(), stats.ribs, stats.lines, stats.length * 100.0,
                    stats.radius * 200.0, stats.removed, stats.triangles, stats.vertices,
                    PortUtf8::ToUtf8(folder.dir).c_str());
   }

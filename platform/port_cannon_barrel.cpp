@@ -76,11 +76,12 @@ constexpr double kStaticAngle = 3.0;     // degrees: a wall corner this near a l
 constexpr double kStaticEnds = 0.01;     // every line's front and back this near the first's (its rings lean)
 constexpr double kStaticPeriod = 0.015;  // a rib's length
 constexpr double kStaticRib = 0.0667;    // a rib's height over the bore's mean radius
-// The stripe texture of the cutscene cannons' bores (67245693, ped-suit's copy 4272110A): 128 x 64,
+// The stripe texture of the cutscene cannons' bores (67245693, ped-suit's copy 4272110A, Echoes' 35E04CE5,
+// the same picture): 128 x 64,
 // its slanted stripes noisy everywhere (no path through them stays smooth) but its black edge
 // (column 117 on). The new walls fade along their length from texel (115, 44), light, through 116 to
 // 117, black, on that one row: the light falls off down the barrel with no painted stripe left.
-constexpr uint32_t kStripeTextures[] = {0x67245693u, 0x4272110Au};
+constexpr uint32_t kStripeTextures[] = {0x67245693u, 0x4272110Au, 0x35E04CE5u};
 constexpr double kRampU0 = 115.5 / 128.0, kRampU1 = 117.5 / 128.0, kRampV = 44.5 / 64.0;
 
 bool Fail(std::string* error, const std::string& why) {

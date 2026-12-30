@@ -412,12 +412,13 @@ void DrawBuiltinMods() {
              "screen's Samus, the first-person arms, the Morph and Spider Balls. The Echoes arm cannon keeps its "
              "own switch below. Applies when the mods reload.");
     bool cannon = PortEchoesSuits::FirstPersonCannonShown();
-    if (ImGui::Checkbox("Echoes arm cannon in first person", &cannon)) {
+    if (ImGui::Checkbox("Echoes arm cannon", &cannon)) {
       PortEchoesSuits::SetFirstPersonCannonShown(cannon);
       MarkDirty();
     }
-    ItemHelp("Off keeps Prime's own arm cannon in first person; the suits stay as the switch above has them. "
-             "Applies at once.");
+    ItemHelp("Echoes' arm cannon in first person and on Samus's body: third person, photo mode, the pause "
+             "screen and cutscenes. Off gives Prime's own back in all of them; the suits stay as the switch above "
+             "has them. Applies at once.");
     // Ice, Wave and Plasma: their Echoes beam's textures or Prime's original beam's (the shape stays).
     static const char* const kBeamNames[PortEchoesSuits::kCannonLookBeams] = {"Power Beam", "Ice Beam",
                                                                               "Wave Beam", "Plasma Beam"};

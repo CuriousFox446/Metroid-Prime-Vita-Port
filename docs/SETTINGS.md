@@ -1194,9 +1194,9 @@
   `DREAD_SAMUS.md`); the Metroid Prime 2: Echoes section's "Echoes Suit models"
   (`echoes_suit_models`, on by default; off gives every suit Prime's own models
   back from the next mod reload, the arm cannon keeping its own switch, `MODS.md`)
-  and "Echoes arm cannon in
-  first person" (`echoes_first_person_cannon`, on by default; off keeps Prime's arm
-  cannon at once, `MODS.md`); its "Play as Dark Samus"
+  and "Echoes arm cannon"
+  (`echoes_first_person_cannon`, on by default: in first person and on Samus's body;
+  off gives Prime's arm cannon back at once, `MODS.md`); its "Play as Dark Samus"
   (`echoes_dark_samus`, off by default; from the next mod reload, `MODS.md`); its
   "Play as a Federation Marine" (`echoes_federation_marine`, off by default; from
   the next mod reload; it and Dark Samus exclude each other, `MODS.md`) and its

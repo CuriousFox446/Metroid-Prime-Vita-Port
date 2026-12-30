@@ -868,6 +868,9 @@ private:
   // HUD billboard that replaces the visor steam while frozen. Its id, the effect (+0x1110)
   // and the amount bound to its de3a3b53 real (+0x1114).
   CAssetId xPortFrozenFxId = kInvalidAssetId;
+  // Port: the model x7f0_ballTransitionBeamModel was made from, which the Echoes arm cannon's switch and
+  // looks change under one beam (Update; 0.46.0 test 147).
+  CAssetId xPortTransitionBeamId = kInvalidAssetId;
   TUniqueId xPortFrozenFx = kInvalidUniqueId;
   float xPortFrozenFxAmount = 0.f;
   void PortCreateFrozenFx(CStateManager& mgr);

@@ -5,6 +5,7 @@
 #include "port_dread_samus_mod.h"
 #include "port_test.h"
 
+#include <algorithm>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -394,6 +395,19 @@ void TestGunAncs() {
   }
 }
 
+// The cannons on Samus's body: every id the import writes is its own, none a source's.
+void TestBodyCannons() {
+  std::vector<uint32_t> ids{kBallCannon, kEchoesBallCannon};
+  for (int beam = 0; beam < kCannonLookBeams; ++beam) {
+    const BodyCannonSource& cannon = kBodyCannons[beam];
+    ids.insert(ids.end(), {cannon.echoes, cannon.cutscene, cannon.pause, BodyCannonId(beam, false),
+                           BodyCannonId(beam, true), BallCannonId(beam)});
+  }
+  for (const Gun& gun : kGuns) ids.insert(ids.end(), {gun.cmdl, gun.cskr, Cannon(gun.cmdl), Cannon(gun.cskr)});
+  std::sort(ids.begin(), ids.end());
+  CHECK(std::adjacent_find(ids.begin(), ids.end()) == ids.end());
+}
+
 }  // namespace
 
 int main() {
@@ -404,5 +418,6 @@ int main() {
   TestBall();
   TestKeepMaterialSet();
   TestGunAncs();
+  TestBodyCannons();
   return PORT_TEST_RESULT();
 }

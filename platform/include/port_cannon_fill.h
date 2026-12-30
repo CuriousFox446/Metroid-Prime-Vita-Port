@@ -180,15 +180,16 @@ bool LiveBarrel(const std::vector<uint8_t>& cmdl, const std::vector<uint8_t>& cs
 // the cap and the rest stay. The stripes went with the old walls: the new ones fade along their
 // length from a light texel of the stripe texture to a black one beside it on the same row, the
 // bore's light falling off as before. False with *error when there is no such bore, its texture
-// isn't the stripe texture (67245693, or ped-suit's copy 4272110A) or the model is one this doesn't
-// read; the caller then keeps the model as it is.
+// isn't the stripe texture (67245693, ped-suit's copy 4272110A or Echoes' 35E04CE5) or the model is one
+// this doesn't read; the caller then keeps the model as it is.
 bool StaticBarrel(const std::vector<uint8_t>& cmdl, std::vector<uint8_t>& outCmdl, BarrelStats& stats, std::string* error);
 
 // The loader's part (PortMods, after every mod and generated layer has its resources): Prime's arm
 // cannon and the Echoes cannon variant, mirrored (Mirror) and given barrels (LiveBarrel, with the
 // Power Beam's cutscene cannon's muzzle and the walls' texture as the game would load them), and the
 // five cutscene cannons, the Morph Ball transitions' and the pause screen's four given ribbed bores
-// (StaticBarrel), each from the mod that serves it or the disc, made once into
+// (StaticBarrel) with the Echoes mod's own of them (PortEchoesSuits::kBodyCannons, 0.46.0 test 147),
+// each from the mod that serves it or the disc, made once into
 // generated/cannon-fill/<model id>/ under a stamp of kVersion, the disc and the sources' sizes and
 // CRCs (the muzzle's and the texture's too, checked on later boots), and served in place of their
 // sources. Logs what it does; leaves `loose` as it is for a cannon that cannot be read or has nothing

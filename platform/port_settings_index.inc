@@ -268,7 +268,7 @@
 {"Mods", "", "Built-in mods > Metroid Dread", "Dread arm cannon in first person", "dread samus arm cannon gun first person viewmodel weapon show hide toggle"},
 {"Mods", "", "Built-in mods > Metroid Prime 2: Echoes", "Use the Echoes models", "echoes mp2 suits arm cannon models mod enable disable toggle on off"},
 {"Mods", "", "Built-in mods > Metroid Prime 2: Echoes", "Echoes Suit models", "echoes mp2 suit suits body bodies varia dark light model samus prime own show hide toggle"},
-{"Mods", "", "Built-in mods > Metroid Prime 2: Echoes", "Echoes arm cannon in first person", "echoes mp2 arm cannon gun first person viewmodel weapon missile launcher show hide toggle"},
+{"Mods", "", "Built-in mods > Metroid Prime 2: Echoes", "Echoes arm cannon", "echoes mp2 arm cannon gun first person third person body photo mode pause screen viewmodel weapon missile launcher show hide toggle"},
 {"Mods", "", "Built-in mods > Metroid Prime 2: Echoes", "Play as Dark Samus", "echoes mp2 dark samus phazon body model character skin play as"},
 {"Mods", "", "Built-in mods > Metroid Prime 2: Echoes", "Play as a Federation Marine", "echoes mp2 federation marine gf trooper galactic dark trooper soldier body model character skin play as"},
 {"Mods", "", "Built-in mods > Metroid Prime 2: Echoes", "Marine rifle in first person", "echoes mp2 federation marine trooper rifle gun arm cannon first person viewmodel weapon show hide toggle"},

@@ -63,6 +63,12 @@ static SObjectTag PortSuitVariantTag(const char* name, int suit) {
                     CMorphBall::PortSuitVariant(tag->GetId(), tag->GetType(), suit));
 }
 
+// The beam's cannon, or the Echoes mod's in its place while the Echoes arm cannon is on (0.46.0 test 147).
+static SObjectTag PortBeamTag(CPlayerState::EBeamId beam) {
+  const SObjectTag* tag = gpResourceFactory->GetResourceIdByName(skBeamModels[beam]);
+  return SObjectTag(tag->GetType(), PortEchoesSuits::BodyCannon(tag->GetId(), beam));
+}
+
 // Whether a mod serves this suit's doll body: one mesh with its own boots and visor, so the suit's
 // other parts, boots and visor models are not drawn.
 static bool PortDreadDoll(int suit) {
@@ -116,7 +122,11 @@ CSamusDoll::CSamusDoll(const CDependencyGroup& suitDgrp, const CDependencyGroup&
                                       : CMorphBall::skBallGlowColorIdx[suit])
 #endif
 , x1ec_itemScreenSamus(gpSimplePool->GetObj("ANCS_ItemScreenSamus"))
+#ifdef TARGET_PC
+, x1f4_invBeam(gpSimplePool->GetObj(PortBeamTag(beam)))
+#else
 , x1f4_invBeam(gpSimplePool->GetObj(skBeamModels[beam]))
+#endif
 , x200_invVisor(gpSimplePool->GetObj(skVisorModels[suit]))
 , x20c_invGrappleBeam(gpSimplePool->GetObj(skGrappleModel))
 , x218_invFins(gpSimplePool->GetObj(skFinModels[suit]))
@@ -266,6 +276,23 @@ void CSamusDoll::Touch() {
 }
 
 void CSamusDoll::Update(float dt, CRandom16& rand) {
+#ifdef TARGET_PC
+  // The Echoes arm cannon's switch and looks apply at once here too (0.46.0 test 147): the other model
+  // loads beside the one drawn, then takes its place.
+  const SObjectTag beamTag = PortBeamTag(x48_beam);
+  if (beamTag.GetId() == x1f4_invBeam.GetTag().GetId()) {
+    xPortNextBeam = rstl::optional_object_null();
+  } else {
+    if (!xPortNextBeam || xPortNextBeam->GetTag().GetId() != beamTag.GetId()) {
+      xPortNextBeam = TCachedToken< CModel >(gpSimplePool->GetObj(beamTag));
+      xPortNextBeam->Lock();
+    }
+    if (xPortNextBeam->TryCache()) {
+      x1f4_invBeam = *xPortNextBeam;
+      xPortNextBeam = rstl::optional_object_null();
+    }
+  }
+#endif
   if (x1f4_invBeam.TryCache()) {
     x1f4_invBeam.GetObject()->Touch(0);
   }

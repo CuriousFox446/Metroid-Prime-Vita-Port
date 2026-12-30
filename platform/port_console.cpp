@@ -4776,8 +4776,8 @@ const CommandSpec kCommands[] = {
     {"dreadcannon", CmdDreadCannon, nullptr,
      "dreadcannon [0|1]   the Dread arm cannon in first person (dread_first_person_cannon); prints it"},
     {"echoescannon", CmdEchoesCannon, nullptr,
-     "echoescannon [0|1 | ice|wave|plasma prime|echoes]  the Echoes arm cannon in first person "
-     "(echoes_first_person_cannon), or whose textures a beam's wears (echoes_cannon_looks); prints them"},
+     "echoescannon [0|1 | ice|wave|plasma prime|echoes]  the Echoes arm cannon, in first person and on Samus's "
+     "body (echoes_first_person_cannon), or whose textures a beam's wears (echoes_cannon_looks); prints them"},
     {"echoessuits", CmdEchoesSuits, nullptr,
      "echoessuits [0|1]   the Echoes Suit models (echoes_suit_models; off: every suit Prime's own, the arm "
      "cannon as echoescannon has it), from the next mod reload; prints it"},

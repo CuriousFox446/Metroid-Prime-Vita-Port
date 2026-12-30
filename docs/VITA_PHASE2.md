@@ -8524,3 +8524,47 @@ Checked on the PC, not run on a Vita yet:
 What to look for in test 146: the cannon changes a moment after the switch or a look is changed; the game goes on under
 the F1 menu, so it can be seen there. The log says which cannon each beam has: "gun: beam 0 has Echoes' cannon
 (57F78890, set 0)", and for a look "gun: beam 1 changes from set 5 to 1".
+
+## Test 147: Echoes' arm cannon on Samus's body too, and a texture that moved is loaded again everywhere
+
+The user, to test 146: "nope", with pictures of photo mode, the pause screen and third person, and "it's still using
+Prime's arm cannon model". Test 146 had mended the switch in first person; they meant the cannon on her body.
+
+- **What it was.** On Samus's body the game does not draw the first-person cannon. It has closed ones for that, one a
+  beam: a detailed one (third person, photo mode opened from it, cutscenes, elevators), one for the pause screen, and a
+  simple one for the Morph Ball's transitions (also photo mode opened in first person, and reflections). The Echoes
+  suits import had left all of these Prime's.
+- **Echoes has the same set** (`TestAnim.pak`: `CinematicGunPower`, `Ice`, `Wave`, `Plasma` and
+  `BallTransitionsPowerBeam`), in the same place and size, with the muzzle where Prime's is. The import writes them
+  from mod version 25: 11 models and 15 textures. The other 372 files come out as they were. Each beam has Echoes' own
+  look and the "(original)" one, Prime's beam parts on Echoes' cannon, as in first person. For the Phazon Beam Echoes
+  has none: its cannon stays Prime's.
+- **The switch and the looks** are the first-person cannon's ("Echoes arm cannon" now, `echoes_first_person_cannon`),
+  and apply at once in every view (`PortEchoesSuits::BodyCannon`). The new model loads beside the one shown and then
+  takes its place. With an older import Prime's cannons stay, and the menu asks for a new import.
+- The round, ribbed barrel (tests 123 to 126) is made for these models as well.
+- With "Third-person cannon moves" on, third person draws the first-person cannon itself, as before.
+- The shader pack still fits. A few programs of the new models may be missing from it and compile the first time.
+
+**A texture that moved.** In elevator rides Echoes' cannon came out in wrong colours, salmon, rainbow or grey, in some
+runs and not in others. Before a new world loads, every texture is moved in memory (`WaitForModelsAndTextures`). A
+moved texture is marked, and the next load into any slot puts the new address there and clears the mark
+(`CTexture::Load`, so in the original too). Another slot that still held the texture then counted as loaded and kept
+the old address. Echoes' cannon has one texture in two slots, the third and the fourth, and went on drawing the fourth
+from memory that others were filling by then. Now a texture that changed is dropped from every slot that holds it, so
+each loads it again. The Vita runs the same code. It was never seen there, as no earlier build drew this cannon in a
+ride.
+
+Checked on the PC, not run on a Vita yet (the whole game with no window, `~/tools/pcnull`):
+
+- The user's three views, before and after. All four beams in both looks in third person and on the pause screen, and
+  in a whole trip each: the ride, the arrival, first person after it.
+- The switch and the looks turned in those views, the mods reloaded, the mod taken out and put back, the old import,
+  the PED suit, Dark Samus, the marine, and no mods.
+- The texture: with the fourth slot made to hold it at the move, four rides of four drew from the old memory without
+  the change, and none of four with it. Left to chance, nine of 22 did without it, and none of 20 with it. The number
+  of loads over the same 60 frames is the same (7,380 of 11,700 calls).
+
+What to look for in test 147: copy the new `echoes-suits` folder over the one in `ux0:data/MetroidPrime/mods/`, or
+import the suits again. The log then says "echoes-suits serves 11 arm cannon model(s) for Samus's body". The cannon
+should keep its colours through an elevator ride.
