@@ -8398,7 +8398,8 @@ build since, releases 1.1 to 1.12 among them. It goes in `ux0:data/MetroidPrime/
 
 Checked on the PC (`~/tools/shaderpack`): all 545 of RinMaru's programs are in it, and the 522 made here are the same
 bytes as their Vita's; so are the 1,559 it shares with test 60's pack. The Vita's own reading code, built for the PC,
-gives back every program whole. Not run on a Vita yet: the start should say "precompiled: 6450".
+gives back every program whole. On the user's Vita (test 145's log, 2026-12-30) each of its 2,717 materials had its
+program in it and none was compiled.
 
 ## Test 144: the list of materials repaired
 
@@ -8568,3 +8569,24 @@ Checked on the PC, not run on a Vita yet (the whole game with no window, `~/tool
 What to look for in test 147: copy the new `echoes-suits` folder over the one in `ux0:data/MetroidPrime/mods/`, or
 import the suits again. The log then says "echoes-suits serves 11 arm cannon model(s) for Samus's body". The cannon
 should keep its colours through an elevator ride.
+
+On the user's Vita on 2026-12-31: "Yes, it shows".
+
+## The shader pack from RinMaru's longer list (2026-12-31)
+
+RinMaru sent their `shader_cache/` again, as it was on the evening of December 29: 2,990 materials (2,104 a day before)
+and 683 programs their Vita had compiled itself (545). It still had the pack of November.
+
+- **The pack of December 29 already held 115 of the 138 new programs**, which it had not seen: that is what making the
+  programs a material can ask for is worth (`record_programs`). Of the 328 materials new to our lists, 302 draw with a
+  program it held.
+- **The other 23** are of materials in no list before. Each differs from the nearest known one in a stage or two, one in
+  its alpha test, so no rule would have foretold them. The tool is unchanged.
+
+The new pack: the four lists' 3,514 different materials make 6,738 programs, for which 116 more sources were compiled,
+and 23 come from RinMaru's Vita as before. That is 6,761 programs of 2,440 GXPs in 2,307 KiB. It serves every build
+since test 60.
+
+Checked on the PC (`~/tools/shaderpack`): all 6,450 programs of the pack before are in it, the same bytes; so are
+RinMaru's 683, of which 660 were made here too; and the Vita's own reading code gives back every program whole. The
+start should say "precompiled: 6761".
